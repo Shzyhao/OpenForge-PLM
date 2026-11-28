@@ -1,14 +1,14 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-11-29（v1.38 候选三提交在 dev 待发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-11-29（v1.38.0 已发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.37.0**（tag + GitHub Release；审查遗留 4 项复核修复——JDBC 出站防护/结项项目加任务拒绝/链分支表达式设计态校验/ADMINS 成员变更仅 SUPER） |
-| dev 最新 | **在途 4 提交待发版**：bb0ad27 清扫批 → 2b457a8 读接口权限门控（V36+八控制器 33 端点）→ 835e358 五域子代理审查修复（30+ 项，含 rejectTo 挂死/跨租户广播/knowledge 鉴权回归）→ 详见下方各节；基线=与 main 同步（v1.37.0 回灌 9c61131） |
-| main vs dev | v1.37.0 合入后同步（PR #135，e8b3eb8）；**v1.38 候选 4 提交待 PR** |
+| 最新发布版 | **v1.38.0**（tag + GitHub Release；三批审查修复——问题清单清扫批/读接口权限门控 V36+八控制器 33 端点/五域子代理审查修复 30+ 项 + README 对齐补齐 v1.34~v1.38 五版） |
+| dev 最新 | 与 main 同步（v1.38.0 回灌 8eda526）；**无在途提交** |
+| main vs dev | 同步（PR #136 merge 8eda526） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
 
@@ -28,9 +28,9 @@
 
 ## 审查遗留 4 项复核修复（2026-11-28，已发版 v1.37.0 · PR #135）
 
-## 问题清单清扫批（2026-11-28，待发版）：登记在案的中小缺陷
+## 问题清单清扫批（2026-11-28，已发版 v1.38.0 · PR #136）：登记在案的中小缺陷
 
-## 读接口权限校验补齐（2026-11-28，待发版）：审查项「读接口普遍无 @RequirePermission」
+## 读接口权限校验补齐（2026-11-28，已发版 v1.38.0 · PR #136）：审查项「读接口普遍无 @RequirePermission」
 
 1. **V36 种子**：新增 `drawing:view` / `meta:view`（OPERATION），按 V15 模式绑 ADMINS/ENGINEER/VIEWER（只读基线语义不变）。
 2. **八控制器 33 个端点补注解**：change（requests/detail/stats）· knowledge（items/search→view；recycle/restore/purge→manage）· bom（6 个 GET→view）· category tree→material:view · part（list/stats/detail→view；recycle→part:delete）· 元对象（list/detail/layouts→meta:view）· 动态记录（list/detail→meta:view；recycle/restore/purge/删除/新建→meta:manage）· project（4 个 GET→view）· drawing（7 个 GET→view；review-config 保持登录即可）· workflow（defs/instances/stats/tasks-my→view）。**不含**：internal 族（内部令牌守卫）、个人邮箱语义端点（通知/委托/我的任务 act/feedback）、AuthController。
@@ -66,6 +66,7 @@
 
 | PR | 内容 | 版本 |
 |----|------|------|
+| #136 | **v1.38.0 发布**（三批审查修复，5 笔提交）：①**问题清单清扫批**（bb0ad27）——图纸检入判本人（批二漏改侧）· 连接器模板预填 stale-closure 修复（**教训：异步加载后立刻引用 state 的回调要把新值作参数传入**）· 四探针登录体改 python json.dumps · docker-audit rmi 去静默 · **UserAdminService/AuthService 七处整行回写改 LambdaUpdateWrapper 定点更新**（并发回写窗口消除）。②**读接口权限门控**（2b457a8）——V36 种子（drawing:view/meta:view 绑三角色，V15 只读基线不变）+ 八控制器 33 读端点 @RequirePermission + 回收站/动态对象写 gate manage（internal 与个人邮箱语义端点明确不加）。③**五域子代理审查修复**（835e358，P1×4+P2×20+）——workflow rejectTo 轮次挂死（轮次分隔=最后 REJECT id）· 触发器跨租户广播 · knowledge 鉴权回归（改注解前先 grep 全文件既有注解）· JDBC 白名单收紧（注释/引号/逗号多表）· assignRoles ADMINS 守卫 · ECO mono url · DrawingPage 搜索闭包 · 定点化补齐（Org/Tenant）· PermissionQueryClient fail-closed · ACCOUNT_LOCKED 映射 · changeMyPassword 前置 · SMTP 缓存键含密码摘要 · AI 链单点 · KeyRotation CAS · DAILY 粒度 · ExecLog 租户 · actuator WriteOperation→Read · 网关白名单剥信任头 · 读门控漏网（doc/knowledge/PATCH/recycle）· Home allSettled · AppLayout 401 分流 · 链保存字段 · propertyPanels 草稿 · 脚本假绿/docker-audit **read 四变量真根因**（format 三列 read 四变量→rmi 必败）/dev-up yml 检测。④README 对齐 v1.34~v1.38（前四次发版未跟进清欠）。验证：verify 绿（17 模块）+vitest 73+各批真栈断言。实纱：mono 事务内回环死锁窗口再现（drawing submit→startReview 30s 超时→事务回滚，强一致正确；判停风险待观察）。含 V36 权限种子迁移（无表结构变更） | v1.38.0 |
 | #61 | v1.3.0 README 版本引用回灌 dev | — |
 | #62 | 性能调优（SerialGC/Hikari/Tomcat/缓存上界/查询下推/分包）+ 画像文档 + 自检清单 | — |
 | #63 | 性能知识制度化——PR 模板合并门 + Loop 验证器 + CONTRIBUTING | — |
