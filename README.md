@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.33.0-blue)]()
+[![Status](https://img.shields.io/badge/release-v1.38.0-blue)]()
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -191,7 +191,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## 🗺️ Roadmap
 
-**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.33.0 全部交付** ✅
+**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.38.0 全部交付** ✅
 
 | 阶段 | 交付内容 |
 |------|---------|
@@ -208,10 +208,20 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 | **v1.31 R26 并发正确性** | 系统结构复盘（4 路扫描+全复核）· 事件消费 at-least-once · 审批/检出/回流/状态机 CAS+行锁 · 心跳定点/outbox 回写/自代理 · ECR `link_key` 唯一（含 Flyway V4） |
 | **v1.32 健壮性收尾** | BOM 升版锁行/checkIn SQL 自增 · 出站请求级超时 · 网关 response-timeout + AI 并发信号量 · 事件双表保留清理 · 前端双击守卫 · uploadFile 去事务+MinIO 超时 |
 | **v1.33 复盘收尾** | 审批互斥缓存穿透修正（一级缓存实锤）· **并发回归测试 7 例** · 权限缓存/计数器三处 P2 真 bug |
+| **v1.34 安全与合规专项** | 管理员初始密码环境变量化（`ADMIN_INITIAL_PASSWORD`，mono fat jar 遮蔽四处透传）· 联系邮箱自助改造（`PUT /users/me`+四路同口径校验）· 提交身份隐私化（历史重写） |
+| **v1.35 审查清欠批一+批二** | mono multipart 键/容器 TZ/ADMINS 种子迁移/停用租户拦截/client 401 分流/回收站路径 · BOM 加行查环/CAS 三处/文档上传预检/编号引擎全量校验+真预览+停用/九页按钮门控/重置密码防重 |
+| **v1.36 批三两项产品改进** | 物料编码分类码段（流水按分类独立计数，新旧并存）· 提交人回避开关（默认关，自批 2004）· 图纸审签配置端点+审签态隐藏直接发布 |
+| **v1.37 审查遗留复核修复** | JDBC 连接器过出站白名单（SSRF 变体）· 已结项项目拒加任务 · 链分支表达式设计态校验 · ADMINS 成员变更仅 SUPER |
+| **v1.38 三批审查修复** | 清扫批（检入判本人/模板预填 stale-closure/七处定点更新）· 读接口权限门控（V36 种子+八控制器 33 端点）· 五域子代理审查 30+ 项（rejectTo 轮次挂死/触发器跨租户广播/knowledge 鉴权回归/JDBC 白名单收紧/读门控漏网） |
 
 <details>
-<summary><b>📜 完整版本历史（v1.1.0 → v1.33.0）</b></summary>
+<summary><b>📜 完整版本历史（v1.1.0 → v1.38.0）</b></summary>
 
+> v1.38.0（三批审查修复）：问题清单清扫——图纸检入判本人/连接器模板预填 stale-closure（异步加载后回调须显式传参）/四探针登录体 json.dumps/docker-audit 去静默/**七处整行回写改定点更新**（并发回写窗口）。读接口权限门控——V36 种子（drawing:view/meta:view）+八控制器 33 读端点 `@RequirePermission`+回收站/动态对象写 gate manage。五域子代理审查修复 30+ 项——**workflow rejectTo 轮次挂死**（轮次分隔=最后 REJECT id）· 触发器跨租户广播 · knowledge 鉴权回归 · JDBC 白名单收紧（注释/引号/逗号多表）· assignRoles ADMINS 守卫 · ECO mono url · 读门控漏网（doc/knowledge/PATCH/recycle）· 定点化补齐（Org/Tenant）· PermissionQueryClient fail-closed · 网关白名单剥信任头 · Home allSettled · AppLayout 401 分流等。
+> v1.37.0（审查遗留复核修复）：四项「未逐条复核」先核后修全部属实——**JDBC 连接器绕过出站白名单**（按 jdbcUrl 解析 host:port 走同一 EgressGuard，SSRF 变体；建池 fail 承接）· 已结项项目拒绝加任务（3007）· 链分支表达式设计态 SpEL 校验（6006 创建即拒）· **ADMINS 成员变更仅 SUPER**（防提权进组/踢出 admin）。
+> v1.36.0（批三：物料编码分类码段+提交人回避开关）：编号引擎 CATEGORY 段——流水按 `part_category.category_code` 独立计数，取号链路全透传，规则未配置时忽略（**新旧并存，已发布编码不变**）、启用未携带 1000 硬拒绝；`SUBMITTER_RECUSAL` 提交人回避开关（默认关，开启后发起人自批 2004 先于权限判定）；审签开关读取端点 `GET /drawings/review-config`+审签态前端隐藏直接发布/驳回；**mono yml 补 workflow/drawing 两键**（fat jar 遮蔽同类教训）。
+> v1.35.0（审查清欠批一+批二 10+13 项）：mono multipart 键修正（上传上限实为 1MB）· Dockerfile TZ · auth V35/workflow V6 种子迁移（ADMINS 补绑 4 点+收回只读 menu:system；ECR 角色 ADMIN→ADMINS 含悬挂待办）· 停用租户登录拦截 2007 · client.ts 401 按 body.code 分流 · 回收站知识域路径+七域 allSettled · 委托本地时间 · AI 启停保持原值 · BOM 加行查环 · retryApply/图纸发布 CAS+版本唯一索引 · 文档上传预检 · 编号引擎全量校验/真预览不落号/停用端点 · 九页写按钮 hasPerm 门控 · 重置密码二次确认防重。
+> v1.34.0（专项：管理员密码独立设置+联系邮箱改造）：`ADMIN_INITIAL_PASSWORD` 环境变量/配置项（未设置沿用默认，哈希存库、明文不落日志、首登强制改密保留；mono fat jar 遮蔽模块 yml——mono yml/prod compose/.env/helm 四处补透传）· `PUT /users/me` 自助邮箱+EmailModal+四路同口径校验 · CODE_OF_CONDUCT 改 GitHub 渠道 · 提交身份隐私化（全部提交历史重写强推）。
 > v1.33.0（复盘收尾+并发回归测试）：审批互斥实现修正——**MyBatis 一级缓存使锁内 selectById 重读失效**（并发测试实锤，任务行改独立 FOR UPDATE 语句穿透缓存）· 并发回归测试 7 例（act 并发单赢家/检出抢占/检入恰好一次/BOM 不可变/升版链尾/回流恰好一次）· 权限缓存 clear 对齐注释语义 · 登录/知识反馈计数 SQL 自增 · 部署约束登记 EventRetentionJob。
 > v1.32.0（健壮性收尾，复盘 P1-5~10）：BOM 升版锁行+链尾重算与 checkIn SQL 自增（并发不丢版本号）· 出站客户端请求级超时（webhook 假死不再挂满连接池）· 网关全局 response-timeout + AI 网关 LLM 并发信号量 · **事件双表保留清理**（outbox/consumed 30 天，六类表保留任务齐）· 前端双击守卫（ECR 提交/文件上传）· uploadFile 去事务 + MinIO 显式超时。
 > v1.31.0（R26 并发正确性专项）：系统结构复盘（4 路扫描+高危全复核）驱动——事件消费 **at-least-once 修复**（失败补偿删幂等行+INSERT 异常分类）· 审批实例行锁（双推进/或签死锁/会签挂死三场景）· REFERENCE 校验补租户 · 检出/惰性回流 CAS 抢占 · Part/BOM 状态机条件更新+草稿操作事务化 · 心跳定点 UPDATE（防复活已停用模块）· outbox 回写 sent_at（消除固定双投递）· drawing 自代理（事务恢复+ECO 双触发消除）· ECR 联动 `link_key` 唯一。
