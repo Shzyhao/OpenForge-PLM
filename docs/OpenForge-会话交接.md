@@ -1,14 +1,14 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-11-28（v1.37.0 发版收口——审查清单全部闭环）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-11-29（v1.38 候选三提交在 dev 待发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.37.0**（tag + GitHub Release；审查遗留 4 项复核修复——JDBC 出站防护/结项项目加任务拒绝/链分支表达式设计态校验/ADMINS 成员变更仅 SUPER） |
-| dev 最新 | 在途：问题清单清扫批（bb0ad27）+ 读接口权限校验补齐（待发版）——V36 种子（drawing:view/meta:view）+ 八控制器 33 个读端点门控（material/bom/change/knowledge/project/drawing/meta/workflow 域 + knowledge 回收站/动态对象写操作 gate manage）+ V15 只读基线语义对齐；基线=与 main 同步（v1.37.0 回灌 9c61131） |
-| main vs dev | v1.37.0 合入后同步（PR #135，e8b3eb8） |
+| dev 最新 | **在途 4 提交待发版**：bb0ad27 清扫批 → 2b457a8 读接口权限门控（V36+八控制器 33 端点）→ 835e358 五域子代理审查修复（30+ 项，含 rejectTo 挂死/跨租户广播/knowledge 鉴权回归）→ 详见下方各节；基线=与 main 同步（v1.37.0 回灌 9c61131） |
+| main vs dev | v1.37.0 合入后同步（PR #135，e8b3eb8）；**v1.38 候选 4 提交待 PR** |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
 
