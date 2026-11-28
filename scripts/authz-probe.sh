@@ -42,7 +42,7 @@ VUID=$($PSQL -c "SELECT id FROM sys_user WHERE username='probe_victim'")
 
 echo "=== [2/7] 登录 ==="
 login() { curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
-  -d "{\"username\":\"$1\",\"password\":\"$PASSWORD\"}" \
+  -d "$(python -c 'import json,sys;print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' "$1" "$PASSWORD")" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('accessToken',''))" 2>/dev/null; }
 AT=$(login admin); T2S=$(login probe_t2s); T2P=$(login probe_t2p)
 [ -n "$AT" ] && [ -n "$T2S" ] && [ -n "$T2P" ] && echo "  三令牌就绪" || { echo "  登录失败，退出"; exit 1; }

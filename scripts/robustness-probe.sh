@@ -21,8 +21,10 @@ resp() { local m=$1 p=$2 t=$3; shift 3
   curl -s -m 10 -X "$m" "$GW$p" -H "Authorization: Bearer $t" -H "Content-Type: application/json" "$@" 2>/dev/null; }
 
 echo "=== [1/6] 登录 ==="
+# 登录体经 python json.dumps 构造（2026-11-28 复核：手拼 JSON 在密码含 " 或 \ 时非法）
+LOGIN_BODY=$(python -c 'import json,sys;print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' admin "$PASSWORD")
 TOKEN=$(curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
-  -d "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" \
+  -d "$LOGIN_BODY" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('accessToken',''))" 2>/dev/null)
 [ -n "$TOKEN" ] && ok "admin 登录" || { echo "  登录失败"; exit 1; }
 

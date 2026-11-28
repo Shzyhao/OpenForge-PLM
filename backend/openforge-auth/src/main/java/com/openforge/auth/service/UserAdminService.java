@@ -188,7 +188,12 @@ public class UserAdminService {
         if (orgId != null) {
             target.setOrgId(orgId);
         }
-        userMapper.updateById(target);
+        // 定点更新（2026-11-28 复核顺带发现：整行回写会用读取时快照覆盖并发的密码/计数变更）
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, target.getId())
+                .set(displayName != null && !displayName.isBlank(), SysUser::getDisplayName, displayName)
+                .set(email != null, SysUser::getEmail, email)
+                .set(orgId != null, SysUser::getOrgId, orgId));
         return target;
     }
 
@@ -202,7 +207,9 @@ public class UserAdminService {
         }
         validateEmailFormat(email);
         user.setEmail(email.trim());
-        userMapper.updateById(user);
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, userId)
+                .set(SysUser::getEmail, email.trim()));
         securityLogService.audit(userId, "EMAIL_CHANGE", "USER",
                 String.valueOf(userId), "用户 " + user.getUsername() + " 更新了自己的联系邮箱");
     }
@@ -219,7 +226,9 @@ public class UserAdminService {
             throw new BizException(ErrorCode.FORBIDDEN, "不能停用自己的账号");
         }
         target.setStatus(enable ? "ACTIVE" : "DISABLED");
-        userMapper.updateById(target);
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, id)
+                .set(SysUser::getStatus, target.getStatus()));
         securityLogService.audit(operatorId, enable ? "USER_ENABLE" : "USER_DISABLE", "USER",
                 String.valueOf(id), (enable ? "启用" : "停用") + "用户 " + target.getUsername());
         return target;
@@ -239,7 +248,14 @@ public class UserAdminService {
         target.setFirstLoginChange(1); // 重置后下次登录强制改密（方案 E6）
         target.setFailedLoginCount(0);
         target.setLockedUntil(null);
-        userMapper.updateById(target);
+        // 定点更新（同上：防整行回写覆盖并发变更）
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, id)
+                .set(SysUser::getPasswordHash, target.getPasswordHash())
+                .set(SysUser::getPasswordUpdatedAt, target.getPasswordUpdatedAt())
+                .set(SysUser::getFirstLoginChange, 1)
+                .set(SysUser::getFailedLoginCount, 0)
+                .set(SysUser::getLockedUntil, null));
         securityLogService.audit(operatorId, "USER_RESET_PASSWORD", "USER",
                 String.valueOf(id), "重置用户 " + target.getUsername() + " 的密码");
         log.info("password reset by operator {} for user {}", operatorId, target.getUsername());
@@ -280,7 +296,14 @@ public class UserAdminService {
         user.setFirstLoginChange(0); // 完成改密，解除强制状态
         user.setFailedLoginCount(0);
         user.setLockedUntil(null);
-        userMapper.updateById(user);
+        // 定点更新（同上）
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getId, userId)
+                .set(SysUser::getPasswordHash, user.getPasswordHash())
+                .set(SysUser::getPasswordUpdatedAt, user.getPasswordUpdatedAt())
+                .set(SysUser::getFirstLoginChange, 0)
+                .set(SysUser::getFailedLoginCount, 0)
+                .set(SysUser::getLockedUntil, null));
         securityLogService.audit(userId, "PASSWORD_CHANGE", "USER",
                 String.valueOf(userId), "用户 " + user.getUsername() + " 修改了自己的密码");
         log.info("password changed by user {}", user.getUsername());
@@ -299,7 +322,9 @@ public class UserAdminService {
                 throw new BizException(ErrorCode.FORBIDDEN, "不能停用自己的账号: " + target.getUsername());
             }
             target.setStatus(enable ? "ACTIVE" : "DISABLED");
-            userMapper.updateById(target);
+            userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                    .eq(SysUser::getId, id)
+                    .set(SysUser::getStatus, target.getStatus()));
             changed.add(target.getUsername());
             securityLogService.audit(operatorId, enable ? "USER_ENABLE" : "USER_DISABLE", "USER",
                     String.valueOf(id), "批量" + (enable ? "启用" : "停用") + "用户 " + target.getUsername());

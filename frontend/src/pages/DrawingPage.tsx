@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, Drawer, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, theme,
-  Typography, Upload, message,
+  Tooltip, Typography, Upload, message,
 } from 'antd'
 import {
   DeleteOutlined, DownloadOutlined, EyeOutlined, LinkOutlined, PlusOutlined, ReloadOutlined,
@@ -43,7 +43,7 @@ function formatSize(bytes: number): string {
 
 export default function DrawingPage() {
   const { token } = theme.useToken()
-  const { hasPerm } = usePerm()
+  const { hasPerm, user } = usePerm()
   const canManage = hasPerm('drawing:manage')
 
   const [data, setData] = useState<DrawingInfo[]>([])
@@ -320,9 +320,12 @@ export default function DrawingPage() {
                     <Button size="small" onClick={() => void doAction('check-out', '已检出')}>检出</Button>
                   )}
                   {current.checkedOutBy && (
-                    <Button size="small" type="primary" onClick={() => void doAction('check-in', '已检入（小版本 +1）')}>
-                      检入
-                    </Button>
+                    <Tooltip title={current.checkedOutBy === user?.id ? undefined : `仅检出人（${current.checkedOutBy}）可检入`}>
+                      <Button size="small" type="primary" disabled={current.checkedOutBy !== user?.id}
+                        onClick={() => void doAction('check-in', '已检入（小版本 +1）')}>
+                        检入
+                      </Button>
+                    </Tooltip>
                   )}
                   <Button size="small" disabled={!!current.checkedOutBy}
                     onClick={() => void doAction('submit', '已提交评审')}>提交评审</Button>

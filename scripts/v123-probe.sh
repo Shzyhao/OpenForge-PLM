@@ -40,8 +40,9 @@ resp() { local m=$1 p=$2 t=$3; shift 3
   curl -s -m 8 -X "$m" "$GW$p" -H "Authorization: Bearer $t" -H "Content-Type: application/json" "$@" 2>/dev/null; }
 
 echo "=== [1/7] 登录与被委托人就绪 ==="
+# 登录体经 python json.dumps 构造（2026-11-28 复核：手拼 JSON 在密码含 " 或 \ 时非法）
 login() { curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
-  -d "{\"username\":\"$1\",\"password\":\"$PASSWORD\"}" | jget accessToken; }
+  -d "$(python -c 'import json,sys;print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' "$1" "$PASSWORD")" | jget accessToken; }
 AT=$(login admin)
 [ -n "$AT" ] && ok "admin 登录" || { echo "  登录失败，退出"; exit 1; }
 ADMINID=$($PSQL -c "SELECT id FROM sys_user WHERE username='admin'")

@@ -17,8 +17,10 @@ echo "=== [1/3] 网关健康与登录 ==="
 HEALTH=$(curl -s -m 5 "$GW/actuator/health" || true)
 echo "$HEALTH" | grep -q '"UP"' && ok "gateway /actuator/health UP" || { fail "gateway 健康检查：$HEALTH"; }
 
+# 登录体经 python json.dumps 构造（2026-11-28 复核：手拼 JSON 在密码含 " 或 \ 时非法）
+LOGIN_BODY=$(python -c 'import json,sys;print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' admin "$PASSWORD")
 LOGIN=$(curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
-  -d "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" || true)
+  -d "$LOGIN_BODY" || true)
 TOKEN=$(echo "$LOGIN" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('accessToken',''))" 2>/dev/null || true)
 [ -n "$TOKEN" ] && ok "登录获取 accessToken（len=${#TOKEN}）" || { fail "登录失败: $(echo $LOGIN | head -c 120)"; }
 

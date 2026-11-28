@@ -7,7 +7,7 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.37.0**（tag + GitHub Release；审查遗留 4 项复核修复——JDBC 出站防护/结项项目加任务拒绝/链分支表达式设计态校验/ADMINS 成员变更仅 SUPER） |
-| dev 最新 | 与 main 同步（v1.37.0 发版后回灌，e8b3eb8）；无在途功能 |
+| dev 最新 | 在途：问题清单清扫批（2026-11-28，待发版）——图纸检入判本人/连接器模板预填 stale-closure/探针脚本 JSON 健壮性/docker-audit rmi 失败可见/UserAdminService 定点更新（并发回写窗口）；基线=与 main 同步（v1.37.0 回灌 9c61131） |
 | main vs dev | v1.37.0 合入后同步（PR #135，e8b3eb8） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
@@ -27,6 +27,14 @@
 ## 批三（2026-11-28 收口，已发版 v1.36.0 · PR #134）：物料编码分类码段 + 提交人回避开关
 
 ## 审查遗留 4 项复核修复（2026-11-28，已发版 v1.37.0 · PR #135）
+
+## 问题清单清扫批（2026-11-28，待发版）：登记在案的中小缺陷
+
+1. **图纸「检入」按钮判本人**（批二只修了文档侧）：DrawingPage 检入按钮 disabled=非检出人（Tooltip 提示）。
+2. **连接器「从模板新建」预填从未生效**：mount 时 applyPreset 闭包捕获的 presets 尚为空数组（fetch 回来后调用恒不命中）——applyPreset 支持传入已加载清单；openCreate 重置后亦补预填。stale-closure 教训：**异步加载后立刻引用 state 的回调，要把新值作为参数传入**。
+3. **四探针脚本登录体健壮性**：手拼 JSON 在密码含 `"`/`\` 时非法——改 python json.dumps 构造（smoke/robustness/v123/authz）。
+4. **docker-audit.sh clean 段镜像删除去静默**（第 13 轮实纱整批失败无人知晓）——失败可见，配合清理后状态复查。
+5. **UserAdminService/AuthService 定点更新**：login 成功清零计数/update/resetPassword/changeStatus(+Batch)/changeMyPassword/updateMyEmail 七处 selectById+整行回写改为 LambdaUpdateWrapper 定点列更新——消除毫秒窗口内整行快照覆盖并发密码/资料/计数变更的竞态。
 
 > 「未逐条复核」子代理报告项按纪律先核后修——四项全部属实并修复（各附真栈/单测钉子）：
 

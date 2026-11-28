@@ -130,7 +130,13 @@ class UserAdminServiceTest {
 
         service.updateMyEmail(NORMAL_USER, "user@example.com");
 
-        verify(userMapper).updateById(target);
+        // 定点更新（2026-11-28 复核）：断言走 update(null, wrapper) 且 email 入参正确
+        verify(userMapper).update(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.argThat(w -> {
+                    var wrapper = (com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<?>) w;
+                    return String.valueOf(wrapper.getSqlSet()).contains("email")
+                            && wrapper.getParamNameValuePairs().containsValue("user@example.com");
+                }));
         assertThat(target.getEmail()).isEqualTo("user@example.com");
         verify(securityLogService).audit(eq(NORMAL_USER), eq("EMAIL_CHANGE"), eq("USER"),
                 eq(String.valueOf(NORMAL_USER)), anyString());
