@@ -43,6 +43,7 @@ public class MetaObjectController {
     }
 
     @GetMapping
+    @RequirePermission("meta:view")
     public ApiResponse<PageResponse<MetaObjectSummaryResponse>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize) {
@@ -50,6 +51,7 @@ public class MetaObjectController {
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("meta:view")
     public ApiResponse<MetaObjectDetailResponse> detail(@PathVariable Long id) {
         return ApiResponse.ok(metaObjectService.detail(id));
     }
@@ -82,6 +84,7 @@ public class MetaObjectController {
     // ===== F3-2 表单/列表设计器 =====
 
     @GetMapping("/{id}/layouts/{layoutType}")
+    @RequirePermission("meta:view")
     public ApiResponse<java.util.Map<String, Object>> getLayout(
             @PathVariable Long id, @PathVariable String layoutType) {
         return ApiResponse.ok(metaLayoutService.getLayout(id, layoutType));

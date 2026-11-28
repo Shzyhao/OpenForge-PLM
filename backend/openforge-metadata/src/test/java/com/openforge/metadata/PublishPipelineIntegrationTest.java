@@ -78,7 +78,7 @@ class PublishPipelineIntegrationTest {
     @DisplayName("发布闭环：四权限点(ADMINS) + Schema 知识同步 + AI 表登记 + EXTENSION 模块注册 一次成链")
     void publishWiresAllDownstreams() throws Exception {
         when(permissionQueryClient.fetch(ArgumentMatchers.eq(1L)))
-                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage")));
+                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage", "meta:view")));
         long id = modelObject("pipeline_obj");
 
         mockMvc.perform(post("/api/v1/meta/objects/{id}/publish", id).header("X-User-Id", 1))
@@ -113,7 +113,7 @@ class PublishPipelineIntegrationTest {
     @DisplayName("权限点创建失败阻断发布：状态保持 DRAFT，知识/AI 不再被调用")
     void permissionFailureBlocksPublish() throws Exception {
         when(permissionQueryClient.fetch(ArgumentMatchers.eq(1L)))
-                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage")));
+                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage", "meta:view")));
         doThrow(new BizException(com.openforge.common.api.ErrorCode.INTERNAL_ERROR, "权限服务不可用"))
                 .when(pipelineClients).ensurePermission(anyString(), anyString(), ArgumentMatchers.anyList());
         long id = modelObject("perm_fail_obj");
@@ -121,7 +121,7 @@ class PublishPipelineIntegrationTest {
         mockMvc.perform(post("/api/v1/meta/objects/{id}/publish", id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.code").value(5000));
 
-        mockMvc.perform(get("/api/v1/meta/objects/{id}", id))
+        mockMvc.perform(get("/api/v1/meta/objects/{id}", id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.data.status").value("DRAFT"));
         verify(pipelineClients, never()).syncSchemaItem(anyString(), anyString(), anyString());
         verify(pipelineClients, never()).registerAiTable(anyString(), anyString());
@@ -131,7 +131,7 @@ class PublishPipelineIntegrationTest {
     @DisplayName("B2-2 事件优先：MQ 发送成功时不回退 knowledge 同步 HTTP；AI 表登记保持直连")
     void eventSentSkipsHttpFallback() throws Exception {
         when(permissionQueryClient.fetch(ArgumentMatchers.eq(1L)))
-                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage")));
+                .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("meta:manage", "meta:view")));
         org.mockito.Mockito.when(eventPublisher.publish(
                         ArgumentMatchers.eq("openforge-meta"), ArgumentMatchers.eq("schema.migrated"),
                         ArgumentMatchers.anyMap()))

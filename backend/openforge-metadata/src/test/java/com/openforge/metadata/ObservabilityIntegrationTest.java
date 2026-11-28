@@ -21,6 +21,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ObservabilityIntegrationTest {
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.openforge.security.PermissionQueryClient permissionQueryClient;
+
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -36,7 +40,9 @@ class ObservabilityIntegrationTest {
     @Test
     @DisplayName("traceId 贯穿：请求头 → 响应头 + 响应体同值（含 404 错误响应）")
     void traceIdPropagatesToBody() throws Exception {
-        mockMvc.perform(get("/api/v1/meta/objects/999999").header("X-Trace-Id", "aa-bb-11-22"))
+        org.mockito.Mockito.when(permissionQueryClient.fetch(1L))
+                .thenReturn(new com.openforge.security.PermissionView(1L, "SUPER", java.util.List.of(), java.util.List.of()));
+        mockMvc.perform(get("/api/v1/meta/objects/999999").header("X-User-Id", 1).header("X-Trace-Id", "aa-bb-11-22"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.traceId").value("aa-bb-11-22"));
 

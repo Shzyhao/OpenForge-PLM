@@ -75,7 +75,7 @@ class MetaObjectIntegrationTest {
     @Test
     @DisplayName("建模→列表→详情→DDL 预览→DDL 真实执行并可写入读取 全链路")
     void modelingToExecutableDdl() throws Exception {
-        mockPerms(1L, "meta:manage");
+        mockPerms(1L, "meta:manage", "meta:view");
 
         // 建模：DRAFT 落库，表名 dyn_ 前缀，refField 默认 id，字段按定义顺序
         mockMvc.perform(post("/api/v1/meta/objects").header("X-User-Id", 1)
@@ -93,12 +93,12 @@ class MetaObjectIntegrationTest {
                 .andExpect(jsonPath("$.data.fields[5].refField").value("id"));
 
         // 列表：字段数统计（过滤定位，避免依赖插入顺序）
-        mockMvc.perform(get("/api/v1/meta/objects").param("page", "1").param("pageSize", "50"))
+        mockMvc.perform(get("/api/v1/meta/objects").header("X-User-Id", 1).param("page", "1").param("pageSize", "50"))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.items[?(@.objectKey=='equipment')].fieldCount", hasItem(6)));
 
         // DDL 预览与真实执行同源：在 H2 上逐条执行后写入读取
-        MvcResult ddlResult = mockMvc.perform(get("/api/v1/meta/objects/{id}/ddl", idOf("equipment"))
+        MvcResult ddlResult = mockMvc.perform(get("/api/v1/meta/objects/{id}/ddl", idOf("equipment")).header("X-User-Id", 1)
                         .header("X-User-Id", 1))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.tableName").value("dyn_equipment"))
@@ -137,7 +137,7 @@ class MetaObjectIntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(2004));
         // 有权限放行
-        mockPerms(3L, "meta:manage");
+        mockPerms(3L, "meta:manage", "meta:view");
         mockMvc.perform(post("/api/v1/meta/objects").header("X-User-Id", 3)
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(jsonPath("$.code").value(0));
@@ -146,7 +146,7 @@ class MetaObjectIntegrationTest {
     @Test
     @DisplayName("建模红线：重复键 3010 / 非法字段 1000 / 引用不存在 3012 / 非法引用展示字段 3011")
     void modelingRedLines() throws Exception {
-        mockPerms(1L, "meta:manage");
+        mockPerms(1L, "meta:manage", "meta:view");
         mockMvc.perform(post("/api/v1/meta/objects").header("X-User-Id", 1)
                         .contentType(MediaType.APPLICATION_JSON).content(equipmentBody("dup_obj")))
                 .andExpect(jsonPath("$.code").value(0));
@@ -189,7 +189,7 @@ class MetaObjectIntegrationTest {
     @Test
     @DisplayName("草稿可改（字段全量替换）；已发布不可改 4010；不存在 404")
     void draftUpdateRules() throws Exception {
-        mockPerms(1L, "meta:manage");
+        mockPerms(1L, "meta:manage", "meta:view");
         mockMvc.perform(post("/api/v1/meta/objects").header("X-User-Id", 1)
                         .contentType(MediaType.APPLICATION_JSON).content(equipmentBody("draft_obj")))
                 .andExpect(jsonPath("$.code").value(0));
@@ -218,7 +218,7 @@ class MetaObjectIntegrationTest {
                 .andExpect(jsonPath("$.code").value(4010));
 
         // 不存在
-        mockMvc.perform(get("/api/v1/meta/objects/999999"))
+        mockMvc.perform(get("/api/v1/meta/objects/999999").header("X-User-Id", 1))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(4009));
     }

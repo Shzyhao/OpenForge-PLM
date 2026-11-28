@@ -37,6 +37,7 @@ public class WorkflowController {
     }
 
     @GetMapping("/defs")
+    @RequirePermission("workflow:view")
     public ApiResponse<List<WorkflowDef>> defs() {
         return ApiResponse.ok(engine.listDefs());
     }
@@ -50,17 +51,20 @@ public class WorkflowController {
     }
 
     @GetMapping("/instances/{id}")
+    @RequirePermission("workflow:view")
     public ApiResponse<WorkflowInstance> instance(@PathVariable Long id) {
         return ApiResponse.ok(engine.instance(id));
     }
 
     /** 流程实例状态分布统计（报表）。 */
     @GetMapping("/stats")
+    @RequirePermission("workflow:view")
     public ApiResponse<java.util.Map<String, Long>> stats() {
         return ApiResponse.ok(engine.instanceStats());
     }
 
     @GetMapping("/tasks/my")
+    @RequirePermission("workflow:view")
     public ApiResponse<List<WorkflowTask>> myTasks(HttpServletRequest request) {
         return ApiResponse.ok(engine.myTasks(currentUserId(request)));
     }

@@ -60,7 +60,7 @@ class MetaLayoutIntegrationTest {
         long id = modelObject("layout_obj");
 
         // 未设计：默认布局（全可见、按建模顺序），customized=false
-        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/LIST", id))
+        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/LIST", id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.customized").value(false))
                 .andExpect(jsonPath("$.data.fields.length()").value(3))
@@ -90,7 +90,7 @@ class MetaLayoutIntegrationTest {
                 .andExpect(jsonPath("$.code").value(1000));
 
         // 非法类型拒绝
-        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/GRID", id))
+        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/GRID", id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.code").value(1000));
 
         // 建模新增字段 → 已保存布局自动补入末尾（制品与元数据对齐）
@@ -105,7 +105,7 @@ class MetaLayoutIntegrationTest {
                                  ]}
                                 """))
                 .andExpect(jsonPath("$.code").value(0));
-        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/LIST", id))
+        mockMvc.perform(get("/api/v1/meta/objects/{id}/layouts/LIST", id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.data.fields.length()").value(4))
                 .andExpect(jsonPath("$.data.fields[3].fieldKey").value("weight"))
                 .andExpect(jsonPath("$.data.fields[0].fieldKey").value("price"));   // 设计顺序保留

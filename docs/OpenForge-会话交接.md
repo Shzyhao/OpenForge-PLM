@@ -7,7 +7,7 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.37.0**（tag + GitHub Release；审查遗留 4 项复核修复——JDBC 出站防护/结项项目加任务拒绝/链分支表达式设计态校验/ADMINS 成员变更仅 SUPER） |
-| dev 最新 | 在途：问题清单清扫批（2026-11-28，待发版）——图纸检入判本人/连接器模板预填 stale-closure/探针脚本 JSON 健壮性/docker-audit rmi 失败可见/UserAdminService 定点更新（并发回写窗口）；基线=与 main 同步（v1.37.0 回灌 9c61131） |
+| dev 最新 | 在途：问题清单清扫批（bb0ad27）+ 读接口权限校验补齐（待发版）——V36 种子（drawing:view/meta:view）+ 八控制器 33 个读端点门控（material/bom/change/knowledge/project/drawing/meta/workflow 域 + knowledge 回收站/动态对象写操作 gate manage）+ V15 只读基线语义对齐；基线=与 main 同步（v1.37.0 回灌 9c61131） |
 | main vs dev | v1.37.0 合入后同步（PR #135，e8b3eb8） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
@@ -29,6 +29,13 @@
 ## 审查遗留 4 项复核修复（2026-11-28，已发版 v1.37.0 · PR #135）
 
 ## 问题清单清扫批（2026-11-28，待发版）：登记在案的中小缺陷
+
+## 读接口权限校验补齐（2026-11-28，待发版）：审查项「读接口普遍无 @RequirePermission」
+
+1. **V36 种子**：新增 `drawing:view` / `meta:view`（OPERATION），按 V15 模式绑 ADMINS/ENGINEER/VIEWER（只读基线语义不变）。
+2. **八控制器 33 个端点补注解**：change（requests/detail/stats）· knowledge（items/search→view；recycle/restore/purge→manage）· bom（6 个 GET→view）· category tree→material:view · part（list/stats/detail→view；recycle→part:delete）· 元对象（list/detail/layouts→meta:view）· 动态记录（list/detail→meta:view；recycle/restore/purge/删除/新建→meta:manage）· project（4 个 GET→view）· drawing（7 个 GET→view；review-config 保持登录即可）· workflow（defs/instances/stats/tasks-my→view）。**不含**：internal 族（内部令牌守卫）、个人邮箱语义端点（通知/委托/我的任务 act/feedback）、AuthController。
+3. **测试适配**：metadata 七个测试类补 meta:view stub 与 X-User-Id header（无 header 用例——permissionGating 的 401 断言保留为故意）。
+4. **真栈验收**：VIEWER 读物料/图纸/动态对象全部 code 0（含新码）；无角色用户读物料 2004 material:view；VIEWER 写物料 2004 part:create。V15 只读基线语义不变。
 
 1. **图纸「检入」按钮判本人**（批二只修了文档侧）：DrawingPage 检入按钮 disabled=非检出人（Tooltip 提示）。
 2. **连接器「从模板新建」预填从未生效**：mount 时 applyPreset 闭包捕获的 presets 尚为空数组（fetch 回来后调用恒不命中）——applyPreset 支持传入已加载清单；openCreate 重置后亦补预填。stale-closure 教训：**异步加载后立刻引用 state 的回调，要把新值作为参数传入**。

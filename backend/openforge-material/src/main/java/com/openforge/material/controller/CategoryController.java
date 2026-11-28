@@ -33,6 +33,7 @@ public class CategoryController {
     }
 
     @GetMapping("/tree")
+    @RequirePermission("material:view")
     public ApiResponse<List<CategoryNodeResponse>> tree() {
         return ApiResponse.ok(categoryService.tree());
     }
