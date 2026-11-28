@@ -36,6 +36,7 @@ public class KnowledgeController {
     // ===== 回收站（v1.25 设计 §4）=====
 
     @org.springframework.web.bind.annotation.DeleteMapping("/{id}")
+    @com.openforge.common.annotation.RequirePermission("knowledge:manage")
     public ApiResponse<Void> delete(@org.springframework.web.bind.annotation.PathVariable Long id) {
         knowledgeService.deleteItem(id);
         return ApiResponse.ok();
@@ -47,12 +48,14 @@ public class KnowledgeController {
     }
 
     @org.springframework.web.bind.annotation.PostMapping("/{id}/restore")
+    @com.openforge.common.annotation.RequirePermission("knowledge:manage")
     public ApiResponse<KnowledgeItem> restore(@org.springframework.web.bind.annotation.PathVariable Long id) {
         return ApiResponse.ok(knowledgeService.restoreItem(id));
     }
 
     /** 彻底删除（不可逆）。 */
     @org.springframework.web.bind.annotation.PostMapping("/{id}/purge")
+    @com.openforge.common.annotation.RequirePermission("knowledge:manage")
     public ApiResponse<KnowledgeItem> purge(@org.springframework.web.bind.annotation.PathVariable Long id) {
         return ApiResponse.ok(knowledgeService.purgeItem(id));
     }

@@ -17,19 +17,27 @@ export default function Home() {
 
   useEffect(() => {
     fetchCurrentUser().then(setUser).catch(() => undefined)
-    Promise.all([
+    // 域间独立加载（读接口 view 门控后：单域无权限/模块停用不再拖空整页）
+    Promise.allSettled([
       get<Record<string, number>>('/api/v1/parts/stats'),
       get<Record<string, number>>('/api/v1/changes/stats'),
       get<Record<string, number>>('/api/v1/workflow/stats'),
-    ]).then(([partStats, ecrStats, flowStats]) => {
+    ]).then((results) => {
+      const empty: Record<string, number> = {}
+      const val = (r: PromiseSettledResult<Record<string, number>>) =>
+        r.status === 'fulfilled' ? r.value : empty
+      const partStats = val(results[0])
+      const ecrStats = val(results[1])
+      const flowStats = val(results[2])
       setTotals({
         parts: Object.values(partStats).reduce((a, b) => a + b, 0),
         changes: Object.values(ecrStats).reduce((a, b) => a + b, 0),
         flows: Object.values(flowStats).reduce((a, b) => a + b, 0),
       })
-      renderBar(partRef.current, '物料状态分布', partStats, 0)
-      renderBar(ecrRef.current, '变更申请（ECR）状态', ecrStats, 1)
-      renderBar(flowRef.current, '流程实例状态', flowStats, 2)
+      // 全空域不初始化图表（降级测试语义：allSettled 后空对象=无数据，保留旧"不画"行为）
+      if (Object.keys(partStats).length) renderBar(partRef.current, '物料状态分布', partStats, 0)
+      if (Object.keys(ecrStats).length) renderBar(ecrRef.current, '变更申请（ECR）状态', ecrStats, 1)
+      if (Object.keys(flowStats).length) renderBar(flowRef.current, '流程实例状态', flowStats, 2)
     }).catch(() => undefined).finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])

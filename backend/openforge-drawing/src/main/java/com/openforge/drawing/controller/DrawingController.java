@@ -41,6 +41,7 @@ public class DrawingController {
     // ===== 回收站（v1.23）：软删图纸列表 + 恢复（与删除同权） =====
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("drawing:manage")
     public ApiResponse<java.util.List<DrawingInfo>> recycle() {
         return ApiResponse.ok(drawingService.trashed());
     }
@@ -136,8 +137,8 @@ public class DrawingController {
 
     @PostMapping("/{id}/submit")
     @RequirePermission("drawing:manage")
-    public ApiResponse<DrawingInfo> submit(@PathVariable Long id) {
-        return ApiResponse.ok(drawingService.submit(id));
+    public ApiResponse<DrawingInfo> submit(@PathVariable Long id, HttpServletRequest httpRequest) {
+        return ApiResponse.ok(drawingService.submit(id, currentUserId(httpRequest)));
     }
 
     @PostMapping("/{id}/approve")

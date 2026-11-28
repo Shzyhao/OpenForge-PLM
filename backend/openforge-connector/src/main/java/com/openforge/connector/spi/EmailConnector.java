@@ -67,7 +67,8 @@ public class EmailConnector implements ConnectorSpi {
     /** 按 spec 动态装配 JavaMailSender（缓存键含认证用户名，避免凭据串台）。 */
     private JavaMailSenderImpl senderOf(SmtpEmailSpec spec, String secret) {
         String username = spec.from();
-        String key = spec.host() + ":" + spec.port() + ":" + spec.from() + ":" + (secret != null);
+        String key = spec.host() + ":" + spec.port() + ":" + spec.from() + ":"
+                + (secret == null ? "anon" : Integer.toHexString(java.util.Arrays.hashCode(secret.toCharArray())));
         return senders.computeIfAbsent(key, k -> {
             JavaMailSenderImpl impl = new JavaMailSenderImpl();
             impl.setHost(spec.host());

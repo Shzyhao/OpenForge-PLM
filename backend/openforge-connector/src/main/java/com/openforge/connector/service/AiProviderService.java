@@ -155,8 +155,18 @@ public class AiProviderService {
                         .orderByAsc(AiProvider::getPriority)
                         .orderByAsc(AiProvider::getId))
                 .stream()
-                .map(p -> new DecryptedProvider(p.getBaseUrl(), cipher.decrypt(p.getApiKeyEnc()),
-                        p.getModel(), p.getTimeoutMs()))
+                .map(p -> {
+                    try {
+                        return new DecryptedProvider(p.getBaseUrl(), cipher.decrypt(p.getApiKeyEnc()),
+                                p.getModel(), p.getTimeoutMs());
+                    } catch (Exception e) {
+                        // 单 provider 密文损坏跳过（子代理实锤：任一行失败曾整链抛错致降级全失）
+                        org.slf4j.LoggerFactory.getLogger(AiProviderService.class)
+                                .warn("AI provider key decrypt failed, skip: {}", p.getProviderCode(), e);
+                        return null;
+                    }
+                })
+                .filter(java.util.Objects::nonNull)
                 .toList();
     }
 
@@ -164,7 +174,7 @@ public class AiProviderService {
      *  create=false（更新）：缺省=保持原值——2026-11-28 审查 #10 实锤：前端启停只发 {enabled}，
      *  原实现把 timeoutMs/priority 重置回默认值。 */
     private void applyRequest(AiProvider provider, SaveAiProviderRequest request, boolean create) {
-        if (request.getProviderCode() != null) {
+        if (create && request.getProviderCode() != null) {
             provider.setProviderCode(request.getProviderCode());
         }
         if (request.getProviderName() != null) {

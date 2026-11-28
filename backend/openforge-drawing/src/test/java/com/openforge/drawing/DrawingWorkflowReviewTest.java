@@ -58,7 +58,7 @@ class DrawingWorkflowReviewTest {
         DrawingInfo d = drawingService.create("审签流程图纸", 9L);
         drawingService.uploadFile(d.getId(), "main.txt",
                 new ByteArrayInputStream(content("wf-review")), "MAIN");
-        return drawingService.submit(d.getId());
+        return drawingService.submit(d.getId(), 1L);
     }
 
     @Test
@@ -66,7 +66,7 @@ class DrawingWorkflowReviewTest {
     void submitStartsWorkflow() throws Exception {
         DrawingInfo d = submittedDrawing();
         assertThat(d.getLifecycleState()).isEqualTo("REVIEWING");
-        verify(workflowClient).startReview(eq("drawing-review"), eq(d.getId()));
+        verify(workflowClient).startReview(eq("drawing-review"), eq(d.getId()), eq(1L));
     }
 
     @Test

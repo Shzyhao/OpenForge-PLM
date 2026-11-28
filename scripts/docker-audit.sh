@@ -21,11 +21,11 @@ echo "=== [2] 镜像盘点 ==="
 RUNNING_IMGS=$(docker ps --format '{{.Image}}' | sort -u)
 # openforge 自建产物（保留锚点二）
 KEEP_IMGS="$(echo "$RUNNING_IMGS"; docker images --format '{{.Repository}}:{{.Tag}}' | grep '^openforge/')"
-CLEAN_IMGS=$(docker images --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.Size}}' \
-  | grep -v '<none>' | while read -r id repo tag size; do
+CLEAN_IMGS=$(docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}' \
+  | grep -v '<none>' | while IFS='|' read -r id repo size; do
       [[ "$repo" == openforge* ]] && continue   # openforge-xxx（连字符）与 openforge/ 均为自建
       echo "$RUNNING_IMGS" | grep -q "^${repo}$" && continue
-      echo "$id|$repo:$tag|$size"
+      echo "$id|$repo|$size"
     done | sort -u | sort -t'|' -k1,1 -u)
 
 if [ -n "$CLEAN_IMGS" ]; then

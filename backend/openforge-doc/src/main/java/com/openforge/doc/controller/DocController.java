@@ -45,7 +45,7 @@ public class DocController {
         return ApiResponse.ok(docService.page(page, pageSize, title, docType));
     }
 
-    @GetMapping("/{id}")
+    @RequirePermission("doc:view")
     public ApiResponse<DocInfo> detail(@PathVariable Long id) {
         return ApiResponse.ok(docService.detail(id));
     }
@@ -60,6 +60,7 @@ public class DocController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("doc:view")
     public ApiResponse<List<DocInfo>> recycle() {
         return ApiResponse.ok(docService.trashed());
     }

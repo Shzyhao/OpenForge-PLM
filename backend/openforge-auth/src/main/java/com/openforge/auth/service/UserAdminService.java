@@ -95,7 +95,7 @@ public class UserAdminService {
         userMapper.insert(user);
 
         if (request.getRoleIds() != null && !request.getRoleIds().isEmpty()) {
-            rbacService.assignRoles(user.getId(), request.getRoleIds());
+            rbacService.assignRoles(user.getId(), operatorId, request.getRoleIds());
         }
         securityLogService.audit(operatorId, "USER_CREATE", "USER",
                 String.valueOf(user.getId()), "创建用户 " + user.getUsername());
@@ -285,6 +285,9 @@ public class UserAdminService {
     @Transactional
     public void changeMyPassword(Long userId, String oldPassword, String newPassword) {
         SysUser user = require(userId);
+        if (oldPassword == null || oldPassword.isBlank()) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "原密码不能为空");
+        }
         if (!passwordEncoder.matches(oldPassword, user.getPasswordHash())) {
             throw new BizException(ErrorCode.BAD_CREDENTIALS, "原密码不正确");
         }

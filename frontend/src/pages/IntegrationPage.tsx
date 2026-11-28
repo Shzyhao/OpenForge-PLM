@@ -530,6 +530,9 @@ export default function IntegrationPage() {
     try {
       await updateConnector(chainConn.id, {
         connName: chainConn.connName, connType: 'CHAIN', spec,
+        // 子代理实锤：后端全量覆盖——description 从列表行带回；触发器在 openCanvas 进入前即无
+        // （链连接器触发器恒 NONE）；ACL 列表行不带，画布保存保持既有清空语义（编排入口未提供 ACL 编辑）
+        description: chainConn.description ?? undefined,
       } as never)
       message.success('编排链已保存')
       setChainConn(null)

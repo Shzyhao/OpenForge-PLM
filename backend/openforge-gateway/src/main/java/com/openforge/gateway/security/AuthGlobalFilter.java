@@ -53,7 +53,13 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String path = exchange.getRequest().getPath().value();
         if (whitelist.stream().anyMatch(p -> pathMatcher.match(p, path))) {
-            return chain.filter(exchange);
+            // 白名单路径同样剥除信任头（子代理实锤：直连绕过网关可伪造 X-User-Id 到白名单端点）
+            ServerWebExchange whitelisted = exchange.mutate()
+                    .request(exchange.getRequest().mutate()
+                            .headers(this::stripTrustHeaders)
+                            .build())
+                    .build();
+            return chain.filter(whitelisted);
         }
 
         String auth = exchange.getRequest().getHeaders().getFirst("Authorization");
@@ -70,13 +76,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
         // 清除外部同名头后注入信任头，防止下游被伪造；内部令牌头一并剥除
         ServerHttpRequest request = exchange.getRequest().mutate()
-                .headers(headers -> {
-                    headers.remove(HEADER_USER_ID);
-                    headers.remove(HEADER_USERNAME);
-                    headers.remove(HEADER_DISPLAY_NAME);
-                    headers.remove(HEADER_USER_TENANT);
-                    headers.remove(INTERNAL_TOKEN_HEADER);
-                })
+                .headers(this::stripTrustHeaders)
                 .header(HEADER_USER_ID, String.valueOf(claims.get("uid", Long.class)))
                 .header(HEADER_USERNAME, claims.getSubject())
                 .header(HEADER_DISPLAY_NAME, claims.get("displayName", String.class))
@@ -84,6 +84,15 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
                 .build();
 
         return chain.filter(exchange.mutate().request(request).build());
+    }
+
+    /** 剥除全部信任头（认证与白名单路径共用——白名单端点直连伪造 X-User-Id 曾可直达下游）。 */
+    private void stripTrustHeaders(org.springframework.http.HttpHeaders headers) {
+        headers.remove(HEADER_USER_ID);
+        headers.remove(HEADER_USERNAME);
+        headers.remove(HEADER_DISPLAY_NAME);
+        headers.remove(HEADER_USER_TENANT);
+        headers.remove(INTERNAL_TOKEN_HEADER);
     }
 
     /** 旧令牌（无 tenant 声明）按默认租户 0 处理。 */

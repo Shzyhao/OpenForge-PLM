@@ -127,8 +127,12 @@ const ConditionPanel = ({ node, def, readOnly, patch }: NodePanelProps) => {
 // ===== 编排步骤面板（P3 刀3）：类型选择 + ConnectorConfigPanel + 入参默认值 + 失败策略 =====
 
 const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
+  // 入参 JSON 草稿（子代理实锤：键入非法 JSON 时直接回弹丢失输入；切换节点重置）
+  const [paramsDraft, setParamsDraft] = useState<string | null>(null)
+  useEffect(() => { setParamsDraft(null) }, [node.id])
   const [credentials, setCredentials] = useState<Credential[]>([])
   const [applying, setApplying] = useState(false)
+
   const panelRef = useRef<ConnectorConfigPanelHandle>(null)
   useEffect(() => {
     let alive = true
@@ -180,9 +184,10 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
           入参默认值 JSON（调用入参/上游步骤上下文可覆盖；支持 {'{{steps.x.body.k}}'} 引用）
         </Typography.Text>
         <Input.TextArea rows={3} style={{ fontFamily: 'monospace' }} disabled={readOnly}
-          value={JSON.stringify(node.stepParams ?? {})}
+          value={paramsDraft ?? JSON.stringify(node.stepParams ?? {})}
           onChange={(e) => {
-            try { patch(node.id, { stepParams: JSON.parse(e.target.value || '{}') }) } catch { /* 非法 JSON 不落 */ }
+            setParamsDraft(e.target.value)
+            try { patch(node.id, { stepParams: JSON.parse(e.target.value || '{}') }) } catch { /* 非法 JSON 保留草稿不落 */ }
           }} />
       </label>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

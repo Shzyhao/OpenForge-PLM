@@ -96,7 +96,8 @@ public class WorkflowController {
             @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternalToken(token);
         return ApiResponse.ok(engine.start(request.getDefKey(), request.getBizType(),
-                request.getBizId(), request.getVariables(), null));
+                request.getBizId(), request.getVariables(),
+                request.getInitiatorId() != null ? request.getInitiatorId() : null));
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/internal/instances/by-biz")
@@ -137,6 +138,8 @@ public class WorkflowController {
         private String bizType;
         private Long bizId;
         private Map<String, Object> variables;
+        /** 发起人（内部启动时由调用方透传，回避开关依据；网关路径从信任头取 uid） */
+        private Long initiatorId;
     }
 
     @Data

@@ -44,6 +44,7 @@ public class BomController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("bom:view")
     public ApiResponse<java.util.List<Bom>> recycle() {
         return ApiResponse.ok(recycleService.trashedBoms());
     }

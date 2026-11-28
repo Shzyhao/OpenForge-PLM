@@ -125,7 +125,7 @@ public class EcrService {
         mapper.insert(ecr);
 
         Long instanceId = workflowClient.start(FLOW_KEY, "ECR", ecr.getId(),
-                Map.of("title", request.getTitle(), "urgency", ecr.getUrgency()));
+                Map.of("title", request.getTitle(), "urgency", ecr.getUrgency()), initiatorId);
         ecr.setWorkflowInstanceId(instanceId);
         mapper.updateById(ecr);
         log.info("ECR created: {} type={} flow={}", ecr.getEcrNumber(), changeType, instanceId);

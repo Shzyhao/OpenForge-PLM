@@ -74,12 +74,16 @@ export default function DrawingPage() {
   const [linkRole, setLinkRole] = useState('PART_DRAWING')
   const [linking, setLinking] = useState(false)
 
-  const load = useCallback(async (targetPage = page) => {
+  // filters 显式传参（2026-11-28 子代理审查实锤：onChange 里 void load(1) 用的是闭包旧筛选，
+  // 与连接器模板预填同款 stale-closure——搜索/状态筛选当时不生效，翻页后才生效）
+  const load = useCallback(async (targetPage = page, filters?: { title?: string; state?: string }) => {
+    const title = filters?.title ?? titleFilter
+    const state = filters?.state ?? stateFilter
     setLoading(true)
     try {
       const result: PageData<DrawingInfo> = await fetchDrawings({
         page: targetPage, pageSize: 15,
-        title: titleFilter || undefined, state: stateFilter || undefined,
+        title: title || undefined, state: state || undefined,
       })
       setData(result.list)
       setTotal(result.total)
@@ -284,10 +288,10 @@ export default function DrawingPage() {
     >
       <Space style={{ marginBottom: 12 }} wrap>
         <Input.Search placeholder="标题搜索" allowClear style={{ width: 240 }}
-          onSearch={(v) => { setTitleFilter(v); void load(1) }} />
+          onSearch={(v) => { setTitleFilter(v); void load(1, { title: v }) }} />
         <Select style={{ width: 140 }} allowClear placeholder="状态"
           value={stateFilter || undefined}
-          onChange={(v) => { setStateFilter(v ?? ''); void load(1) }}
+          onChange={(v) => { setStateFilter(v ?? ''); void load(1, { state: v ?? '' }) }}
           options={Object.entries(STATE_META).map(([value, m]) => ({ value, label: m.label }))} />
       </Space>
       <Table rowKey="id" size="middle" loading={loading} dataSource={data} columns={columns}

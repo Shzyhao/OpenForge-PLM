@@ -262,8 +262,19 @@ public class WorkflowEngine {
                 .eq(WorkflowTask::getNodeId, task.getNodeId()));
         List<WorkflowTask> openTasks = nodeTasks.stream().filter(WorkflowTask::isOpen).toList();
         boolean anyMode = "ANY".equals(node.mode());
+        // 会签判定按"当前轮"（2026-11-28 子代理审查实锤：rejectTo 回退后再办通过，历史轮的
+        // REJECT 任务混入 allMatch 导致实例 RUNNING 且无待办、永久挂死）。轮次分隔=最后一次
+        // REJECT 的任务 id（任务 id 单调递增）；驳回重办后本轮任务 id 必大于它。
+        Long lastRejectId = nodeTasks.stream()
+                .filter(t -> "REJECT".equals(t.getAction()))
+                .map(WorkflowTask::getId)
+                .max(Long::compare).orElse(null);
+        List<WorkflowTask> currentRound = lastRejectId == null
+                ? nodeTasks
+                : nodeTasks.stream().filter(t -> t.getId() > lastRejectId).toList();
         boolean allApproved = openTasks.isEmpty()
-                && nodeTasks.stream().allMatch(t -> "APPROVE".equals(t.getAction()));
+                && !currentRound.isEmpty()
+                && currentRound.stream().allMatch(t -> "APPROVE".equals(t.getAction()));
 
         if ("REJECT".equals(normalized)) {
             cancelOpenTasks(openTasks);

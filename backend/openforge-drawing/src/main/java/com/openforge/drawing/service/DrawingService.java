@@ -292,7 +292,7 @@ public class DrawingService {
     }
 
     @Transactional
-    public DrawingInfo submit(Long id) {
+    public DrawingInfo submit(Long id, Long operatorId) {
         DrawingInfo drawing = requireDrawing(id);
         requireDraft(drawing, "提交评审");
         if (drawing.getCheckedOutBy() != null) {
@@ -306,7 +306,7 @@ public class DrawingService {
         drawing.setLifecycleState("REVIEWING");
         drawingMapper.updateById(drawing);
         if (workflowReview) {
-            workflowClient.startReview("drawing-review", id);
+            workflowClient.startReview("drawing-review", id, operatorId);
         }
         return drawing;
     }

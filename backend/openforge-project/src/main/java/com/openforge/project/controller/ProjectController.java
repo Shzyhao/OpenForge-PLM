@@ -39,6 +39,7 @@ public class ProjectController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("project:manage")
     public ApiResponse<java.util.List<Project>> recycle() {
         return ApiResponse.ok(projectService.trashed());
     }

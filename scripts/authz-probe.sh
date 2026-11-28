@@ -61,7 +61,7 @@ iso() { local label=$1 r=$2 code; code=$(echo "$r" | codeof)
 import sys,json
 try: print('200' if json.load(sys.stdin).get('code') is not None else '200')
 except: print('nonjson')" 2>/dev/null)
-  if [ "$code" != "0" ]; then ok "$label"; else bad "$label code=0 越权可达"; fi; }
+  if [ "$code" != "0" ] && [ "$code" != "NOCODE" ]; then ok "$label"; else bad "$label code=0 越权可达"; fi; }
 iso "IDOR part GET"      "$(resp GET /api/v1/parts/$VID "$T2S")"
 iso "IDOR part PUT"      "$(resp PUT /api/v1/parts/$VID "$T2S" -d "{\"name\":\"X\",\"type\":\"RAW\",\"categoryId\":$CATID}")"
 iso "IDOR part DELETE"   "$(resp DELETE /api/v1/parts/$VID "$T2S")"

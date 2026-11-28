@@ -79,7 +79,7 @@ class AuthApplicationTests {
 
         SysRole engineer = roleMapper.selectOne(
                 new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, "ENGINEER"));
-        rbacService.assignRoles(user.getId(), List.of(engineer.getId()));
+        rbacService.assignRoles(user.getId(), 1L, List.of(engineer.getId()));
 
         assertThat(rbacService.getRoleCodesOfUser(user.getId()))
                 .containsExactly("ENGINEER");
@@ -87,7 +87,7 @@ class AuthApplicationTests {
         // 覆盖式再分配 → 只剩 VIEWER
         SysRole viewer = roleMapper.selectOne(
                 new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, "VIEWER"));
-        rbacService.assignRoles(user.getId(), List.of(viewer.getId()));
+        rbacService.assignRoles(user.getId(), 1L, List.of(viewer.getId()));
         assertThat(rbacService.getRoleCodesOfUser(user.getId()))
                 .containsExactly("VIEWER");
 

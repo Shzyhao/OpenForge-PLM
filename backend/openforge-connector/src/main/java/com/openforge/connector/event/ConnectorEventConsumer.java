@@ -111,7 +111,7 @@ public class ConnectorEventConsumer extends AbstractEventConsumer
             log.debug("历史事件已按时间闸门跳过: type={}, occurredAt={}", env.getEventType(), env.getOccurredAt());
             return;
         }
-        int fired = dispatcher.dispatchEvent(topic, env.getEventType(), env.getPayload(), env.getEventId());
+        int fired = dispatcher.dispatchEvent(topic, env.getEventType(), env.getPayload(), env.getEventId(), env.getTenantId());
         if (fired > 0) {
             io.micrometer.core.instrument.Metrics.counter("openforge_events_consumed_total",
                     "consumer", "openforge-connector-trigger", "type", env.getEventType()).increment(fired);

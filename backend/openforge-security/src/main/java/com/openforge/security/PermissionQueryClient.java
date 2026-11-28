@@ -42,12 +42,20 @@ public class PermissionQueryClient {
         if (entry != null && entry.expiresAt() > System.currentTimeMillis()) {
             return entry.view();
         }
-        ApiResponse<PermissionView> response = restClient.get()
-                .uri("/api/v1/internal/permissions/{userId}", userId)
-                .retrieve()
-                .body(TYPE);
+        ApiResponse<PermissionView> response;
+        try {
+            response = restClient.get()
+                    .uri("/api/v1/internal/permissions/{userId}", userId)
+                    .retrieve()
+                    .body(TYPE);
+        } catch (Exception e) {
+            // fail-closed：auth 不可达时明确拒绝而非裸 500（拦截器转为 2004 提示）
+            throw new com.openforge.common.api.BizException(
+                    com.openforge.common.api.ErrorCode.FORBIDDEN, "权限服务暂不可用，请稍后重试");
+        }
         if (response == null || response.getCode() != 0 || response.getData() == null) {
-            throw new IllegalStateException("权限查询失败: userId=" + userId);
+            throw new com.openforge.common.api.BizException(
+                    com.openforge.common.api.ErrorCode.FORBIDDEN, "权限查询失败: userId=" + userId);
         }
         PermissionView view = response.getData();
         if (cache.size() >= MAX_CACHE_ENTRIES) {

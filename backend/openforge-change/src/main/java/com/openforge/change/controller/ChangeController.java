@@ -35,6 +35,7 @@ public class ChangeController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/requests/recycle")
+    @RequirePermission("change:manage")
     public ApiResponse<java.util.List<com.openforge.change.entity.ChangeRequest>> requestRecycle() {
         return ApiResponse.ok(ecrService.trashed());
     }
