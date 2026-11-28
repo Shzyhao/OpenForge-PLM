@@ -39,17 +39,26 @@ public class DrawingWorkflowClient {
     }
 
     public Long startReview(String defKey, Long drawingId) {
+        return startReview(defKey, drawingId, null);
+    }
+
+    /** 批三-B：内部启动携带发起人（回避开关依据；null 与旧语义一致）。 */
+    public Long startReview(String defKey, Long drawingId, Long initiatorId) {
         moduleAvailability.ensureAvailable("workflow");
+        java.util.Map<String, Object> body = new java.util.HashMap<>();
+        body.put("defKey", defKey);
+        body.put("bizType", "DRAWING_REVIEW");
+        body.put("bizId", drawingId);
+        body.put("variables", Map.of());
+        if (initiatorId != null) {
+            body.put("initiatorId", initiatorId);
+        }
         ApiResponse<InstanceView> response;
         try {
             response = restClient.post()
                     .uri("/api/v1/workflow/internal/instances")
                     .headers(this::forwardTenant)
-                    .body(Map.of(
-                            "defKey", defKey,
-                            "bizType", "DRAWING_REVIEW",
-                            "bizId", drawingId,
-                            "variables", Map.of()))
+                    .body(body)
                     .retrieve()
                     .body(TYPE);
         } catch (Exception e) {

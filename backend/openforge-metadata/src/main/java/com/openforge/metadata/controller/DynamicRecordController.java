@@ -10,6 +10,7 @@ import com.openforge.security.PermissionView;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import com.openforge.common.annotation.RequirePermission;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,6 +37,7 @@ public class DynamicRecordController {
     private final PermissionQueryClient permissionQueryClient;
 
     @PostMapping
+    @RequirePermission("meta:manage")
     public ApiResponse<Map<String, Object>> create(
             @PathVariable String objectKey, @RequestBody Map<String, Object> body,
             HttpServletRequest request) {
@@ -44,6 +46,7 @@ public class DynamicRecordController {
     }
 
     @GetMapping
+    @RequirePermission("meta:view")
     public ApiResponse<PageResponse<Map<String, Object>>> page(
             @PathVariable String objectKey,
             @RequestParam(defaultValue = "1") long page,
@@ -59,6 +62,7 @@ public class DynamicRecordController {
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("meta:view")
     public ApiResponse<Map<String, Object>> detail(
             @PathVariable String objectKey, @PathVariable Long id, HttpServletRequest request) {
         requirePermission(objectKey + ":view", request);
@@ -76,6 +80,7 @@ public class DynamicRecordController {
     // ===== 回收站（v1.26 设计 §2）=====
 
     @GetMapping("/recycle")
+    @RequirePermission("meta:manage")
     public ApiResponse<java.util.List<Map<String, Object>>> recycle(@PathVariable String objectKey,
                                                                     HttpServletRequest request) {
         requirePermission(objectKey + ":view", request);
@@ -83,6 +88,7 @@ public class DynamicRecordController {
     }
 
     @PostMapping("/{id}/restore")
+    @RequirePermission("meta:manage")
     public ApiResponse<Void> restore(@PathVariable String objectKey, @PathVariable Long id,
                                      HttpServletRequest request) {
         requirePermission(objectKey + ":delete", request);
@@ -92,6 +98,7 @@ public class DynamicRecordController {
 
     /** 彻底删除（不可逆）。 */
     @PostMapping("/{id}/purge")
+    @RequirePermission("meta:manage")
     public ApiResponse<Void> purge(@PathVariable String objectKey, @PathVariable Long id,
                                    HttpServletRequest request) {
         requirePermission(objectKey + ":delete", request);
@@ -100,6 +107,7 @@ public class DynamicRecordController {
     }
 
     @DeleteMapping("/{id}")
+    @RequirePermission("meta:manage")
     public ApiResponse<Void> delete(
             @PathVariable String objectKey, @PathVariable Long id, HttpServletRequest request) {
         requirePermission(objectKey + ":delete", request);

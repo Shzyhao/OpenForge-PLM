@@ -91,7 +91,7 @@ class RbacServiceTest {
     void assignRolesWithUnknownRoleShouldFail() {
         when(roleMapper.selectCount(any())).thenReturn(1L); // 传了 2 个角色但只有 1 个有效
 
-        assertThatThrownBy(() -> rbacService.assignRoles(1L, List.of(10L, 999L)))
+        assertThatThrownBy(() -> rbacService.assignRoles(1L, 1L, List.of(10L, 999L)))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode())
                         .isEqualTo(ErrorCode.ROLE_NOT_FOUND));
@@ -103,7 +103,7 @@ class RbacServiceTest {
     void assignRolesShouldReplaceAll() {
         when(roleMapper.selectCount(any())).thenReturn(2L);
 
-        rbacService.assignRoles(1L, List.of(10L, 20L, 20L)); // 含重复，应去重后插入 2 条
+        rbacService.assignRoles(3L, 1L, List.of(10L, 20L, 20L)); // 含重复，应去重后插入 2 条
 
         verify(userRoleMapper, times(1)).delete(any());
         ArgumentCaptor<SysUserRole> captor = ArgumentCaptor.forClass(SysUserRole.class);
@@ -149,7 +149,7 @@ class RbacServiceTest {
     @Test
     @DisplayName("分配空角色列表：仅清空绑定")
     void assignEmptyRolesShouldOnlyDelete() {
-        rbacService.assignRoles(1L, List.of());
+        rbacService.assignRoles(1L, 1L, List.of());
 
         verify(userRoleMapper, times(1)).delete(any());
         verify(userRoleMapper, never()).insert(any(SysUserRole.class));

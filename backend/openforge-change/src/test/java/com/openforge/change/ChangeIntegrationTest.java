@@ -40,7 +40,7 @@ class ChangeIntegrationTest {
     @BeforeEach
     void stubClients() {
         when(numberClient.next("ecr")).thenAnswer(i -> "ECR" + String.format("%010d", ecrSeq.incrementAndGet()));
-        when(workflowClient.start(eq("ecr-review"), eq("ECR"), org.mockito.ArgumentMatchers.anyLong(), anyMap()))
+        when(workflowClient.start(eq("ecr-review"), eq("ECR"), org.mockito.ArgumentMatchers.anyLong(), anyMap(), org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(i -> flowSeq.incrementAndGet());
     }
 
@@ -57,7 +57,7 @@ class ChangeIntegrationTest {
         assertThat(ecr.getEcrNumber()).startsWith("ECR");
         assertThat(ecr.getState()).isEqualTo("SUBMITTED");
         assertThat(ecr.getWorkflowInstanceId()).isNotNull();
-        verify(workflowClient).start(eq("ecr-review"), eq("ECR"), eq(ecr.getId()), anyMap());
+        verify(workflowClient).start(eq("ecr-review"), eq("ECR"), eq(ecr.getId()), anyMap(), eq(7L));
     }
 
     @Test

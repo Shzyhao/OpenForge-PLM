@@ -44,6 +44,7 @@ public class BomController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("bom:view")
     public ApiResponse<java.util.List<Bom>> recycle() {
         return ApiResponse.ok(recycleService.trashedBoms());
     }
@@ -70,6 +71,7 @@ public class BomController {
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("bom:view")
     public ApiResponse<Bom> detail(@PathVariable Long id) {
         return ApiResponse.ok(bomService.requireBom(id));
     }
@@ -82,6 +84,7 @@ public class BomController {
     }
 
     @GetMapping("/{id}/lines")
+    @RequirePermission("bom:view")
     public ApiResponse<List<BomLineResponse>> lines(@PathVariable Long id) {
         return ApiResponse.ok(bomService.lineDetails(id));
     }
@@ -103,6 +106,7 @@ public class BomController {
     }
 
     @GetMapping("/{id}/lines/{lineId}/substitutes")
+    @RequirePermission("bom:view")
     public ApiResponse<List<BomLineResponse.SubstituteView>> substitutes(@PathVariable Long id,
                                                                          @PathVariable Long lineId) {
         return ApiResponse.ok(bomService.substitutes(id, lineId));
@@ -127,17 +131,20 @@ public class BomController {
     // ===== 展开 / 反查 / 对比 / 升版 =====
 
     @GetMapping("/expand")
+    @RequirePermission("bom:view")
     public ApiResponse<BomService.BomNode> expand(@RequestParam Long bomId,
                                                   @RequestParam(defaultValue = "10") int level) {
         return ApiResponse.ok(bomService.expand(bomId, level));
     }
 
     @GetMapping("/where-used")
+    @RequirePermission("bom:view")
     public ApiResponse<List<Map<String, Object>>> whereUsed(@RequestParam Long partId) {
         return ApiResponse.ok(bomService.whereUsed(partId));
     }
 
     @GetMapping("/compare")
+    @RequirePermission("bom:view")
     public ApiResponse<BomDiffResponse> compare(@RequestParam Long a, @RequestParam Long b) {
         return ApiResponse.ok(bomService.compare(a, b));
     }

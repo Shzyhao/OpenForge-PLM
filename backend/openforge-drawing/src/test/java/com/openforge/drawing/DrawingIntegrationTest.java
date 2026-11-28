@@ -80,7 +80,7 @@ class DrawingIntegrationTest {
 
         // 未检出不能提交？——未检出直接可提交（无锁即可），此处验证检出锁拦截
         drawingService.checkOut(drawing.getId(), 1L);
-        assertThatThrownBy(() -> drawingService.submit(drawing.getId()))
+        assertThatThrownBy(() -> drawingService.submit(drawing.getId(), 1L))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("检入");
         assertThatThrownBy(() -> drawingService.checkOut(drawing.getId(), 2L))
@@ -101,7 +101,7 @@ class DrawingIntegrationTest {
         drawingService.checkIn(drawing.getId(), 1L);
         assertThat(drawingService.detail(drawing.getId()).version()).isEqualTo("A/1");
 
-        DrawingInfo submitted = drawingService.submit(drawing.getId());
+        DrawingInfo submitted = drawingService.submit(drawing.getId(), 1L);
         assertThat(submitted.getLifecycleState()).isEqualTo("REVIEWING");
         // 评审中禁止传文件
         assertThatThrownBy(() -> drawingService.uploadFile(drawing.getId(), "x.txt",
@@ -109,7 +109,7 @@ class DrawingIntegrationTest {
                 .isInstanceOf(BizException.class);
         // 驳回回草稿再重新提交
         assertThat(drawingService.reject(drawing.getId()).getLifecycleState()).isEqualTo("DRAFT");
-        drawingService.submit(drawing.getId());
+        drawingService.submit(drawing.getId(), 1L);
 
         DrawingInfo released = drawingService.approve(drawing.getId(), 9L);
         assertThat(released.getLifecycleState()).isEqualTo("RELEASED");
@@ -131,7 +131,7 @@ class DrawingIntegrationTest {
         assertThat(drawingService.files(drawing.getId())).hasSize(2);
 
         // 再发布产生 B/0 快照，随后作废
-        drawingService.submit(drawing.getId());
+        drawingService.submit(drawing.getId(), 1L);
         drawingService.approve(drawing.getId(), 9L);
         assertThat(drawingService.versions(drawing.getId())).hasSize(2);
         assertThat(drawingService.obsolete(drawing.getId()).getLifecycleState()).isEqualTo("OBSOLETE");
@@ -167,7 +167,7 @@ class DrawingIntegrationTest {
         assertThat(drawingService.byPart(501L)).hasSize(1);
 
         // 发布 d1（进入 RELEASED）后删除拒绝；草稿 d2 可删
-        drawingService.submit(d1.getId());
+        drawingService.submit(d1.getId(), 1L);
         drawingService.approve(d1.getId(), 1L);
         drawingService.delete(d2.getId());
         assertThatThrownBy(() -> drawingService.delete(d1.getId()))

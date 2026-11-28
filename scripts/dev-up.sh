@@ -72,7 +72,8 @@ echo "=== [2/4] 构建后端（需先停止运行中的服务，否则 jar 被�
 # （多模块构建峰值曾是闪退直接诱因之一：MAVEN_OPTS 限 512m）
 export MAVEN_OPTS="${MAVEN_OPTS:--Xmx512m -XX:+UseSerialGC}"
 MARKER_JAR="$ROOT/backend/openforge-gateway/target/openforge-gateway-0.1.0-SNAPSHOT-exec.jar"
-STALE_SRC="$(find "$ROOT/backend" \( -name '*.java' -o -name 'pom.xml' \) -newer "$MARKER_JAR" -print -quit 2>/dev/null)"
+# yml/迁移 SQL 也计入（子代理实纱：仅改 yml/迁移时复用旧 jar——新配置缺口静默上线）
+STALE_SRC="$(find "$ROOT/backend" \( -name '*.java' -o -name 'pom.xml' -o -name '*.yml' -o -path '*db/migration*' \) -newer "$MARKER_JAR" -print -quit 2>/dev/null)"
 # 构建护栏（v1.20.0 实纱教训）：栈在跑时重打包与运行中 JVM 争内存（宿主机 OOM 闪退），
 # Windows 上还会因 jar 替换击落在跑服务——检测到任一服务健康即跳过构建并提示
 STACK_RUNNING=""

@@ -97,6 +97,9 @@ openforge:
   drawing:
     # 审签接流程引擎（v1.25 §6，默认关）——同上：mono 下必须重复声明否则恒为默认值
     workflow-review: ${DRAWING_WORKFLOW_REVIEW:false}
+  change:
+    # ECO 联动回退通知指向（子代理审查实锤：mono 下此键缺失，通知恒打 8085 被拒丢失）
+    base-url: ${CHANGE_SERVICE_URI:http://localhost:${server.port}}
   material:
     base-url: ${MATERIAL_SERVICE_URI:http://localhost:${server.port}}   # 刀2 变更执行通道（mono 回环）
   integration:

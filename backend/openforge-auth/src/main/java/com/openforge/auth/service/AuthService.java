@@ -113,11 +113,12 @@ public class AuthService {
             }
         }
 
-        // 成功：清零失败计数
+        // 成功：清零失败计数（定点更新——整行回写会用读取时快照覆盖并发的密码/资料变更）
         if (user.getFailedLoginCount() != null && user.getFailedLoginCount() > 0) {
-            user.setFailedLoginCount(0);
-            user.setLockedUntil(null);
-            userMapper.updateById(user);
+            userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
+                    .eq(SysUser::getId, user.getId())
+                    .set(SysUser::getFailedLoginCount, 0)
+                    .set(SysUser::getLockedUntil, null));
         }
 
         String token = jwtService.generate(user.getId(), user.getUsername(), user.getDisplayName(), user.getTenantId());

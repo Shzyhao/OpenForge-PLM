@@ -119,7 +119,7 @@ class MetadataPostgresContainerTest {
     @Test
     @DisplayName("真实 PG：建模→发布（DDL 执行+快照）→CRUD→跨对象引用→过滤分页→软删")
     void modelingPublishCrudOnRealPostgres() throws Exception {
-        mockPerms(1L, "meta:manage", "site:view", "site:create",
+        mockPerms(1L, "meta:manage", "meta:view", "site:view", "site:create",
                 "device:view", "device:create", "device:update", "device:delete");
 
         // 被引对象先发布

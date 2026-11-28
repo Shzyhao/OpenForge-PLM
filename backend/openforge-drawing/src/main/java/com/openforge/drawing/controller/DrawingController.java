@@ -41,6 +41,7 @@ public class DrawingController {
     // ===== 回收站（v1.23）：软删图纸列表 + 恢复（与删除同权） =====
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("drawing:manage")
     public ApiResponse<java.util.List<DrawingInfo>> recycle() {
         return ApiResponse.ok(drawingService.trashed());
     }
@@ -66,6 +67,7 @@ public class DrawingController {
     }
 
     @GetMapping
+    @RequirePermission("drawing:view")
     public ApiResponse<PageResponse<DrawingInfo>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize,
@@ -76,6 +78,7 @@ public class DrawingController {
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("drawing:view")
     public ApiResponse<DrawingInfo> detail(@PathVariable Long id) {
         return ApiResponse.ok(drawingService.detail(id));
     }
@@ -99,12 +102,14 @@ public class DrawingController {
     }
 
     @GetMapping("/{id}/files")
+    @RequirePermission("drawing:view")
     public ApiResponse<List<DrawingFile>> files(@PathVariable Long id) {
         return ApiResponse.ok(drawingService.files(id));
     }
 
     /** 下载/预览源（流式；前端经 fetch+blob 内嵌预览 PDF/图片）。 */
     @GetMapping("/{id}/files/{fileId}/download")
+    @RequirePermission("drawing:view")
     public ResponseEntity<InputStreamResource> download(@PathVariable Long id, @PathVariable Long fileId) {
         DrawingService.DownloadPayload payload = drawingService.download(id, fileId);
         String encoded = URLEncoder.encode(payload.file().getFileName(), StandardCharsets.UTF_8)
@@ -132,8 +137,8 @@ public class DrawingController {
 
     @PostMapping("/{id}/submit")
     @RequirePermission("drawing:manage")
-    public ApiResponse<DrawingInfo> submit(@PathVariable Long id) {
-        return ApiResponse.ok(drawingService.submit(id));
+    public ApiResponse<DrawingInfo> submit(@PathVariable Long id, HttpServletRequest httpRequest) {
+        return ApiResponse.ok(drawingService.submit(id, currentUserId(httpRequest)));
     }
 
     @PostMapping("/{id}/approve")
@@ -161,6 +166,7 @@ public class DrawingController {
     }
 
     @GetMapping("/{id}/versions")
+    @RequirePermission("drawing:view")
     public ApiResponse<List<DrawingVersion>> versions(@PathVariable Long id) {
         return ApiResponse.ok(drawingService.versions(id));
     }
@@ -188,12 +194,14 @@ public class DrawingController {
     }
 
     @GetMapping("/{id}/parts")
+    @RequirePermission("drawing:view")
     public ApiResponse<List<DrawingPart>> parts(@PathVariable Long id) {
         return ApiResponse.ok(drawingService.parts(id));
     }
 
     /** 按物料反查图纸（物料详情/齐套检查入口）。 */
     @GetMapping("/by-part/{partId}")
+    @RequirePermission("drawing:view")
     public ApiResponse<List<Map<String, Object>>> byPart(@PathVariable Long partId) {
         return ApiResponse.ok(drawingService.byPart(partId));
     }

@@ -144,9 +144,18 @@ public class RbacService {
         return role;
     }
 
-    /** 全量覆盖式分配：先清空再插入（事务内）。 */
+    /** 全量覆盖式分配：先清空再插入（事务内）。
+     *  2026-11-28 子代理审查实锤（复核④同族）：持 role:assign 可给自己绑 ADMINS、或清空 admin
+     *  的角色——目标/新增角色含 ADMINS 时仅 SUPER 可操作。 */
     @Transactional
-    public void assignRoles(Long userId, List<Long> roleIds) {
+    public void assignRoles(Long userId, Long operatorId, List<Long> roleIds) {
+        if (roleIds != null && !roleIds.isEmpty()) {
+            SysRole admins = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
+                    .eq(SysRole::getRoleCode, "ADMINS"));
+            if (admins != null && roleIds.contains(admins.getId())) {
+                assertAdminsMemberChangeAllowed(operatorId, admins);
+            }
+        }
         if (roleIds == null || roleIds.isEmpty()) {
             userRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getUserId, userId));
             return;

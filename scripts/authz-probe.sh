@@ -42,7 +42,7 @@ VUID=$($PSQL -c "SELECT id FROM sys_user WHERE username='probe_victim'")
 
 echo "=== [2/7] 登录 ==="
 login() { curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
-  -d "{\"username\":\"$1\",\"password\":\"$PASSWORD\"}" \
+  -d "$(python -c 'import json,sys;print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' "$1" "$PASSWORD")" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('accessToken',''))" 2>/dev/null; }
 AT=$(login admin); T2S=$(login probe_t2s); T2P=$(login probe_t2p)
 [ -n "$AT" ] && [ -n "$T2S" ] && [ -n "$T2P" ] && echo "  三令牌就绪" || { echo "  登录失败，退出"; exit 1; }
@@ -61,7 +61,7 @@ iso() { local label=$1 r=$2 code; code=$(echo "$r" | codeof)
 import sys,json
 try: print('200' if json.load(sys.stdin).get('code') is not None else '200')
 except: print('nonjson')" 2>/dev/null)
-  if [ "$code" != "0" ]; then ok "$label"; else bad "$label code=0 越权可达"; fi; }
+  if [ "$code" != "0" ] && [ "$code" != "NOCODE" ]; then ok "$label"; else bad "$label code=0 越权可达"; fi; }
 iso "IDOR part GET"      "$(resp GET /api/v1/parts/$VID "$T2S")"
 iso "IDOR part PUT"      "$(resp PUT /api/v1/parts/$VID "$T2S" -d "{\"name\":\"X\",\"type\":\"RAW\",\"categoryId\":$CATID}")"
 iso "IDOR part DELETE"   "$(resp DELETE /api/v1/parts/$VID "$T2S")"

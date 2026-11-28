@@ -273,6 +273,23 @@ public class NumberRuleService {
             throw new BizException(ErrorCode.INVALID_ARGUMENT,
                     "重置策略 " + policy + " 必须包含 DATE 段，否则相邻周期会出现重号");
         }
+        // 重置粒度必须 ≤ 日期段粒度（子代理审查实锤：DAILY 配 yyyyMM 同月跨日重号）
+        for (Segment seg : segments) {
+            if (!"DATE".equals(seg.type())) {
+                continue;
+            }
+            String p = seg.pattern() == null ? "yyyyMMdd" : seg.pattern();
+            boolean hasDay = p.contains("d") || p.contains("D");
+            boolean hasMonth = p.contains("M");
+            if ("DAILY".equals(policy) && !hasDay) {
+                throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                        "重置策略 DAILY 要求日期段含日（dd）: " + p);
+            }
+            if ("MONTHLY".equals(policy) && !hasMonth) {
+                throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                        "重置策略 MONTHLY 要求日期段含月（MM）: " + p);
+            }
+        }
     }
 
     private List<Segment> parseSegments(String json) {

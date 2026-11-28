@@ -79,6 +79,7 @@ public class KnowledgeController {
     }
 
     @GetMapping("/items")
+    @RequirePermission("knowledge:view")
     public ApiResponse<PageResponse<KnowledgeItem>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize,
@@ -87,6 +88,7 @@ public class KnowledgeController {
     }
 
     @GetMapping("/search")
+    @RequirePermission("knowledge:view")
     public ApiResponse<List<SearchHit>> search(@RequestParam String q,
                                                @RequestParam(defaultValue = "5") int topK) {
         return ApiResponse.ok(knowledgeService.search(q, topK));

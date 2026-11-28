@@ -50,9 +50,19 @@ public class TriggerDispatcher {
      * 事件 payload 覆盖静态 params（事件数据为权威输入）。返回命中执行数。
      */
     public int dispatchEvent(String topic, String eventType, Map<String, Object> payload, String eventId) {
+        return dispatchEvent(topic, eventType, payload, eventId, null);
+    }
+
+    /** 事件分发（2026-11-28 子代理审查实锤：EVENT 订阅跨租户广播——租户 A 的事件会带 A 的数据
+     *  流入 B 租户订阅的同 topic 连接器）。按信封租户严格匹配；平台(0)连接器仅消费平台(0)事件。 */
+    public int dispatchEvent(String topic, String eventType, Map<String, Object> payload,
+                             String eventId, Long tenantId) {
         List<ConnDefinition> triggers = definitionMapper.selectPublishedByTriggerType(TriggerSpecs.TYPE_EVENT);
         int fired = 0;
         for (ConnDefinition def : triggers) {
+            if (tenantId != null && !tenantId.equals(def.getTenantId())) {
+                continue;
+            }
             TriggerSpecs.TriggerConfig cfg = TriggerSpecs.parseRuntime(
                     def.getTriggerType(), def.getTriggerJson(), objectMapper);
             if (!TriggerSpecs.TYPE_EVENT.equals(cfg.type())

@@ -43,7 +43,7 @@ class DynamicRecordRecycleTest {
     void stubPerms() {
         Mockito.when(permissionQueryClient.fetch(1L))
                 .thenReturn(new PermissionView(1L, "NORMAL",
-                        java.util.List.of(), java.util.List.of("meta:manage", "recycleobj:view", "recycleobj:create",
+                        java.util.List.of(), java.util.List.of("meta:manage", "meta:view", "recycleobj:view", "recycleobj:create",
                         "recycleobj:update", "recycleobj:delete")));
     }
 

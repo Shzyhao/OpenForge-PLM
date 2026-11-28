@@ -35,6 +35,7 @@ public class ChangeController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/requests/recycle")
+    @RequirePermission("change:manage")
     public ApiResponse<java.util.List<com.openforge.change.entity.ChangeRequest>> requestRecycle() {
         return ApiResponse.ok(ecrService.trashed());
     }
@@ -60,6 +61,7 @@ public class ChangeController {
     }
 
     @GetMapping("/requests")
+    @RequirePermission("change:view")
     public ApiResponse<PageResponse<ChangeRequest>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize,
@@ -76,12 +78,14 @@ public class ChangeController {
     }
 
     @GetMapping("/requests/{id}")
+    @RequirePermission("change:view")
     public ApiResponse<EcrDetailResponse> detail(@PathVariable Long id) {
         return ApiResponse.ok(ecrService.detail(id));
     }
 
     /** ECR 统计（报表）：by=state（默认）/ type。 */
     @GetMapping("/stats")
+    @RequirePermission("change:view")
     public ApiResponse<java.util.Map<String, Long>> stats(@RequestParam(defaultValue = "state") String by) {
         return ApiResponse.ok(ecrService.stats(by));
     }

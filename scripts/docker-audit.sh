@@ -21,11 +21,11 @@ echo "=== [2] 镜像盘点 ==="
 RUNNING_IMGS=$(docker ps --format '{{.Image}}' | sort -u)
 # openforge 自建产物（保留锚点二）
 KEEP_IMGS="$(echo "$RUNNING_IMGS"; docker images --format '{{.Repository}}:{{.Tag}}' | grep '^openforge/')"
-CLEAN_IMGS=$(docker images --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.Size}}' \
-  | grep -v '<none>' | while read -r id repo tag size; do
+CLEAN_IMGS=$(docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}' \
+  | grep -v '<none>' | while IFS='|' read -r id repo size; do
       [[ "$repo" == openforge* ]] && continue   # openforge-xxx（连字符）与 openforge/ 均为自建
       echo "$RUNNING_IMGS" | grep -q "^${repo}$" && continue
-      echo "$id|$repo:$tag|$size"
+      echo "$id|$repo|$size"
     done | sort -u | sort -t'|' -k1,1 -u)
 
 if [ -n "$CLEAN_IMGS" ]; then
@@ -75,7 +75,8 @@ echo "=== [clean] 开始清理 ==="
 [ -n "$STOPPED" ] && echo "$STOPPED" | cut -d'|' -f1 | xargs -r docker rm
 [ -n "$DANGLING" ] && docker rmi $DANGLING >/dev/null 2>&1
 if [ -n "$CLEAN_IMGS" ]; then
-  echo "$CLEAN_IMGS" | cut -d'|' -f2 | xargs -r docker rmi >/dev/null 2>&1
+  # 失败不再静默（第 13 轮实纱：整批 rmi 静默失败，残留 2.355GB——clean 后务必核对 [清理后状态] 的 RECLAIMABLE）
+  echo "$CLEAN_IMGS" | cut -d'|' -f2 | xargs -r docker rmi || true
 fi
 [ -n "$ORPHAN_VOLS" ] && echo "$ORPHAN_VOLS" | xargs -r docker volume rm >/dev/null 2>&1
 docker builder prune -af >/dev/null 2>&1

@@ -63,12 +63,14 @@ export default function IntegrationPage() {
   useEffect(() => {
     fetchConnectorPresets().then((ps) => {
       setPresets(ps)
-      applyPreset('HTTP_REST')
+      applyPreset('HTTP_REST', ps)
     }).catch(() => { /* 注册中心不可达时不预填 */ })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const applyPreset = (t: ConnType) => {
-    const preset = presets.find((x) => x.connType === t)
+  // list 可传参（2026-11-28 复核实锤：mount 时闭包捕获的 presets 尚为空数组——
+  // fetch 回来后调 applyPreset 恒不命中，「从模板新建」预填从未生效）
+  const applyPreset = (t: ConnType, list?: ConnectorPreset[]) => {
+    const preset = (list ?? presets).find((x) => x.connType === t)
     if (preset) {
       setDraft((d) => ({ ...d, spec: { ...preset.spec } }))
     }
@@ -187,6 +189,7 @@ export default function IntegrationPage() {
   const openCreate = () => {
     setEditing(null)
     setDraft(EMPTY_DRAFT('HTTP_REST'))
+    applyPreset('HTTP_REST')   // 模板预填（presets 此刻已加载）
     setTriggerParamsText('{}')
     specForm.resetFields()
     setNewType('HTTP_REST')
@@ -527,6 +530,9 @@ export default function IntegrationPage() {
     try {
       await updateConnector(chainConn.id, {
         connName: chainConn.connName, connType: 'CHAIN', spec,
+        // 子代理实锤：后端全量覆盖——description 从列表行带回；触发器在 openCanvas 进入前即无
+        // （链连接器触发器恒 NONE）；ACL 列表行不带，画布保存保持既有清空语义（编排入口未提供 ACL 编辑）
+        description: chainConn.description ?? undefined,
       } as never)
       message.success('编排链已保存')
       setChainConn(null)

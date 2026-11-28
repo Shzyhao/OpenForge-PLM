@@ -88,7 +88,7 @@ class DynamicRecordIntegrationTest {
     @Test
     @DisplayName("建模→发布→动态 CRUD：创建/校验/过滤分页排序/补丁/软删 全链路")
     void publishThenCrudLifecycle() throws Exception {
-        mockPerms(1L, "meta:manage", "lifecycle:view", "lifecycle:create", "lifecycle:update", "lifecycle:delete");
+        mockPerms(1L, "meta:manage", "meta:view", "lifecycle:view", "lifecycle:create", "lifecycle:update", "lifecycle:delete");
         publish(objectIdOf(createObject("lifecycle", "lifecycle")));   // 自引用
 
         // 创建：必填缺失/类型不符/超长/未知字段/幽灵引用 拒绝
@@ -188,7 +188,7 @@ class DynamicRecordIntegrationTest {
     @Test
     @DisplayName("元数据 TTL 缓存接线：动态读后快照入缓存；发布事务 afterCommit 驱逐后可重新加载")
     void publishedMetaCacheWiring() throws Exception {
-        mockPerms(1L, "meta:manage", "cache_probe:view");
+        mockPerms(1L, "meta:manage", "meta:view", "cache_probe:view");
         publish(objectIdOf(createObject("cache_probe", null)));
 
         // 首次动态读：loadPublished 未命中 → 落缓存
@@ -207,7 +207,7 @@ class DynamicRecordIntegrationTest {
     @Test
     @DisplayName("动态 CRUD 权限：无信任头 401 / 无对象权限 403 / 四权限点独立生效")
     void dynamicPermissionGating() throws Exception {
-        mockPerms(1L, "meta:manage", "perm_obj:view");   // 只有 view
+        mockPerms(1L, "meta:manage", "meta:view", "perm_obj:view");   // 只有 view
         publish(objectIdOf(createObject("perm_obj", null)));
 
         mockMvc.perform(post("/api/v1/objects/perm_obj/records")
@@ -227,7 +227,7 @@ class DynamicRecordIntegrationTest {
     @Test
     @DisplayName("发布规则：未发布不可用 4011 / 引用未发布对象拒绝 3012 / 重复发布 4010")
     void publishRules() throws Exception {
-        mockPerms(1L, "meta:manage", "draft_only:view", "ref_target:view",
+        mockPerms(1L, "meta:manage", "meta:view", "draft_only:view", "ref_target:view",
                 "ref_chain:view", "ref_chain:create");
         long draftId = objectIdOf(createObject("draft_only", null));
         mockMvc.perform(get("/api/v1/objects/draft_only/records").header("X-User-Id", 1))

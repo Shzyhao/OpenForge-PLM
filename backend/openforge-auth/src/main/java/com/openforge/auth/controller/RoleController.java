@@ -109,8 +109,9 @@ public class RoleController {
     @PutMapping("/users/{userId}")
     @RequirePermission("role:assign")
     public ApiResponse<Void> assign(@PathVariable Long userId,
-                                    @Valid @RequestBody AssignRolesRequest request) {
-        rbacService.assignRoles(userId, request.getRoleIds());
+                                    @Valid @RequestBody AssignRolesRequest request,
+                                    HttpServletRequest httpRequest) {
+        rbacService.assignRoles(userId, currentUserId(httpRequest), request.getRoleIds());
         return ApiResponse.ok();
     }
 

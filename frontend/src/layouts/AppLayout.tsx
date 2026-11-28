@@ -91,7 +91,14 @@ export default function AppLayout() {
   useEffect(() => {
     fetchCurrentUser()
       .then(setUser)
-      .catch(() => { clearToken(); navigate('/login') })
+      .catch((e) => {
+        // 仅会话失效（401+2001）登出；502/超时等网络错误保留会话（子代理实锤：曾一律登出）
+        const code = (e as { code?: number })?.code
+        if (code === 2001 || code === undefined) {
+          clearToken()
+          navigate('/login')
+        }
+      })
       .finally(() => setLoading(false))
   }, [navigate])
 

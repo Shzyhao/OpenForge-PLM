@@ -340,6 +340,12 @@ public final class ConnectorSpecs {
 
     /** 只读 SQL 静态校验：单语句 SELECT(/WITH) 开头、无写关键字、引用表 ⊆ 白名单。 */
     static void checkReadonlySql(String sql, List<String> allowedTables) {
+        // 剥注释与引号标识符（2026-11-28 子代理审查实锤：from/*x*/secret、--x、from "hr_salary"
+        // 可让表名匹配落空绕过白名单）——只读模板无合法需求，直接拒绝
+        if (sql.contains("/*") || sql.contains("--") || sql.contains("\"")) {
+            throw new BizException(ErrorCode.CONN_SPEC_INVALID,
+                    "sqlTemplate 不允许包含注释或引号标识符");
+        }
         String trimmed = sql.strip().replace('\n', ' ');
         if (trimmed.contains(";")) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID, "sqlTemplate 不允许多语句");
@@ -352,16 +358,20 @@ public final class ConnectorSpecs {
         if (write.find()) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID, "sqlTemplate 含写关键字: " + write.group());
         }
-        // FROM/JOIN 后的表名必须命中白名单（词边界；MVP 静态近似，连接层只读兜底）
-        Matcher tableRef = Pattern.compile("\\b(from|join)\\s+([a-z_][a-z0-9_.]*)",
+        // FROM/JOIN 后的表名必须命中白名单（词边界；MVP 静态近似，连接层只读兜底）。
+        // 2026-11-28 复核收紧：逗号多表逐个校验（from a, secret 此前只校验 a）
+        Matcher tableRef = Pattern.compile("\\b(from|join)\\s+([a-z_][a-z0-9_.]*(?:\\s*,\\s*[a-z_][a-z0-9_.]*)*)",
                 Pattern.CASE_INSENSITIVE).matcher(trimmed);
         while (tableRef.find()) {
-            String table = tableRef.group(2).contains(".")
-                    ? tableRef.group(2).substring(tableRef.group(2).lastIndexOf('.') + 1)
-                    : tableRef.group(2);
-            if (!allowedTables.contains(table)) {
-                throw new BizException(ErrorCode.CONN_SPEC_INVALID,
-                        "sqlTemplate 引用表不在 allowedTables 内: " + table);
+            for (String raw : tableRef.group(2).split(",")) {
+                String table = raw.strip().toLowerCase();
+                table = table.contains(".")
+                        ? table.substring(table.lastIndexOf('.') + 1)
+                        : table;
+                if (!allowedTables.contains(table)) {
+                    throw new BizException(ErrorCode.CONN_SPEC_INVALID,
+                            "sqlTemplate 引用表不在 allowedTables 内: " + table);
+                }
             }
         }
     }

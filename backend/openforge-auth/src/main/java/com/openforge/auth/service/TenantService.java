@@ -135,7 +135,10 @@ public class TenantService {
         }
         Long before = user.getTenantId();
         user.setTenantId(tenantId);
-        userMapper.updateById(user);
+        // 定点更新（2026-11-28 子代理审查实锤：整行回写覆盖并发密码/锁定变更）
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.openforge.auth.entity.SysUser>()
+                .eq(com.openforge.auth.entity.SysUser::getId, user.getId())
+                .set(com.openforge.auth.entity.SysUser::getTenantId, tenantId));
         securityLogService.audit(null, "TENANT_ASSIGN_USER", "USER", String.valueOf(userId),
                 "tenant " + before + " -> " + tenantId);
     }

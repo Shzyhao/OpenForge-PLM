@@ -34,6 +34,7 @@ public class PartController {
     }
 
     @GetMapping
+    @RequirePermission("material:view")
     public ApiResponse<PageResponse<Part>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize,
@@ -46,11 +47,13 @@ public class PartController {
 
     /** 物料状态分布统计（报表）。 */
     @GetMapping("/stats")
+    @RequirePermission("material:view")
     public ApiResponse<java.util.Map<String, Long>> stats() {
         return ApiResponse.ok(partService.stats());
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("material:view")
     public ApiResponse<Part> detail(@PathVariable Long id) {
         return ApiResponse.ok(partService.detail(id));
     }
@@ -71,6 +74,7 @@ public class PartController {
     // ===== 回收站（v1.23）：软删行列表 + 恢复（与删除同权） =====
 
     @GetMapping("/recycle")
+    @RequirePermission("part:delete")
     public ApiResponse<java.util.List<Part>> recycle() {
         return ApiResponse.ok(recycleService.trashedParts());
     }

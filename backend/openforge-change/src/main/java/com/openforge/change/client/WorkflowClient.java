@@ -40,18 +40,27 @@ public class WorkflowClient {
     }
 
     public Long start(String defKey, String bizType, Long bizId, Map<String, Object> variables) {
+        return start(defKey, bizType, bizId, variables, null);
+    }
+
+    /** 批三-B：内部启动携带发起人（回避开关依据；null 与旧语义一致）。 */
+    public Long start(String defKey, String bizType, Long bizId, Map<String, Object> variables, Long initiatorId) {
         // 依赖模块前置检查（A4 设计 3.4）：workflow 未启用时返回明确语义而非连接错误
         moduleAvailability.ensureAvailable("workflow");
         ApiResponse<InstanceView> response;
         try {
+            java.util.Map<String, Object> body = new java.util.HashMap<>();
+            body.put("defKey", defKey);
+            body.put("bizType", bizType);
+            body.put("bizId", bizId == null ? 0 : bizId);
+            body.put("variables", variables == null ? Map.of() : variables);
+            if (initiatorId != null) {
+                body.put("initiatorId", initiatorId);
+            }
             response = restClient.post()
                     .uri("/api/v1/workflow/internal/instances")
                     .headers(this::forwardTenant)
-                    .body(Map.of(
-                            "defKey", defKey,
-                            "bizType", bizType,
-                            "bizId", bizId == null ? 0 : bizId,
-                            "variables", variables == null ? Map.of() : variables))
+                    .body(body)
                     .retrieve()
                     .body(TYPE);
         } catch (Exception e) {

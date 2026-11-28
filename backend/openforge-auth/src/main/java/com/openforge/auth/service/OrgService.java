@@ -147,7 +147,10 @@ public class OrgService {
             requireOrg(orgId);
         }
         user.setOrgId(orgId);
-        userMapper.updateById(user);
+        // 定点更新（2026-11-28 子代理审查实锤：整行回写覆盖并发密码/锁定变更）
+        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.openforge.auth.entity.SysUser>()
+                .eq(com.openforge.auth.entity.SysUser::getId, user.getId())
+                .set(com.openforge.auth.entity.SysUser::getOrgId, orgId));
     }
 
     /** 按组织查用户简表；includeChildren 时按物化路径前缀扩展到全部下级（ABAC 基础查询）。 */

@@ -2,7 +2,7 @@ package com.openforge.gateway.modules;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
-import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
+import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -16,7 +16,7 @@ public class ModuleRoutesEndpoint {
 
     private final ModuleRouteRefresher refresher;
 
-    @WriteOperation
+    @ReadOperation
     public Map<String, Object> refresh() {
         refresher.refresh();
         return Map.of(

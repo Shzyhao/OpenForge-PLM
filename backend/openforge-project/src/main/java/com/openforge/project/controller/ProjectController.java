@@ -39,6 +39,7 @@ public class ProjectController {
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @RequirePermission("project:manage")
     public ApiResponse<java.util.List<Project>> recycle() {
         return ApiResponse.ok(projectService.trashed());
     }
@@ -66,12 +67,14 @@ public class ProjectController {
     }
 
     @GetMapping
+    @RequirePermission("project:view")
     public ApiResponse<PageResponse<Project>> page(@RequestParam(defaultValue = "1") long page,
                                                    @RequestParam(defaultValue = "20") long pageSize) {
         return ApiResponse.ok(projectService.page(page, pageSize));
     }
 
     @GetMapping("/{id}")
+    @RequirePermission("project:view")
     public ApiResponse<Project> detail(@PathVariable Long id) {
         return ApiResponse.ok(projectService.require(id));
     }
@@ -91,6 +94,7 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/tasks")
+    @RequirePermission("project:view")
     public ApiResponse<List<ProjectTask>> tasks(@PathVariable Long id) {
         return ApiResponse.ok(projectService.tasks(id));
     }
@@ -103,6 +107,7 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/task-stats")
+    @RequirePermission("project:view")
     public ApiResponse<Map<String, Long>> taskStats(@PathVariable Long id) {
         return ApiResponse.ok(projectService.taskStats(id));
     }

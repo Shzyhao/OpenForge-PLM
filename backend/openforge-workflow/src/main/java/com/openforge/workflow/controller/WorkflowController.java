@@ -37,6 +37,7 @@ public class WorkflowController {
     }
 
     @GetMapping("/defs")
+    @RequirePermission("workflow:view")
     public ApiResponse<List<WorkflowDef>> defs() {
         return ApiResponse.ok(engine.listDefs());
     }
@@ -50,17 +51,20 @@ public class WorkflowController {
     }
 
     @GetMapping("/instances/{id}")
+    @RequirePermission("workflow:view")
     public ApiResponse<WorkflowInstance> instance(@PathVariable Long id) {
         return ApiResponse.ok(engine.instance(id));
     }
 
     /** 流程实例状态分布统计（报表）。 */
     @GetMapping("/stats")
+    @RequirePermission("workflow:view")
     public ApiResponse<java.util.Map<String, Long>> stats() {
         return ApiResponse.ok(engine.instanceStats());
     }
 
     @GetMapping("/tasks/my")
+    @RequirePermission("workflow:view")
     public ApiResponse<List<WorkflowTask>> myTasks(HttpServletRequest request) {
         return ApiResponse.ok(engine.myTasks(currentUserId(request)));
     }
@@ -92,7 +96,8 @@ public class WorkflowController {
             @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternalToken(token);
         return ApiResponse.ok(engine.start(request.getDefKey(), request.getBizType(),
-                request.getBizId(), request.getVariables(), null));
+                request.getBizId(), request.getVariables(),
+                request.getInitiatorId() != null ? request.getInitiatorId() : null));
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/internal/instances/by-biz")
@@ -133,6 +138,8 @@ public class WorkflowController {
         private String bizType;
         private Long bizId;
         private Map<String, Object> variables;
+        /** 发起人（内部启动时由调用方透传，回避开关依据；网关路径从信任头取 uid） */
+        private Long initiatorId;
     }
 
     @Data

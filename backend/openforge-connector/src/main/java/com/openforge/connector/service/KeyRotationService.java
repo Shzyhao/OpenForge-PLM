@@ -78,9 +78,16 @@ public class KeyRotationService {
                     }
                     continue;
                 }
-                credential.setSecretCipher(cipher.encrypt(plain));
-                credentialMapper.updateById(credential);
-                credReencrypted++;
+                String reEncrypted = cipher.encrypt(plain);
+                // 旧密文条件更新（子代理实锤：无并发护栏——并发轮换/凭据更新会互相覆盖）
+                int updated = credentialMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ConnCredential>()
+                                .eq(ConnCredential::getId, credential.getId())
+                                .eq(ConnCredential::getSecretCipher, credential.getSecretCipher())
+                                .set(ConnCredential::getSecretCipher, reEncrypted));
+                if (updated > 0) {
+                    credReencrypted++;
+                }
             }
             log.info("密钥轮换进度: conn_credential 已扫描={}, 已重加密={}", credScanned, credReencrypted);
         }
@@ -106,9 +113,15 @@ public class KeyRotationService {
                     }
                     continue;
                 }
-                provider.setApiKeyEnc(cipher.encrypt(plain));
-                providerMapper.updateById(provider);
-                provReencrypted++;
+                String reEncrypted = cipher.encrypt(plain);
+                int updated = providerMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AiProvider>()
+                                .eq(AiProvider::getId, provider.getId())
+                                .eq(AiProvider::getApiKeyEnc, provider.getApiKeyEnc())
+                                .set(AiProvider::getApiKeyEnc, reEncrypted));
+                if (updated > 0) {
+                    provReencrypted++;
+                }
             }
             log.info("密钥轮换进度: ai_provider 已扫描={}, 已重加密={}", provScanned, provReencrypted);
         }
