@@ -27,6 +27,12 @@ resp() { local m=$1 p=$2 t=$3; shift 3
   curl -s -m 8 -X "$m" "$GW$p" -H "Authorization: Bearer $t" -H "Content-Type: application/json" "$@" 2>/dev/null; }
 
 echo "=== [1/7] 探针用户就绪（租户1 SUPER/无角色 + 租户0 活靶标）==="
+# 租户 1 主档自造（2026-11-30 CI 全新库实纱：V22 只建表无种子，v1.35 登录租户校验
+# 对 sys_tenant 无行的租户恒拒——admin 是平台租户 0 不校验，smoke 全绿而探针租户 1 登录全挂）
+$PSQL -c "INSERT INTO sys_tenant (id,tenant_code,tenant_name,enabled)
+          SELECT 1,'probe-t1','探针租户1',1
+          WHERE NOT EXISTS (SELECT 1 FROM sys_tenant WHERE id=1 OR tenant_code='probe-t1');" >/dev/null
+$PSQL -c "UPDATE sys_tenant SET enabled=1 WHERE id=1;" >/dev/null
 $PSQL -c "INSERT INTO sys_user (username,password_hash,display_name,user_type,status,tenant_id,first_login_change)
           SELECT 'probe_t2s',password_hash,'probe','SUPER','ACTIVE',1,0 FROM sys_user
           WHERE username='admin' AND NOT EXISTS (SELECT 1 FROM sys_user WHERE username='probe_t2s');" >/dev/null
