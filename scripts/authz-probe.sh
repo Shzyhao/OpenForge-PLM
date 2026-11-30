@@ -59,7 +59,7 @@ echo "=== [3/7] 靶标制造（租户0）==="
 CATID=$($PSQL -c "INSERT INTO part_category (category_code,category_name,path,tenant_id)
                   VALUES ('PROBE-CAT','探针分类','/probe/',0)
                   ON CONFLICT (category_code) DO UPDATE SET category_name=EXCLUDED.category_name
-                  RETURNING id;" | tr -d '[:space:]')
+                  RETURNING id;" | grep -oE '^[0-9]+' | head -1)   # psql 会追加 INSERT 0 1 命令标签行，只取纯数字行
 [ -n "$CATID" ] || { echo "  分类靶标制造失败"; exit 1; }
 VID=$(resp POST /api/v1/parts "$AT" -d "{\"name\":\"PROBE-VICTIM-$(date +%s)\",\"type\":\"RAW\",\"categoryId\":$CATID}" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null)
