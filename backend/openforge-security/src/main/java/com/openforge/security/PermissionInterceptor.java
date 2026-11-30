@@ -51,6 +51,11 @@ public class PermissionInterceptor implements HandlerInterceptor {
         }
 
         PermissionView view = permissionQueryClient.fetch(userId);
+        if (view.inactive()) {
+            // 账号或所属租户已停用：auth 不下发任何权限点，此处统一按令牌失效拒绝
+            // （2026-11-29 五域审查：与网关请求路径校验同口径的双重防线）
+            return reject(response, 2001, "账号已停用或令牌已失效，请重新登录");
+        }
         if ("SUPER".equals(view.userType())) {
             return true; // 固定 admin 账号免检（方案 A4）
         }

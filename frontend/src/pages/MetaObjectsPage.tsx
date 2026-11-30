@@ -236,7 +236,8 @@ export default function MetaObjectsPage() {
               </Popconfirm>
             </>
           )}
-          <Button size="small" icon={<CodeOutlined />} onClick={() => showDdl(row)}>DDL</Button>
+          {/* DDL 预览端点要求 meta:manage（2026-11-29 五域审查：读门控漏网） */}
+          <Button size="small" icon={<CodeOutlined />} disabled={!canManage} onClick={() => showDdl(row)}>DDL</Button>
         </Space>
       ),
     },

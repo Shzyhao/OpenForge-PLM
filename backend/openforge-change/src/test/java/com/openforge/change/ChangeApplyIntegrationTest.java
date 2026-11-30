@@ -162,6 +162,65 @@ class ChangeApplyIntegrationTest {
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_ARGUMENT));
     }
 
+    @Autowired
+    private com.openforge.change.mapper.ChangeRequestMapper changeRequestMapper;
+
+    /** 把单据直接置为 APPROVED + APPLYING：模拟 retryApply 认领之后进程重启/终态回写失败的悬挂态。 */
+    private ChangeRequest stuckInApplying(ChangeRequest ecr, java.time.LocalDateTime claimedAt) {
+        changeRequestMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChangeRequest>()
+                .eq(ChangeRequest::getId, ecr.getId())
+                .set(ChangeRequest::getState, "APPROVED")
+                .set(ChangeRequest::getApplyState, "APPLYING")
+                // null = 模拟本修复之前的历史悬挂行（无认领时刻）：不做 set，列保持 NULL
+                .set(claimedAt != null, ChangeRequest::getApplyStartedAt, claimedAt));
+        return changeRequestMapper.selectById(ecr.getId());
+    }
+
+    @Test
+    @DisplayName("APPLYING 悬挂恢复：认领后超时未落终态可重新认领并执行成功（原永久卡死，重试恒被拒）")
+    void staleApplyingCanBeReclaimed() {
+        when(materialClient.bom(1L)).thenReturn(new MaterialClient.BomView(1L, "B001", "A/1", "RELEASED", 10L));
+        when(materialClient.line(11L)).thenReturn(new MaterialClient.LineView(11L, 1L, 1, 20L, "P20", "主件"));
+        when(materialClient.substitutes(1L, 11L)).thenReturn(List.of());
+        when(materialClient.part(31L)).thenReturn(new MaterialClient.PartView(31L, "P31", "新增替代件", "RELEASED"));
+        ChangeRequest ecr = ecrService.create(request("SUBSTITUTE_CHANGE",
+                "{\"bomId\":1,\"lineId\":11,\"after\":[{\"substitutePartId\":31,\"priority\":1}]}"), 7L);
+        ChangeRequest stuck = stuckInApplying(ecr, java.time.LocalDateTime.now()
+                .minusMinutes(EcrService.APPLYING_STALE_MINUTES + 1));
+        assertThat(stuck.getApplyState()).isEqualTo("APPLYING");
+
+        ChangeRequest reclaimed = ecrService.retryApply(ecr.getId());
+
+        assertThat(reclaimed.getState()).isEqualTo("APPROVED");
+        assertThat(reclaimed.getApplyState()).isEqualTo("APPLIED");
+        assertThat(reclaimed.getApplyResult()).contains("替代组已应用");
+        verify(materialClient).applySubstitutes(eq(11L), anyList(), eq(ecr.getId()));
+    }
+
+    @Test
+    @DisplayName("APPLYING 互斥仍然成立：认领时刻在阈值内的行不可重新认领；无认领时刻的历史悬挂行可直接认领")
+    void freshApplyingStaysExclusive() {
+        when(materialClient.bom(1L)).thenReturn(new MaterialClient.BomView(1L, "B001", "A/1", "RELEASED", 10L));
+        when(materialClient.line(11L)).thenReturn(new MaterialClient.LineView(11L, 1L, 1, 20L, "P20", "主件"));
+        when(materialClient.substitutes(1L, 11L)).thenReturn(List.of());
+        when(materialClient.part(31L)).thenReturn(new MaterialClient.PartView(31L, "P31", "新增替代件", "RELEASED"));
+        String payload = "{\"bomId\":1,\"lineId\":11,\"after\":[{\"substitutePartId\":31,\"priority\":1}]}";
+
+        // 刚认领（1 分钟前）：仍在执行窗口内，重试必须被拒
+        ChangeRequest fresh = stuckInApplying(
+                ecrService.create(request("SUBSTITUTE_CHANGE", payload), 7L), java.time.LocalDateTime.now().minusMinutes(1));
+        assertThatThrownBy(() -> ecrService.retryApply(fresh.getId()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("正在执行中");
+        verify(materialClient, never()).applySubstitutes(anyLong(), anyList(), eq(fresh.getId()));
+
+        // 本修复之前的悬挂行没有认领时刻：直接视为悬挂
+        ChangeRequest legacy = stuckInApplying(
+                ecrService.create(request("SUBSTITUTE_CHANGE", payload), 7L), null);
+        assertThat(ecrService.retryApply(legacy.getId()).getApplyState()).isEqualTo("APPLIED");
+        verify(materialClient).applySubstitutes(eq(11L), anyList(), eq(legacy.getId()));
+    }
+
     @Test
     @DisplayName("v1.31 P0-5 回流幂等：detail 回流后再次 detail 不重复执行 apply")
     void detailBackflowExecutesExactlyOnce() {

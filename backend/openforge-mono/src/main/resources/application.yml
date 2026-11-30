@@ -90,6 +90,16 @@ openforge:
     cache-ttl-seconds: ${OPENFORGE_CONN_CACHE_TTL:30}
     log-retention-days: ${CONN_LOG_RETENTION_DAYS:180}
     log-retention-cron: ${CONN_LOG_RETENTION_CRON:0 45 3 * * *}
+    # 触发配置（2026-11-29 五域审查实锤：mono yml 此前缺本块，EVENT 主题白名单落到 Java 兜底清单——
+    # 其中没有 openforge-notify，mono 形态下订阅通知主题的触发被直接拒绝；环境变量覆盖在 mono 下也不生效）。
+    # 键位与默认值同 connector 模块 yml（mono fat jar 遮蔽模块 yml，须在此重复声明）
+    trigger:
+      allowed-topics: ${OPENFORGE_CONN_TRIGGER_TOPICS:openforge-meta,openforge-object,openforge-doc,openforge-change,openforge-task,openforge-connector,openforge-material,openforge-drawing,openforge-notify}
+      subscribe-topics: ${OPENFORGE_CONN_TRIGGER_SUBSCRIBE:openforge-meta,openforge-object,openforge-doc,openforge-change,openforge-task,openforge-connector,openforge-material,openforge-drawing,openforge-notify}
+      stale-skew-minutes: ${OPENFORGE_CONN_TRIGGER_STALE_SKEW:2}
+      cron-pool-size: ${OPENFORGE_CONN_TRIGGER_POOL:2}
+      resync-initial-ms: ${OPENFORGE_CONN_TRIGGER_RESYNC_INIT:8000}
+      resync-ms: ${OPENFORGE_CONN_TRIGGER_RESYNC:30000}
   workflow:
     base-url: ${WORKFLOW_SERVICE_URI:http://localhost:${server.port}}
     # 提交人回避（批三-B，默认关）——mono fat jar 遮蔽模块 yml，须在此重复声明（同 admin-initial-password 教训）

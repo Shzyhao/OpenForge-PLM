@@ -38,6 +38,7 @@ public class PartService {
     private final ObjectMapper objectMapper;
     private final com.openforge.common.event.EventPublisher eventPublisher;
     private final com.openforge.material.client.MaterialNotifyClient notifyClient;
+    private final com.openforge.material.mapper.BomRecycleMapper bomRecycleMapper;
 
     public Part create(CreatePartRequest request) {
         PartCategory category = categoryService.requireCategory(request.getCategoryId());
@@ -128,9 +129,18 @@ public class PartService {
         return part;
     }
 
-    /** 仅草稿可删除。 */
+    /** 仅草稿可删除；作为 BOM 父件（含回收站中的 BOM）时拒绝。 */
     public void deleteDraft(Long id) {
         requireDraft(id);
+        // 父件引用护栏（2026-11-29 五域审查）：草稿件可建 BOM，删掉父件后 BOM 成孤儿——
+        // 其展开/反查抛 4001；彻底删除后永久悬空。须先处理对应 BOM（数据完整优先于删除便利：
+        // 已发布 BOM 走升版/废止不可删，故其父件物料在本设计下确实不可删，提示语给出路径）
+        int parentOf = bomRecycleMapper.bomParentRefCount(id);
+        if (parentOf > 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION,
+                    "物料是 " + parentOf + " 个 BOM 的父件，不可删除（草稿 BOM 请先删除，"
+                            + "已发布 BOM 走升版/废止）；如确需删除请联系管理员评估数据影响");
+        }
         // 删除带草稿条件（v1.31 P0-6）：防 deleteDraft 与 approve 并发删除已发布物料
         int deleted = partMapper.delete(new LambdaQueryWrapper<Part>()
                 .eq(Part::getId, id).eq(Part::getLifecycleState, "DRAFT"));

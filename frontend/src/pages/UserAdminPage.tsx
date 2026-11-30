@@ -82,10 +82,11 @@ export default function UserAdminPage() {
     },
     {
       title: '所属组织', dataIndex: 'orgId', width: 170,
+      // 挂接组织走 org:manage（后端码位）：与 user:manage 是两个权限点，无权时置灰（2026-11-29 五域审查）
       render: (orgId: number | null, u) => (
         <Select size="small" allowClear placeholder="未分配" style={{ width: 150 }}
           value={orgId ?? undefined} options={orgOptions}
-          disabled={u.userType === 'SUPER'}
+          disabled={u.userType === 'SUPER' || !hasPerm('org:manage')}
           onChange={(v) => act(() => assignUserOrg(u.id, (v as number) ?? null))} />
       ),
     },

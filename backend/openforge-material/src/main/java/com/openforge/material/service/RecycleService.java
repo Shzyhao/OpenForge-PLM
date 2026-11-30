@@ -1,9 +1,11 @@
 package com.openforge.material.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
 import com.openforge.material.entity.Bom;
 import com.openforge.material.entity.Part;
+import com.openforge.material.mapper.BomLineMapper;
 import com.openforge.material.mapper.BomRecycleMapper;
 import com.openforge.material.mapper.PartRecycleMapper;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,8 @@ public class RecycleService {
 
     private final PartRecycleMapper recycleMapper;
     private final BomRecycleMapper bomRecycleMapper;
+    private final BomLineMapper bomLineMapper;
+    private final BomService bomService;
 
     public List<Part> trashedParts() {
         return recycleMapper.trashedParts();
@@ -63,6 +67,14 @@ public class RecycleService {
         if (bomRecycleMapper.restoreBom(id) != 1) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该BOM");
         }
+        // 恢复查环（2026-11-29 五域审查）：BOM 软删期间其行仍在库、addLine 的查环看不到本 BOM——
+        // 期间他册可新增指向本 BOM 子树的行。先恢复再沿本 BOM 各子件子树查父件，成环即抛异常回滚
+        // （与 addLine 草稿期查环同一实现；发布期全量环检测仍兜底）。
+        for (com.openforge.material.entity.BomLine line : bomLineMapper.selectList(
+                new LambdaQueryWrapper<com.openforge.material.entity.BomLine>()
+                        .eq(com.openforge.material.entity.BomLine::getBomId, id))) {
+            bomService.assertNoCycle(bom.getParentPartId(), line.getChildPartId());
+        }
         return bom;
     }
 
@@ -76,9 +88,11 @@ public class RecycleService {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该物料");
         }
         int refs = bomRecycleMapper.bomLineRefCount(id) + bomRecycleMapper.substituteRefCount(id);
-        if (refs > 0) {
+        int parentOf = bomRecycleMapper.bomParentRefCount(id);
+        if (refs > 0 || parentOf > 0) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION,
-                    "物料 " + part.getPartNumber() + " 被 " + refs + " 处 BOM 行/替代组引用，"
+                    "物料 " + part.getPartNumber() + " 被 " + (refs + parentOf)
+                            + " 处 BOM 行/替代组/BOM 父件引用，"
                             + "请先彻底删除对应 BOM（含回收站中的）再彻底删除物料");
         }
         recycleMapper.deleteVersionsByPart(id);

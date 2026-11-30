@@ -25,7 +25,9 @@ function formatSize(bytes: number): string {
 
 /** 文档管理页（M2）：列表 + 新建 + 检入检出；十轮补文件上传/下载/内嵌预览（此前上传后无法取回） */
 export default function DocPage() {
-  const { user } = usePerm()
+  const { user, hasPerm } = usePerm()
+  // 检出/检入/上传走 doc:write（2026-11-29 五域审查：整页写入口此前只靠菜单遮挡）
+  const canWrite = hasPerm('doc:write')
   const [data, setData] = useState<DocInfo[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -157,9 +159,9 @@ export default function DocPage() {
       render: (_, doc) => (
         <Space size="small">
           {doc.checkedOutBy === null
-            ? <Button size="small" onClick={() => act(doc.id, 'check-out')}>检出</Button>
+            ? <Button size="small" disabled={!canWrite} onClick={() => act(doc.id, 'check-out')}>检出</Button>
             : <Tooltip title={doc.checkedOutBy === user?.id ? undefined : `仅检出人（${doc.checkedOutBy}）可检入`}>
-                <Button size="small" type="primary" disabled={doc.checkedOutBy !== user?.id}
+                <Button size="small" type="primary" disabled={doc.checkedOutBy !== user?.id || !canWrite}
                   onClick={() => act(doc.id, 'check-in')}>检入</Button>
               </Tooltip>}
           <Button size="small" onClick={() => openFiles(doc)}>文件</Button>
@@ -222,7 +224,7 @@ export default function DocPage() {
             fileList={pickedFile ? [{ uid: 'picked', name: pickedFile.name, status: 'done' }] : []}>
             <Button icon={<UploadOutlined />}>选择文件</Button>
           </Upload>
-          <Button type="primary" disabled={!pickedFile || uploading} loading={uploading} onClick={doUpload}>上传</Button>
+          <Button type="primary" disabled={!pickedFile || uploading || !canWrite} loading={uploading} onClick={doUpload}>上传</Button>
         </Space>
         <Table<DocFile> rowKey="id" dataSource={files} loading={filesLoading} size="small" pagination={false}
           columns={[

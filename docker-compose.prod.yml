@@ -32,6 +32,10 @@ x-java-env: &java-env
   # 文件存储切换（v1.25 §5）：默认容器本地盘；minio 时启用 extras profile 的 minio 服务
   OPENFORGE_DOC_STORAGE: ${OPENFORGE_DOC_STORAGE:-local}
   OPENFORGE_DRAWING_STORAGE: ${OPENFORGE_DRAWING_STORAGE:-local}
+  # 知识库向量存储（2026-11-29 五域审查）：PG 镜像早已是 pgvector，但此前从未接线——生产落默认的
+  # 内存实现，容器重启后存量条目的向量全部丢失、语义检索检索不到。默认 pgvector（存量条目由周清扫补嵌）；
+  # 仅 H2/无 vector 扩展的环境才需显式设为 memory
+  KNOWLEDGE_VECTOR_STORE: ${KNOWLEDGE_VECTOR_STORE:-pgvector}
 
 x-java-build: &java-build
   context: .

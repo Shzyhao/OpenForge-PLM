@@ -26,8 +26,8 @@ TOKEN=$(echo "$LOGIN" | python -c "import sys,json;print(json.load(sys.stdin).ge
 
 AUTH=("Authorization: Bearer $TOKEN")
 
-echo "=== [2/3] 模块注册表自检（#92 可观测性） ==="
-ROUTES=$(curl -s -m 5 "$GW/actuator/module-routes" || true)
+echo "=== [2/3] 模块注册表自检（#92 可观测性；module-routes 2026-11-30 起需鉴权） ==="
+ROUTES=$(curl -s -m 5 "$GW/actuator/module-routes" -H "${AUTH[0]}" || true)
 echo "$ROUTES" | grep -q '"registryReachable":true' && ok "注册中心可达" || fail "registryReachable 非 true: $(echo $ROUTES | head -c 120)"
 echo "$ROUTES" | grep -q '"routeMissing":\[\]' && ok "routeMissing 空" || fail "routeMissing 非空: $ROUTES"
 echo "$ROUTES" | grep -q '"brokenModules":\[\]' && ok "brokenModules 空" || fail "brokenModules 非空: $ROUTES"
@@ -157,14 +157,24 @@ echo "$LG" | grep -q 'steps_json' || echo "$LG" | grep -q 'stepsJson' || echo "$
 curl -s -m 5 -X POST "$GW/api/v1/connectors/$CHAIN_ID/disable" -H "${AUTH[0]}" >/dev/null || true
 curl -s -m 5 -X DELETE "$GW/api/v1/connectors/$CHAIN_ID" -H "${AUTH[0]}" >/dev/null || true
 
-# R8 manage 审计：连接器 manage 操作应出现在 auth 审计日志（afterCommit 上报，轮询等待）
+# R8 manage 审计：连接器 manage 操作应出现在 auth 审计日志（afterCommit 上报，轮询等待）。
+# 以本轮发布的链连接器编码为准（2026-11-29 五域审查：原按常量 CONN_PUBLISH 检索——审计行保留 180 天，
+# 首轮通过之后每次都命中旧行，审计上报坏了也恒绿）
 AUDIT_OK=""
 for i in $(seq 1 6); do
   AU=$(curl -s -m 5 "$GW/api/v1/security/audit-logs?page=1&pageSize=50" -H "${AUTH[0]}" || true)
-  if echo "$AU" | grep -q '"action":"CONN_PUBLISH"'; then AUDIT_OK=1; break; fi
+  if echo "$AU" | python -c "
+import sys,json
+try:
+    data = json.loads(sys.stdin.buffer.read().decode('utf-8','replace')).get('data') or {}
+    rows = data.get('list') or data.get('records') or []
+except Exception:
+    rows = []
+hit = any(r.get('action') == 'CONN_PUBLISH' and r.get('targetId') == '$CHAIN_CODE' for r in rows)
+print('YES' if hit else 'NO')" 2>/dev/null | grep -q YES; then AUDIT_OK=1; break; fi
   sleep 2
 done
-[ -n "$AUDIT_OK" ] && ok "manage 操作落审计（CONN_PUBLISH 可检索）" || fail "审计未见 CONN_PUBLISH"
+[ -n "$AUDIT_OK" ] && ok "manage 操作落审计（本轮 CONN_PUBLISH 可检索）" || fail "审计未见本轮 CONN_PUBLISH（$CHAIN_CODE）"
 
 # 清理冒烟触发连接器（停用→删除；DLQ 记录保留为终态）
 curl -s -m 5 -X POST "$GW/api/v1/connectors/$CRON_ID/disable" -H "${AUTH[0]}" >/dev/null || true

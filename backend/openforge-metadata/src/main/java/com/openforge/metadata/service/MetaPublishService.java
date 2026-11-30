@@ -58,9 +58,29 @@ public class MetaPublishService {
     private final com.openforge.metadata.client.PublishPipelineClients pipelineClients;
     private final PublishedMetaCache publishedMetaCache;
 
-    /** EXTENSION 模块的服务地址=本服务（动态 CRUD 由 metadata 承载），随部署覆盖。 */
-    @org.springframework.beans.factory.annotation.Value("${openforge.module.service-uri:http://localhost:8088}")
-    private String selfServiceUri;
+    /** EXTENSION 模块的服务地址=本服务（动态 CRUD 由 metadata 承载），随部署覆盖。
+     *  2026-11-29 五域审查实锤：原固定读 openforge.module.service-uri——该键无任何 yml 定义，恒为默认
+     *  http://localhost:8088；容器形态网关按注册表寻址，扩展模块的路由打到网关自身回环不可达
+     *  （此前被 metadata 路由先匹配掩盖）。取值优先级与 ModuleRegistrar 一致：
+     *  MODULE_SERVICE_URI 环境变量 > openforge.module.service-uri 属性 > 默认。 */
+    @org.springframework.beans.factory.annotation.Value("${MODULE_SERVICE_URI:}")
+    private String moduleServiceUriEnv;
+
+    @org.springframework.beans.factory.annotation.Value("${openforge.module.service-uri:}")
+    private String serviceUriProperty;
+
+    @org.springframework.beans.factory.annotation.Value("${openforge.module.extension-service-uri:http://localhost:8088}")
+    private String defaultExtensionServiceUri;
+
+    private String selfServiceUri() {
+        if (moduleServiceUriEnv != null && !moduleServiceUriEnv.isBlank()) {
+            return moduleServiceUriEnv;
+        }
+        if (serviceUriProperty != null && !serviceUriProperty.isBlank()) {
+            return serviceUriProperty;
+        }
+        return defaultExtensionServiceUri;
+    }
 
     private final com.openforge.common.event.EventPublisher eventPublisher;
 
@@ -128,7 +148,7 @@ public class MetaPublishService {
         // A4-4：发布即注册 EXTENSION 模块——路由/菜单/模块管理与原生服务同构
         // （与权限点同语义：失败阻断发布，auth 不可用时两者本就同命运）
         pipelineClients.registerExtensionModule(object.getId(), object.getObjectKey(),
-                object.getDisplayName(), snapshot.getVersion(), selfServiceUri);
+                object.getDisplayName(), snapshot.getVersion(), selfServiceUri());
 
         object.setStatus("PUBLISHED");
         object.setVersion(object.getVersion() + 1);

@@ -43,6 +43,9 @@ class ConnectorChainIntegrationTest {
     private static final HttpServer TARGET;
     private static final ConcurrentLinkedQueue<String> HIT_PATHS = new ConcurrentLinkedQueue<>();
     private static final AtomicInteger STEP2_TOKEN_HITS = new AtomicInteger();
+    /** 最近一次到达上游的请求路径（队列无 peekLast，注入防护用例按"最后一次命中"断言） */
+    private static final java.util.concurrent.atomic.AtomicReference<String> HIT_PATHS_LAST =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     static {
         try {
@@ -50,6 +53,7 @@ class ConnectorChainIntegrationTest {
             TARGET.createContext("/", (HttpExchange exchange) -> {
                 String path = exchange.getRequestURI().toString();
                 HIT_PATHS.add(path);
+                HIT_PATHS_LAST.set(path);
                 String body = "{\"ok\":true}";
                 int status = 200;
                 if (path.startsWith("/always-fail")) {
@@ -170,6 +174,45 @@ class ConnectorChainIntegrationTest {
         assertThat(String.valueOf(lastLog.get("steps_json")))
                 .contains("\"key\":\"s1\"").contains("\"key\":\"s2\"")
                 .contains("\"status\":\"SUCCESS\"");
+    }
+
+    @Test
+    @DisplayName("调用方模板注入防护：调用入参中的 {{steps.x.body.*}} 原样透传不求值（中间步骤响应不对调用方开放）")
+    void callerParamsAreNotTemplated() throws Exception {
+        grant();
+        String base = "http://127.0.0.1:" + TARGET.getAddress().getPort();
+        // s2 的 token 来自步骤入参 extra（静态默认 none）；设计态模板 {{extra}} 属合法引用
+        String spec = ("{\"schemaVersion\":2,\"steps\":["
+                + "{\"key\":\"s1\",\"type\":\"HTTP_REST\",\"spec\":{\"schemaVersion\":1,"
+                + "\"method\":\"GET\",\"url\":\"" + base + "/s1\"}},"
+                + "{\"key\":\"s2\",\"type\":\"HTTP_REST\",\"params\":{\"extra\":\"none\"},"
+                + "\"spec\":{\"schemaVersion\":1,\"method\":\"GET\",\"url\":\"" + base + "/s2?token={{extra}}\","
+                + "\"parameterSchema\":{\"type\":\"object\",\"properties\":{\"extra\":{\"type\":\"string\"}},\"required\":[]}}}"
+                + "]}");
+        String code = "chain_inject_" + System.currentTimeMillis();
+        createAndPublish(code, "CHAIN", spec);
+
+        // 不带注入：静态默认值生效
+        int before = STEP2_TOKEN_HITS.get();
+        mockMvc.perform(post("/api/v1/connectors/invoke/" + code).header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"params\":{}}"))
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+        assertThat(HIT_PATHS_LAST.get()).contains("token=none");
+
+        // 调用方试图借入参模板取走 s1 的 token：求值前即被原样透传，s2 收到的是字面量
+        mockMvc.perform(post("/api/v1/connectors/invoke/" + code).header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"params\":{\"extra\":\"{{steps.s1.body.token}}\"}}"))
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+        assertThat(HIT_PATHS_LAST.get()).contains("steps.s1.body.token").doesNotContain("token=T-1");
+        assertThat(STEP2_TOKEN_HITS.get()).as("注入的模板不得被求值").isEqualTo(before);
+
+        // 普通覆盖仍然生效：调用入参原值替换静态默认值
+        mockMvc.perform(post("/api/v1/connectors/invoke/" + code).header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"params\":{\"extra\":\"from-caller\"}}"))
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+        assertThat(HIT_PATHS_LAST.get()).contains("token=from-caller");
     }
 
     @Test

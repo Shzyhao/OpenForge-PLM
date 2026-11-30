@@ -75,30 +75,6 @@ export interface PageData<T> {
   pageSize: number
 }
 
-/** spec 表单形态（与后端 spec JSON 对应，见集成编排器 MVP 设计 §4.1） */
-export interface HttpRestSpecForm {
-  schemaVersion: number
-  method: string
-  url: string
-  headers: Record<string, string>
-  timeoutMs: number
-  credentialRef?: string | null
-  parameterSchema: { type: string; properties: Record<string, unknown>; required: string[] }
-  requestTemplate: Record<string, unknown>
-  retry: { maxAttempts: number; backoffMs: number }
-}
-
-export interface JdbcSpecForm {
-  schemaVersion: number
-  datasource: { jdbcUrl: string; username: string }
-  passwordRef: string
-  allowedTables: string[]
-  parameterSchema: { type: string; properties: Record<string, unknown>; required: string[] }
-  sqlTemplate: string
-  maxRows: number
-  timeoutMs: number
-}
-
 export interface InvokeResult {
   status: string
   httpStatus: number | null

@@ -85,8 +85,8 @@ public class DrawingController {
 
     @DeleteMapping("/{id}")
     @RequirePermission("drawing:manage")
-    public ApiResponse<Void> delete(@PathVariable Long id) {
-        drawingService.delete(id);
+    public ApiResponse<Void> delete(@PathVariable Long id, HttpServletRequest request) {
+        drawingService.delete(id, currentUserId(request));
         return ApiResponse.ok(null);
     }
 
@@ -149,20 +149,20 @@ public class DrawingController {
 
     @PostMapping("/{id}/reject")
     @RequirePermission("drawing:manage")
-    public ApiResponse<DrawingInfo> reject(@PathVariable Long id) {
-        return ApiResponse.ok(drawingService.reject(id));
+    public ApiResponse<DrawingInfo> reject(@PathVariable Long id, HttpServletRequest request) {
+        return ApiResponse.ok(drawingService.reject(id, currentUserId(request)));
     }
 
     @PostMapping("/{id}/obsolete")
     @RequirePermission("drawing:manage")
-    public ApiResponse<DrawingInfo> obsolete(@PathVariable Long id) {
-        return ApiResponse.ok(drawingService.obsolete(id));
+    public ApiResponse<DrawingInfo> obsolete(@PathVariable Long id, HttpServletRequest request) {
+        return ApiResponse.ok(drawingService.obsolete(id, currentUserId(request)));
     }
 
     @PostMapping("/{id}/revise")
     @RequirePermission("drawing:manage")
-    public ApiResponse<DrawingInfo> revise(@PathVariable Long id) {
-        return ApiResponse.ok(drawingService.revise(id));
+    public ApiResponse<DrawingInfo> revise(@PathVariable Long id, HttpServletRequest request) {
+        return ApiResponse.ok(drawingService.revise(id, currentUserId(request)));
     }
 
     @GetMapping("/{id}/versions")

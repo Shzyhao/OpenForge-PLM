@@ -129,7 +129,7 @@ public class BomService {
     }
 
     /** 加行查环：把 child 挂到 parent 下成环 ⇔ parent 已在 child 的 BOM 子树中。沿 child 子树 BFS 找 parent。 */
-    private void assertNoCycle(Long parentPartId, Long childPartId) {
+    void assertNoCycle(Long parentPartId, Long childPartId) {
         if (parentPartId.equals(childPartId)) {
             throw new BizException(ErrorCode.BOM_CYCLE, "子件不能与父件相同（自引用）");
         }
@@ -301,6 +301,9 @@ public class BomService {
         if (line == null) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "BOM 行不存在");
         }
+        // 行锁（2026-11-29 五域审查【存疑项】落实）：两张变更单并发应用同一行时，读-删-写在
+        // READ COMMITTED 下互不可见 → 结果取并集。锁 BOM 行串行化应用（后写者赢，语义明确）。
+        bomMapper.lockById(line.getBomId());
         Bom bom = requireBom(line.getBomId());
         if (!"RELEASED".equals(bom.getLifecycleState())) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT,

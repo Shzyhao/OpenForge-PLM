@@ -3,6 +3,7 @@ package com.openforge.gateway.security;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -21,7 +22,8 @@ import java.util.List;
  * 全局认证过滤器：架构文档 3.2 接入层职责的 M1 实现。
  * - 白名单路径直接放行
  * - 其余请求校验 Bearer Token，失败统一 401（ApiResponse 结构）
- * - 验证通过注入信任头（X-User-Id/X-Username/X-Display-Name），
+ * - 验证通过后校验账号可用性（{@link UserAccessClient}：停用用户/停用租户/改密后旧令牌即时失效）
+ * - 注入信任头（X-User-Id/X-Username/X-Display-Name），
  *   并先清除外部传入的同名头，防止伪造绕过（下游服务只信任网关注入的信任头）
  */
 @Slf4j
@@ -39,14 +41,25 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
     private final JwtVerifier jwtVerifier;
     private final List<String> whitelist;
+    private final UserAccessClient userAccessClient;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
+    /** 不带账号校验的构造（纯验签，等价于校验关闭；单测与历史调用方沿用） */
     public AuthGlobalFilter(JwtVerifier jwtVerifier,
                             @org.springframework.beans.factory.annotation.Value(
                                     "${openforge.security.whitelist}") String whitelistCsv) {
+        this(jwtVerifier, whitelistCsv, null);
+    }
+
+    @Autowired
+    public AuthGlobalFilter(JwtVerifier jwtVerifier,
+                            @org.springframework.beans.factory.annotation.Value(
+                                    "${openforge.security.whitelist}") String whitelistCsv,
+                            UserAccessClient userAccessClient) {
         // @Value 占位符不支持 yml 列表绑定，用逗号分隔字符串注入（真实启动冒烟暴露）
         this.jwtVerifier = jwtVerifier;
         this.whitelist = List.of(whitelistCsv.split("\\s*,\\s*"));
+        this.userAccessClient = userAccessClient;
     }
 
     @Override
@@ -74,7 +87,25 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             return unauthorized(exchange, "令牌无效或已过期");
         }
 
-        // 清除外部同名头后注入信任头，防止下游被伪造；内部令牌头一并剥除
+        Long userId = claims.get("uid", Long.class);
+        if (userAccessClient == null || !userAccessClient.enabled()) {
+            return chain.filter(withTrustedHeaders(exchange, claims));
+        }
+        // 账号可用性校验先于转发：停用/改密后的旧令牌在此终结，不触达任何业务服务。
+        // auth 不可达按 503 应答（非 2001）——前端不清令牌，auth 恢复后无需重新登录
+        return userAccessClient.check(userId, claims.getIssuedAt())
+                .flatMap(decision -> {
+                    if (decision.allowed()) {
+                        return chain.filter(withTrustedHeaders(exchange, claims));
+                    }
+                    return decision.unavailable()
+                            ? serviceUnavailable(exchange, decision.reason())
+                            : unauthorized(exchange, decision.reason());
+                });
+    }
+
+    /** 清除外部同名头后注入信任头，防止下游被伪造；内部令牌头一并剥除 */
+    private ServerWebExchange withTrustedHeaders(ServerWebExchange exchange, Claims claims) {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(this::stripTrustHeaders)
                 .header(HEADER_USER_ID, String.valueOf(claims.get("uid", Long.class)))
@@ -82,8 +113,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
                 .header(HEADER_DISPLAY_NAME, claims.get("displayName", String.class))
                 .header(HEADER_USER_TENANT, String.valueOf(resolveTenant(claims)))
                 .build();
-
-        return chain.filter(exchange.mutate().request(request).build());
+        return exchange.mutate().request(request).build();
     }
 
     /** 剥除全部信任头（认证与白名单路径共用——白名单端点直连伪造 X-User-Id 曾可直达下游）。 */
@@ -102,10 +132,19 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange, String reason) {
+        return reject(exchange, HttpStatus.UNAUTHORIZED, 2001, reason);
+    }
+
+    /** 依赖的 auth 不可达（非令牌失效）：503 + 非 2001 码——前端保留会话，恢复后自动续用。 */
+    private Mono<Void> serviceUnavailable(ServerWebExchange exchange, String reason) {
+        return reject(exchange, HttpStatus.SERVICE_UNAVAILABLE, 5003, reason);
+    }
+
+    private Mono<Void> reject(ServerWebExchange exchange, HttpStatus status, int code, String reason) {
         log.debug("auth rejected: {} path={}", reason, exchange.getRequest().getPath().value());
-        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+        exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        String body = "{\"code\":2001,\"message\":\"" + reason + "\",\"data\":null,\"traceId\":\""
+        String body = "{\"code\":" + code + ",\"message\":\"" + reason + "\",\"data\":null,\"traceId\":\""
                 + java.util.UUID.randomUUID() + "\"}";
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         return exchange.getResponse().writeWith(

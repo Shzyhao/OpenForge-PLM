@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Form, Input, Modal, Typography, message } from 'antd'
 import { changeMyPassword } from '../api/user'
-import { clearToken } from '../api/client'
+import { clearToken, saveToken } from '../api/client'
 
 interface Props {
   open: boolean
@@ -32,7 +32,7 @@ export default function PasswordModal({ open, mode, daysToExpiry, onSuccess, onC
     }
     setLoading(true)
     try {
-      await changeMyPassword(values.oldPassword, values.newPassword)
+      const result = await changeMyPassword(values.oldPassword, values.newPassword)
       message.success('密码修改成功')
       form.resetFields()
       if (mode === 'FORCE_CHANGE') {
@@ -40,6 +40,10 @@ export default function PasswordModal({ open, mode, daysToExpiry, onSuccess, onC
         clearToken()
         window.location.href = '/login'
         return
+      }
+      // 改密后旧令牌已全部吊销（网关按改密时刻校验）——换用服务端换发的新令牌，当前会话无感延续
+      if (result?.accessToken) {
+        saveToken(result.accessToken, result.passwordStatus)
       }
       onSuccess?.()
     } catch (e) {

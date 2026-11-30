@@ -30,7 +30,10 @@ public class KnowledgeController {
 
     private final KnowledgeService knowledgeService;
 
-    @Value("${openforge.internal.token:openforge-internal-dev-token}")
+    /** 与本模块 yml 及 mono yml 定义的键位一致。2026-11-29 五域审查实锤：原读 openforge.internal.token，
+     *  该键仅 auth/mono 的 yml 有定义——独立部署形态下自定义 INTERNAL_TOKEN 后本端点仍认默认令牌，
+     *  metadata 发布流水线的知识同步恒 401。 */
+    @Value("${openforge.security.internal-token:openforge-internal-dev-token}")
     private String internalToken;
 
     // ===== 回收站（v1.25 设计 §4）=====
@@ -42,7 +45,10 @@ public class KnowledgeController {
         return ApiResponse.ok();
     }
 
+    /** 回收站列表（读门控漏网：2026-11-29 复查发现 2b457a8 记录的「recycle→manage」从未落到本方法，
+     *  任何登录用户此前可读到软删条目的标题与内容）。 */
     @org.springframework.web.bind.annotation.GetMapping("/recycle")
+    @com.openforge.common.annotation.RequirePermission("knowledge:manage")
     public ApiResponse<java.util.List<KnowledgeItem>> recycle() {
         return ApiResponse.ok(knowledgeService.trashed());
     }

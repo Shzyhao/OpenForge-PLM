@@ -34,10 +34,8 @@ public class OrgService {
         }
         SysOrg parent = null;
         if (parentId != null) {
-            parent = orgMapper.selectById(parentId);
-            if (parent == null) {
-                throw new BizException(ErrorCode.ORG_NOT_FOUND);
-            }
+            // 父组织必须在本租户范围内（requireOrg 内含租户边界校验）
+            parent = requireOrg(parentId);
         }
         SysOrg org = new SysOrg();
         org.setOrgCode(orgCode);
@@ -58,6 +56,10 @@ public class OrgService {
     /** 全量查询内存组树（组织规模通常在千级以内，M1 足够；超大规模再改增量加载）。 */
     public List<OrgNodeResponse> fullTree() {
         List<SysOrg> all = orgMapper.selectList(null);
+        // 租户边界（2026-11-29 五域审查实锤：此前全平台组织树对任意租户管理员可见可改）
+        if (TenantGuard.restricted()) {
+            all = all.stream().filter(org -> TenantGuard.inScope(org.getTenantId())).toList();
+        }
         Map<Long, List<OrgNodeResponse>> byParent = all.stream()
                 .map(OrgNodeResponse::of)
                 .collect(Collectors.groupingBy(n -> n.parentId() == null ? -1L : n.parentId()));
@@ -176,6 +178,8 @@ public class OrgService {
         if (org == null) {
             throw new BizException(ErrorCode.ORG_NOT_FOUND);
         }
+        // 租户边界（R10 口径）：非平台租户只能引用/管理本租户组织，跨租户按不存在应答
+        TenantGuard.assertOrgInScope(org);
         return org;
     }
 }

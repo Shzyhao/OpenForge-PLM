@@ -5,6 +5,7 @@ import { EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined } from '@ant-de
 import { deployDef, fetchDefs, type WorkflowDef } from '../api/workflow'
 import FlowDesigner, { buildDeployDefinition } from '../components/FlowDesigner'
 import { autoLayout, parseDefinition, type FlowDef } from '../flow/flowModel'
+import { usePerm } from '../perm/PermContext'
 
 const EXAMPLE = `{
   "nodes": [
@@ -21,6 +22,8 @@ const EMPTY_FLOW: FlowDef = { nodes: [], edges: [] }
 
 /** 流程定义管理（M3 + 可视化设计器）：可视化/JSON 双模式部署 + 版本列表 + 只读预览 */
 export default function WorkflowDefsPage() {
+  // 部署走 workflow:manage（2026-11-29 五域审查：整页写入口此前只靠菜单遮挡）
+  const canManage = usePerm().hasPerm('workflow:manage')
   const [defs, setDefs] = useState<WorkflowDef[]>([])
   const [loading, setLoading] = useState(false)
   // 部署弹窗（create = 新流程；edit = 基于既有版本部署新版本）
@@ -132,7 +135,8 @@ export default function WorkflowDefsPage() {
       render: (_, def) => (
         <Space>
           <a onClick={() => openPreview(def)}><EyeOutlined /> 查看</a>
-          <a onClick={() => openEdit(def)}><EditOutlined /> 部署新版本</a>
+          {/* 行内部署同按 workflow:manage 门控（2026-11-30 子代理审查：仅顶部按钮门控漏了行内入口） */}
+          <a style={canManage ? undefined : { color: '#bbb', pointerEvents: 'none' }} onClick={() => { if (canManage) void openEdit(def) }}><EditOutlined /> 部署新版本</a>
         </Space>
       ),
     },
@@ -144,7 +148,7 @@ export default function WorkflowDefsPage() {
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={load} />
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>部署新流程</Button>
+          <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={openCreate}>部署新流程</Button>
         </Space>
       }
     >

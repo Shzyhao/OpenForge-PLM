@@ -115,7 +115,15 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
       throw new ApiError(-1, '请求超时，请稍后重试')
     }
-    throw e
+    // 主动取消（AbortError）原样上抛；断网/DNS 失败等网络层异常浏览器只给英文 TypeError——
+    // 原样抛出会弹英文（2026-11-29 五域审查），统一转中文提示
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw e
+    }
+    if (e instanceof ApiError) {
+      throw e
+    }
+    throw new ApiError(-1, '网络异常，请检查连接后重试')
   }
   if (res.status === 401) {
     return rejectWith401<T>(res)
@@ -171,7 +179,10 @@ export async function upload<T>(path: string, form: FormData, timeoutMs = 120_00
     if (e instanceof DOMException && e.name === 'TimeoutError') {
       throw new ApiError(-1, '上传超时，请检查网络或文件大小后重试')
     }
-    throw e
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw e
+    }
+    throw new ApiError(-1, '网络异常，请检查连接后重试')
   }
   if (res.status === 401) {
     return rejectWith401<T>(res)
@@ -184,6 +195,37 @@ export async function upload<T>(path: string, form: FormData, timeoutMs = 120_00
     throw new ApiError(payload.code, payload.message || '上传失败')
   }
   return payload.data
+}
+
+const DOWNLOAD_TIMEOUT_MS = 60_000
+
+/**
+ * 二进制下载统一收口（文档/图纸文件预览与下载）。2026-11-29 五域审查实锤：doc/drawing 原为裸 fetch——
+ * 无超时（后端假死时预览永久挂起）、令牌失效时不走 401 分流（只报"下载失败"，不登出）。
+ * 返回 blob 与从 Content-Disposition 解析的文件名（解析不到用 fallbackName）。
+ */
+export async function download(
+  path: string, fallbackName: string, timeoutMs = DOWNLOAD_TIMEOUT_MS,
+): Promise<{ blob: Blob; fileName: string }> {
+  let res: Response
+  try {
+    res = await fetch(path, { headers: authHeaders(), signal: AbortSignal.timeout(timeoutMs) })
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new ApiError(-1, '下载超时，请稍后重试')
+    }
+    throw new ApiError(-1, '网络异常，请检查连接后重试')
+  }
+  if (res.status === 401) {
+    return rejectWith401<never>(res)
+  }
+  if (!res.ok) {
+    throw new ApiError(-1, STATUS_HINTS[res.status] ?? `下载失败（HTTP ${res.status}）`)
+  }
+  const disposition = res.headers.get('Content-Disposition') ?? ''
+  const match = /filename\*=UTF-8''([^;]+)/.exec(disposition)
+  const fileName = match ? decodeURIComponent(match[1]) : fallbackName
+  return { blob: await res.blob(), fileName }
 }
 
 /** AI 对话超时：后端多供应商 60s/家串行，网关全局 130s clamp（v1.32 P1-7）——对齐 130s（原 30s 必超时） */

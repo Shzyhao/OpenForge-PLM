@@ -77,4 +77,19 @@ class TemplateRendererTest {
         assertThatThrownBy(() -> TemplateRenderer.renderTemplate("{{steps.fetch.body.missing}}", ctx))
                 .isInstanceOf(BizException.class);
     }
+
+    @Test
+    @DisplayName("请求头渲染强制单行（2026-11-29 五域审查）：入参带 CR/LF 不得构成头注入")
+    void headerRenderingIsSingleLine() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("token", "abc\r\nX-Injected: 1");
+        params.put("plain", "ok");
+        assertThat(TemplateRenderer.renderHeader("Bearer {{token}}", params))
+                .isEqualTo("Bearer abc X-Injected: 1");
+        assertThat(TemplateRenderer.renderHeader("X-Trace: {{plain}}", params)).isEqualTo("X-Trace: ok");
+        assertThat(TemplateRenderer.singleLine("a\rb\nc\u0085d")).isEqualTo("a b c d");
+        assertThat(TemplateRenderer.singleLine(null)).isNull();
+        // 模板/正文渲染不受影响（正文允许换行）
+        assertThat(String.valueOf(TemplateRenderer.renderTemplate("{{token}}", params))).contains("\r\n");
+    }
 }

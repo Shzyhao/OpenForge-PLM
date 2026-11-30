@@ -1,9 +1,7 @@
 package com.openforge.auth.interceptor;
 
-import com.openforge.auth.entity.SysUser;
-import com.openforge.auth.mapper.UserMapper;
+import com.openforge.auth.service.AccountAccessService;
 import com.openforge.auth.service.PermissionService;
-import com.openforge.auth.service.RbacService;
 import com.openforge.common.annotation.RequirePermission;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -14,13 +12,14 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.UUID;
 
 /**
  * @RequirePermission 注解校验拦截器（auth 服务库直查版）。
  * 身份来自网关信任头 X-User-Id。
  * 免检：SUPER 账号（固定 admin，方案 A4）；ADMINS 角色经由"绑定全部权限点"路径通过而非免检。
+ * 前置：账号与所属租户必须在用（2026-11-29 五域审查实锤：此前不读 status，停用账号的旧 JWT
+ * 在 TTL 内仍可通过权限校验）——与网关请求路径校验、业务服务通用拦截器保持一致口径。
  */
 @Component
 @RequiredArgsConstructor
@@ -28,9 +27,8 @@ public class PermissionInterceptor implements HandlerInterceptor {
 
     static final String HEADER_USER_ID = "X-User-Id";
 
-    private final RbacService rbacService;
+    private final AccountAccessService accountAccessService;
     private final PermissionService permissionService;
-    private final UserMapper userMapper;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
@@ -57,10 +55,12 @@ public class PermissionInterceptor implements HandlerInterceptor {
             return reject(response, 2001, "信任头格式非法");
         }
 
-        List<String> roles = rbacService.getRoleCodesOfUser(userId);
-        SysUser user = userMapper.selectById(userId);
-        if (user != null && "SUPER".equals(user.getUserType())) {
-            return true; // 固定 admin 账号免检
+        com.openforge.auth.dto.AccountAccessView access = accountAccessService.accessOf(userId);
+        if (!access.active()) {
+            return reject(response, 2001, "账号已停用或令牌已失效，请重新登录");
+        }
+        if ("SUPER".equals(access.userType())) {
+            return true; // 固定 admin 账号免检（方案 A4）
         }
         if (permissionService.getPermissionCodesOfUser(userId).contains(anno.value())) {
             return true;

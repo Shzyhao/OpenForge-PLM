@@ -86,8 +86,10 @@ export default function ChangePage() {
 
   useEffect(() => { load() }, [load])
 
-  /** URL 预填（MaterialPage/BomPage 发起入口跳转）：?action=part-state|substitute */
+  /** URL 预填（MaterialPage/BomPage 发起入口跳转）：?action=part-state|substitute
+   *  深链同样受 change:manage 门控（2026-11-29 五域审查：发起按钮已禁用，但带上 URL 仍可直接弹出创建框） */
   useEffect(() => {
+    if (!canManage) return
     const params = new URLSearchParams(location.search)
     const action = params.get('action')
     if (action === 'part-state') {
@@ -285,7 +287,8 @@ export default function ChangePage() {
             <Tag color={APPLY_STATE_LABELS[r.applyState]?.color}>
               {APPLY_STATE_LABELS[r.applyState]?.label ?? r.applyState}
             </Tag>
-            {r.applyState === 'FAILED' && (
+            {(r.applyState === 'FAILED' || r.applyState === 'APPLYING') && (
+              // FAILED 直接重试；APPLYING 悬挂超阈值后后端允许重新认领（10 分钟），提前点会被明确拒绝
               <Button size="small" danger disabled={!canManage} onClick={() => doRetry(r.id)}>重试</Button>
             )}
           </Space>

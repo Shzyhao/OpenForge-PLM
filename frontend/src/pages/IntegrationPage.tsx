@@ -47,6 +47,10 @@ export default function IntegrationPage() {
   const { token } = theme.useToken()
   const { hasPerm } = usePerm()
   const canManage = hasPerm('conn:manage')
+  // 读/调用码位（2026-11-29 五域审查：后端给凭据、AI 模型列表补了门控，页面预加载须对无权者静默跳过）
+  const canView = hasPerm('conn:view')
+  const canInvoke = hasPerm('conn:invoke')
+  const canManageAi = hasPerm('ai:manage')
 
   const [data, setData] = useState<ConnSummary[]>([])
   const [total, setTotal] = useState(0)
@@ -170,7 +174,7 @@ export default function IntegrationPage() {
   }, [dlqStatus])
 
   useEffect(() => { void load(1) /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
-  useEffect(() => { void loadCredentials() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
+  useEffect(() => { if (canView) void loadCredentials() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
   useEffect(() => {
     fetchRoles().then((roles) => setRoleOptions(roles.map((r) => ({ value: r.roleCode, label: r.roleCode }))))
       .catch(() => undefined)
@@ -184,7 +188,7 @@ export default function IntegrationPage() {
       message.error(e instanceof Error ? e.message : 'AI 模型加载失败')
     }
   }, [])
-  useEffect(() => { void loadProviders() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
+  useEffect(() => { if (canManageAi) void loadProviders() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
 
   const openCreate = () => {
     setEditing(null)
@@ -196,13 +200,34 @@ export default function IntegrationPage() {
     setDrawerOpen(true)
   }
 
+  /** 触发表单 → 请求体（NONE = 无触发；EVENT/CRON 的 params 取文本框 JSON）。返回 null = 入参不是合法 JSON。 */
+  const resolveTrigger = (): TriggerForm | undefined | null => {
+    if (draft.triggerType === 'NONE') return undefined
+    let triggerParams: Record<string, unknown> | undefined
+    if (triggerParamsText.trim()) {
+      try {
+        triggerParams = JSON.parse(triggerParamsText)
+      } catch {
+        message.warning('触发参数须为合法 JSON 对象')
+        return null
+      }
+    }
+    return { ...draft.trigger, params: triggerParams ?? {} }
+  }
+
   /** 新建保存：CHAIN 类型走骨架创建 + 编排画布，其余走配置抽屉。 */
   const saveNew = async () => {
     const basic = await specForm.validateFields()
     if (newType === 'CHAIN') {
+      const trigger = resolveTrigger()
+      if (trigger === null) return
       setSaving(true)
       try {
-        await createChain(basic.connCode, basic.connName)
+        // 表单里的描述/触发/ACL 一并落到骨架（2026-11-29 五域审查：原只取编码与名称，其余三项被静默丢弃）
+        await createChain(basic.connCode, basic.connName, {
+          description: basic.description, triggerType: draft.triggerType, trigger,
+          aclRoles: basic.aclRoles?.length ? basic.aclRoles : null,
+        })
         setDrawerOpen(false)
       } catch (e) {
         message.error(e instanceof Error ? e.message : '创建失败')
@@ -482,19 +507,33 @@ export default function IntegrationPage() {
 
   // ===== 编排画布（P3 刀3）=====
 
+  /** 画布之外的连接器属性（描述/触发/ACL）：后端更新为全量覆盖，画布保存时必须原样带回——
+   *  2026-11-29 五域审查实锤：原请求体不带触发与 ACL，改一次链就把已配的 CRON/EVENT 触发和白名单清空。 */
+  const [chainMeta, setChainMeta] = useState<{
+    description?: string; triggerType: string; trigger?: TriggerForm; aclRoles?: string[] | null
+  } | null>(null)
+
   const openChainEditor = async (row: ConnSummary) => {
     try {
       const detail = await fetchConnector(row.id)
       const spec = detail.spec as Record<string, unknown>
       setChainConn(row)
       setChainFlow(chainFlowWithLayout(spec))
+      setChainMeta({
+        description: detail.description ?? undefined,
+        triggerType: detail.triggerType ?? 'NONE',
+        trigger: detail.trigger ?? {},
+        aclRoles: detail.aclRoles ?? null,
+      })
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败')
     }
   }
 
   /** 新建编排链：先落一个最小合法链骨架（s1 占位步骤），随即进入画布编辑。 */
-  const createChain = async (code: string, name: string) => {
+  const createChain = async (code: string, name: string, extras: {
+    description?: string; triggerType: string; trigger?: TriggerForm; aclRoles?: string[] | null
+  }) => {
     const spec = {
       schemaVersion: 2,
       steps: [{
@@ -504,7 +543,8 @@ export default function IntegrationPage() {
     }
     const resp = await createConnector({
       connCode: code, connName: name, connType: 'CHAIN',
-      description: '编排链', spec: spec as unknown as Record<string, unknown>,
+      description: extras.description, spec: spec as unknown as Record<string, unknown>,
+      triggerType: extras.triggerType as TriggerType, trigger: extras.trigger, aclRoles: extras.aclRoles,
     })
     message.success('编排链已创建（骨架）——请编辑步骤后发布')
     const row: ConnSummary = {
@@ -515,6 +555,7 @@ export default function IntegrationPage() {
     }
     setChainConn(row)
     setChainFlow(chainFlowWithLayout(spec))
+    setChainMeta(extras)
   }
 
   const saveChain = async () => {
@@ -530,9 +571,11 @@ export default function IntegrationPage() {
     try {
       await updateConnector(chainConn.id, {
         connName: chainConn.connName, connType: 'CHAIN', spec,
-        // 子代理实锤：后端全量覆盖——description 从列表行带回；触发器在 openCanvas 进入前即无
-        // （链连接器触发器恒 NONE）；ACL 列表行不带，画布保存保持既有清空语义（编排入口未提供 ACL 编辑）
-        description: chainConn.description ?? undefined,
+        // 后端全量覆盖：描述/触发/ACL 取进入画布时的最新详情原样带回
+        description: chainMeta?.description ?? chainConn.description ?? undefined,
+        triggerType: (chainMeta?.triggerType ?? 'NONE') as TriggerType,
+        trigger: chainMeta?.trigger,
+        aclRoles: chainMeta?.aclRoles?.length ? chainMeta.aclRoles : null,
       } as never)
       message.success('编排链已保存')
       setChainConn(null)
@@ -604,8 +647,9 @@ export default function IntegrationPage() {
               <Button size="small" danger disabled={!canManage}>停用</Button>
             </Popconfirm>
           )}
-          <Button size="small" icon={<SendOutlined />} onClick={() => openTest(row)}>测试</Button>
-          <Button size="small" onClick={() => openLogs(row)}>日志</Button>
+          {/* 试运行走 conn:manage、正式调用走 conn:invoke、执行日志走 conn:manage（此前均未门控） */}
+          <Button size="small" icon={<SendOutlined />} disabled={!canManage && !canInvoke} onClick={() => openTest(row)}>测试</Button>
+          <Button size="small" disabled={!canManage} onClick={() => openLogs(row)}>日志</Button>
           {row.status !== 'PUBLISHED' && (
             <Popconfirm title="删除该连接器？" onConfirm={() => remove(row)} disabled={!canManage}>
               <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManage} />
@@ -915,16 +959,17 @@ export default function IntegrationPage() {
         <Input.TextArea rows={4} value={paramText} onChange={(e) => setParamText(e.target.value)}
           style={{ fontFamily: 'monospace' }} />
         <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <Button type="primary" icon={<SendOutlined />} loading={testingBusy}
+          <Button type="primary" icon={<SendOutlined />} loading={testingBusy} disabled={!canManage}
             onClick={runTest}>试运行（草稿语义）</Button>
           <Button icon={<ThunderboltOutlined />} loading={invokingBusy}
-            disabled={testing?.status !== 'PUBLISHED'}
-            title={testing?.status !== 'PUBLISHED' ? '仅已发布连接器可正式调用' : '按编码调用已发布版本，计执行日志'}
+            disabled={testing?.status !== 'PUBLISHED' || !canInvoke}
+            title={testing?.status !== 'PUBLISHED' ? '仅已发布连接器可正式调用'
+              : !canInvoke ? '需要 conn:invoke 权限' : '按编码调用已发布版本，计执行日志'}
             onClick={runInvoke}>正式调用</Button>
         </div>
         {testResult && (
           <>
-          <Button size="small" style={{ marginTop: 12 }} loading={testingBusy}
+          <Button size="small" style={{ marginTop: 12 }} loading={testingBusy} disabled={!canManage}
             onClick={runTest}>重放（同参重试）</Button>
           <Descriptions size="small" column={2} style={{ marginTop: 8 }} bordered>
             <Descriptions.Item label="状态">

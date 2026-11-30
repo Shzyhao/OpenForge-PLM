@@ -159,4 +159,30 @@ class NumberRuleIntegrationTest {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("至多一个 CATEGORY 段");
     }
+
+    @Test
+    @DisplayName("分类编码过长：周期键超出计数器列宽时硬拒绝（原实现吞异常后每次都发 00001）")
+    void overlongCategoryCodeRejectedInsteadOfDuplicateNumbers() {
+        numberRuleService.createRule("test_cat_long", "分类码段+日重置",
+                List.of(new NumberRuleService.Segment("CATEGORY", null, null, null),
+                        new NumberRuleService.Segment("DATE", null, "yyyyMMdd", null),
+                        new NumberRuleService.Segment("SEQ", null, null, 3)),
+                "DAILY");
+        LocalDate day = LocalDate.of(2026, 11, 29);
+
+        // DAILY 日期段占 9 字符（-yyyyMMdd），分类编码上限 7：恰好的边界可用且连续递增
+        assertThat(numberRuleService.nextNumber("test_cat_long", day, "ABCDEFG"))
+                .isEqualTo("ABCDEFG20261129001");
+        assertThat(numberRuleService.nextNumber("test_cat_long", day, "ABCDEFG"))
+                .isEqualTo("ABCDEFG20261129002");
+
+        // 8 位分类编码 → 周期键 17 字符 > 列宽 16：必须明确拒绝，不能静默发号
+        assertThatThrownBy(() -> numberRuleService.nextNumber("test_cat_long", day, "ABCDEFGH"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_ARGUMENT);
+        assertThatThrownBy(() -> numberRuleService.nextNumber("test_cat_long", day, "ABCDEFGH"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("分类编码过长");
+    }
 }

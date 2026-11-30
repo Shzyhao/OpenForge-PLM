@@ -65,6 +65,10 @@ public class DrawingService {
     @org.springframework.beans.factory.annotation.Value("${openforge.drawing.workflow-review:false}")
     private boolean workflowReview;
 
+    /** 上传大小上限（原始配置串，如 100MB）：与 multipart 配置同源——服务层自带上限，不依赖容器层拦截 */
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:100MB}")
+    private String maxUploadSize;
+
     /** 审签开关读取（批三-B：前端据此隐藏「直接发布」，走评审流办理）。 */
     public boolean workflowReviewEnabled() {
         return workflowReview;
@@ -127,13 +131,24 @@ public class DrawingService {
     /** 逻辑删除（仅 DRAFT——进入评审/发布后走 obsolete 终态追溯）。 */
     @Transactional
     public void delete(Long id) {
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long operatorId) {
         DrawingInfo drawing = requireDrawing(id);
         if (!"DRAFT".equals(drawing.getLifecycleState())) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION,
                     "仅草稿可删除，已进入流程的图纸请走作废");
         }
-        drawingMapper.deleteById(id);
-        auditClient.record(null, "DRW_DELETE", "DRAWING", drawing.getDrawingNumber(), drawing.getTitle());
+        // 带状态条件的删除：读到 DRAFT 之后被并发提交/发布的图纸不得被删（原 deleteById 无条件）
+        int removed = drawingMapper.delete(new LambdaQueryWrapper<DrawingInfo>()
+                .eq(DrawingInfo::getId, id)
+                .eq(DrawingInfo::getLifecycleState, "DRAFT"));
+        if (removed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "图纸状态已被并发变更，请刷新后重试");
+        }
+        auditClient.record(operatorId, "DRW_DELETE", "DRAWING", drawing.getDrawingNumber(), drawing.getTitle());
     }
 
     // ===== 回收站（v1.23）=====
@@ -162,8 +177,10 @@ public class DrawingService {
     }
 
     /**
-     * 彻底删除（不可逆，v1.24）：文件字节经 StorageClient.delete 逐个 GC（best-effort，失败仅告警——
-     * MinIO 接线后同接口承接），行级 file/version/part-link/drawing GC；审计与删除对称（DRW_PURGE）。
+     * 彻底删除（不可逆，v1.24）：行级 file/version/part-link/drawing GC；文件字节经 StorageClient.delete
+     * 逐个 GC（best-effort，失败仅告警——MinIO 接线后同接口承接）；审计与删除对称（DRW_PURGE）。
+     * 文件 GC 推迟到事务提交之后（2026-11-29 五域审查实锤：原先删文件后删行，并发 restore 抢占时
+     * 行删除落空、事务回滚，物理文件却已被不可逆删除）。图纸域的 restore 同样无行锁，存在该窗口。
      */
     @Transactional
     public DrawingInfo purge(Long id, Long operatorId) {
@@ -171,19 +188,20 @@ public class DrawingService {
         if (drawing == null) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该图纸");
         }
-        for (String key : recycleMapper.fileKeysOf(id)) {
-            try {
-                storageClient.delete(key);
-            } catch (Exception e) {
-                log.warn("图纸文件 GC 失败（继续行删除）: key={} — {}", key, e.getMessage());
-            }
-        }
+        List<String> storageKeys = recycleMapper.fileKeysOf(id);
         recycleMapper.deleteFilesByDrawing(id);
         recycleMapper.deleteVersionsByDrawing(id);
         recycleMapper.deletePartLinksByDrawing(id);
         if (recycleMapper.purgeDrawing(id) != 1) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该图纸");
         }
+        com.openforge.common.event.AfterCommit.run(() -> storageKeys.forEach(key -> {
+            try {
+                storageClient.delete(key);
+            } catch (Exception e) {
+                log.warn("图纸文件 GC 失败（孤儿由周清扫对账）: key={} — {}", key, e.getMessage());
+            }
+        }));
         auditClient.record(operatorId, "DRW_PURGE", "DRAWING", drawing.getDrawingNumber(), drawing.getTitle());
         return drawing;
     }
@@ -205,7 +223,13 @@ public class DrawingService {
         if (!FILE_KINDS.contains(normalizedKind)) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件类型须为 MAIN/PREVIEW/ATTACHMENT");
         }
-        byte[] bytes = content.readAllBytes();
+        // 有界读取（2026-11-29 五域审查：原 readAllBytes 在服务层无任何上限，超限请求体被整体读入堆后才失败）——
+        // 最多读到上限 +1 字节即可判定超限
+        int cap = (int) Math.min(maxUploadBytes(), Integer.MAX_VALUE - 1L);
+        byte[] bytes = content.readNBytes(cap + 1);
+        if (bytes.length > cap) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件过大（上限 " + maxUploadSize.trim() + "）");
+        }
         DrawingFile file = new DrawingFile();
         file.setDrawingId(id);
         file.setFileName(fileName == null ? "unnamed" : fileName);
@@ -303,8 +327,17 @@ public class DrawingService {
         if (!hasMain) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "提交评审前须上传主文件（MAIN）");
         }
+        // CAS 流转（2026-11-29 五域审查：批二只给 approve 加了条件更新，submit/reject/obsolete/revise
+        // 仍是整行无条件回写——审签开启时双击提交会起两个流程实例；并发检出也会被提交越过）
+        int claimed = drawingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DrawingInfo>()
+                .eq(DrawingInfo::getId, id)
+                .eq(DrawingInfo::getLifecycleState, "DRAFT")
+                .isNull(DrawingInfo::getCheckedOutBy)
+                .set(DrawingInfo::getLifecycleState, "REVIEWING"));
+        if (claimed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "图纸状态已被并发变更，请刷新后重试");
+        }
         drawing.setLifecycleState("REVIEWING");
-        drawingMapper.updateById(drawing);
         if (workflowReview) {
             workflowClient.startReview("drawing-review", id, operatorId);
         }
@@ -356,24 +389,50 @@ public class DrawingService {
 
     @Transactional
     public DrawingInfo reject(Long id) {
+        return reject(id, null);
+    }
+
+    /** 驳回（审签流程终态回流由系统发起，operatorId=0）。条件更新：与 approve 并发时只有一方成立——
+     *  原整行回写会用驳回读到的旧快照把"已发布并发事件"的图纸写回 DRAFT。 */
+    @Transactional
+    public DrawingInfo reject(Long id, Long operatorId) {
         DrawingInfo drawing = requireDrawing(id);
         if (!"REVIEWING".equals(drawing.getLifecycleState())) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "仅评审中的图纸可驳回");
         }
+        int claimed = drawingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DrawingInfo>()
+                .eq(DrawingInfo::getId, id)
+                .eq(DrawingInfo::getLifecycleState, "REVIEWING")
+                .set(DrawingInfo::getLifecycleState, "DRAFT"));
+        if (claimed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "图纸已被并发发布，请刷新查看");
+        }
         drawing.setLifecycleState("DRAFT");
-        drawingMapper.updateById(drawing);
+        auditClient.record(operatorId, "DRW_REJECT", "DRAWING", drawing.getDrawingNumber(), "驳回 " + drawing.version());
         return drawing;
     }
 
     @Transactional
     public DrawingInfo obsolete(Long id) {
+        return obsolete(id, null);
+    }
+
+    /** 作废：条件更新（与 revise 并发时只有一方成立，不再互相覆盖）。 */
+    @Transactional
+    public DrawingInfo obsolete(Long id, Long operatorId) {
         DrawingInfo drawing = requireDrawing(id);
         if (!"RELEASED".equals(drawing.getLifecycleState())) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "仅已发布图纸可作废");
         }
+        int claimed = drawingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DrawingInfo>()
+                .eq(DrawingInfo::getId, id)
+                .eq(DrawingInfo::getLifecycleState, "RELEASED")
+                .set(DrawingInfo::getLifecycleState, "OBSOLETE"));
+        if (claimed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "图纸已被并发变更，请刷新查看");
+        }
         drawing.setLifecycleState("OBSOLETE");
-        drawingMapper.updateById(drawing);
-        auditClient.record(null, "DRW_OBSOLETE", "DRAWING", drawing.getDrawingNumber(), "作废");
+        auditClient.record(operatorId, "DRW_OBSOLETE", "DRAWING", drawing.getDrawingNumber(), "作废");
         publishAfterCommit("drawing.obsolete", Map.of(
                 "drawingId", drawing.getId(),
                 "drawingNumber", drawing.getDrawingNumber(),
@@ -382,9 +441,14 @@ public class DrawingService {
         return drawing;
     }
 
-    /** 升版（仅 RELEASED 发起）：大版本 +1、小版本归零、回 DRAFT；文件随档案延续。 */
     @Transactional
     public DrawingInfo revise(Long id) {
+        return revise(id, null);
+    }
+
+    /** 升版（仅 RELEASED 发起）：大版本 +1、小版本归零、回 DRAFT；文件随档案延续。条件更新防并发双升版。 */
+    @Transactional
+    public DrawingInfo revise(Long id, Long operatorId) {
         DrawingInfo drawing = requireDrawing(id);
         if (!"RELEASED".equals(drawing.getLifecycleState())) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "仅已发布图纸可升版");
@@ -393,11 +457,20 @@ public class DrawingService {
         if (major >= 'Z') {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "大版本已至上限 Z，请归档重建");
         }
-        drawing.setVersionMajor(String.valueOf((char) (major + 1)));
+        String nextMajor = String.valueOf((char) (major + 1));
+        int claimed = drawingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DrawingInfo>()
+                .eq(DrawingInfo::getId, id)
+                .eq(DrawingInfo::getLifecycleState, "RELEASED")
+                .set(DrawingInfo::getVersionMajor, nextMajor)
+                .set(DrawingInfo::getVersionMinor, 0)
+                .set(DrawingInfo::getLifecycleState, "DRAFT"));
+        if (claimed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "图纸已被并发变更，请刷新查看");
+        }
+        drawing.setVersionMajor(nextMajor);
         drawing.setVersionMinor(0);
         drawing.setLifecycleState("DRAFT");
-        drawingMapper.updateById(drawing);
-        auditClient.record(null, "DRW_REVISE", "DRAWING", drawing.getDrawingNumber(),
+        auditClient.record(operatorId, "DRW_REVISE", "DRAWING", drawing.getDrawingNumber(),
                 "升版 " + drawing.version());
         return drawing;
     }
@@ -471,6 +544,17 @@ public class DrawingService {
 
     // ===== 内部 =====
 
+    /** multipart 上限配置串（Spring DataSize 写法：100MB / 512KB / 纯数字为字节）转字节数；
+     *  无法解析或非正值（如误配 -1）时回退 100MB——不放大为上传全拒（2026-11-30 子代理审查）。 */
+    long maxUploadBytes() {
+        try {
+            long bytes = org.springframework.util.unit.DataSize.parse(maxUploadSize.trim().toUpperCase()).toBytes();
+            return bytes > 0 ? bytes : 100L * 1024 * 1024;
+        } catch (Exception e) {
+            return 100L * 1024 * 1024;
+        }
+    }
+
     private DrawingInfo requireDrawing(Long id) {
         DrawingInfo drawing = drawingMapper.selectById(id);
         if (drawing == null) {
@@ -504,7 +588,7 @@ public class DrawingService {
         if ("COMPLETED".equals(inst.state())) {
             self.approve(drawing.getId(), 0L);
         } else if ("REJECTED".equals(inst.state())) {
-            self.reject(drawing.getId());
+            self.reject(drawing.getId(), 0L);
         }
     }
 

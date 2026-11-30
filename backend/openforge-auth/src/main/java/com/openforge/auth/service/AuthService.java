@@ -73,7 +73,13 @@ public class AuthService {
         user.setFailedLoginCount(0);
         user.setTenantId(com.openforge.common.tenant.TenantContext.getTenantId());  // 注册随请求租户
         user.setDeleted(0);
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发注册撞名，或用户名仍被已软删账号占用——给出明确提示而非"数据不合法"
+            throw new BizException(ErrorCode.USERNAME_ALREADY_EXISTS,
+                    "用户名已存在（可能仍被已删除的账号占用），请更换");
+        }
 
         log.info("user registered: id={}, username={}", user.getId(), username);
         return new UserCreatedResponse(user.getId(), username);

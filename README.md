@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.38.0-blue)]()
+[![Status](https://img.shields.io/badge/release-v1.39.0-blue)]()
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -191,7 +191,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## 🗺️ Roadmap
 
-**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.38.0 全部交付** ✅
+**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.39.0 全部交付** ✅
 
 | 阶段 | 交付内容 |
 |------|---------|
@@ -212,11 +212,13 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 | **v1.35 审查清欠批一+批二** | mono multipart 键/容器 TZ/ADMINS 种子迁移/停用租户拦截/client 401 分流/回收站路径 · BOM 加行查环/CAS 三处/文档上传预检/编号引擎全量校验+真预览+停用/九页按钮门控/重置密码防重 |
 | **v1.36 批三两项产品改进** | 物料编码分类码段（流水按分类独立计数，新旧并存）· 提交人回避开关（默认关，自批 2004）· 图纸审签配置端点+审签态隐藏直接发布 |
 | **v1.37 审查遗留复核修复** | JDBC 连接器过出站白名单（SSRF 变体）· 已结项项目拒加任务 · 链分支表达式设计态校验 · ADMINS 成员变更仅 SUPER |
-| **v1.38 三批审查修复** | 清扫批（检入判本人/模板预填 stale-closure/七处定点更新）· 读接口权限门控（V36 种子+八控制器 33 端点）· 五域子代理审查 30+ 项（rejectTo 轮次挂死/触发器跨租户广播/knowledge 鉴权回归/JDBC 白名单收紧/读门控漏网） |
+| **v1.38 三批审查修复** | 清扫批（检入判本人/模板预填 stale-closure/七处定点更新）· 读接口权限门控（V36 种子+八控制器 33 端点）· 五域子代理审查 30+ 项（rejectTo 轮次挂死/触发器跨租户广播/knowledge 鉴权回归/JDBC 白名单收紧/读门控漏网）。**该版含网关启动 P0 回归，v1.39.0 已修复——生产请直接用 v1.39.0+** |
+| **v1.39 审查遗留全量修复** | 停用账号/改密后旧 JWT 即时失效（网关账号校验链）· 编号长分类码硬拒绝 · RBAC/Org 租户边界 · 角色启停落地 · 图纸全流转 CAS · 三域 purge 事务后 GC · 链模板注入防护 · JDBC 连接固定+白名单参数级豁免 · AI 改址须换钥 · **pgvector 部署接线（重启不再丢向量）** · DLQ 认领式重放 · actuator 内部端点鉴权 · 前端九页门控/下载收口 · 脚本假绿修复 |
 
 <details>
-<summary><b>📜 完整版本历史（v1.1.0 → v1.38.0）</b></summary>
+<summary><b>📜 完整版本历史（v1.1.0 → v1.39.0）</b></summary>
 
+> v1.39.0（审查遗留全量修复+独立审查收口，约 60 项）：**停用账号/改密后旧 JWT 即时失效**（网关账号可用性校验链+auth 内部端点+改密吊销、本人改密换发令牌）· consumed 表清理修复（v1.32 起从未生效）· 编号长分类码硬拒绝（原静默重号）· RBAC/Org 租户边界（平台共享角色定义仅平台可改）· 角色启停落地（enabled 半建成字段收口）· 模块心跳不再写审计（原每模块每天 1440 行）· 图纸全流转 CAS+审计操作人 · ECR APPLYING 悬挂恢复（V5 迁移）· 三域 purge 先删行+事务后文件/向量 GC · 物料删 BOM 父件护栏 · **pgvector 部署接线**（compose/helm/dev-up——此前生产落内存实现、重启丢全部向量）+悬空引用补嵌 · knowledge 回收站门控补齐+令牌键漂移修复 · 链调用方模板注入防护 · DLQ 认领式条件更新重放（仅 PENDING/不再新增死信/悬挂兜底）· jdbcUrl 保原大小写 · JDBC 连接固定到校验地址（sslmode 参数级豁免）· AI 改 baseUrl 须换钥 · 凭据/AI 列表读门控 · EXTENSION 服务地址取 MODULE_SERVICE_URI · mono 补触发主题白名单 · HTTP 头/邮件主题单行化 · 前端九页写入口门控/下载统一收口/画布保存带回触发与 ACL/角色启停 UI · 脚本假绿三处+孤儿卷删除确认。**连带修复 v1.38.0 P0 回归**：module-routes 端点 duplicate operation 致网关所有形态启动失败——合并单方法+只读化+ActuatorEndpointAuthFilter（actuator 不走 GlobalFilter，须 WebFilter 鉴权）+auth 抖动 503 语义不登出；独立审查（debug-coder）中 4/低 9 全处置。验证：verify 18 模块+vitest 82+冒烟 35/35+真栈断言（停用账号 401/成员简表无邮箱/AI 改址 1000/长分类码 1000/pgvector 落库）。迁移 change V5（apply_started_at）。
 > v1.38.0（三批审查修复）：问题清单清扫——图纸检入判本人/连接器模板预填 stale-closure（异步加载后回调须显式传参）/四探针登录体 json.dumps/docker-audit 去静默/**七处整行回写改定点更新**（并发回写窗口）。读接口权限门控——V36 种子（drawing:view/meta:view）+八控制器 33 读端点 `@RequirePermission`+回收站/动态对象写 gate manage。五域子代理审查修复 30+ 项——**workflow rejectTo 轮次挂死**（轮次分隔=最后 REJECT id）· 触发器跨租户广播 · knowledge 鉴权回归 · JDBC 白名单收紧（注释/引号/逗号多表）· assignRoles ADMINS 守卫 · ECO mono url · 读门控漏网（doc/knowledge/PATCH/recycle）· 定点化补齐（Org/Tenant）· PermissionQueryClient fail-closed · 网关白名单剥信任头 · Home allSettled · AppLayout 401 分流等。
 > v1.37.0（审查遗留复核修复）：四项「未逐条复核」先核后修全部属实——**JDBC 连接器绕过出站白名单**（按 jdbcUrl 解析 host:port 走同一 EgressGuard，SSRF 变体；建池 fail 承接）· 已结项项目拒绝加任务（3007）· 链分支表达式设计态 SpEL 校验（6006 创建即拒）· **ADMINS 成员变更仅 SUPER**（防提权进组/踢出 admin）。
 > v1.36.0（批三：物料编码分类码段+提交人回避开关）：编号引擎 CATEGORY 段——流水按 `part_category.category_code` 独立计数，取号链路全透传，规则未配置时忽略（**新旧并存，已发布编码不变**）、启用未携带 1000 硬拒绝；`SUBMITTER_RECUSAL` 提交人回避开关（默认关，开启后发起人自批 2004 先于权限判定）；审签开关读取端点 `GET /drawings/review-config`+审签态前端隐藏直接发布/驳回；**mono yml 补 workflow/drawing 两键**（fat jar 遮蔽同类教训）。

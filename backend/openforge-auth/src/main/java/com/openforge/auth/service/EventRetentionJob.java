@@ -40,9 +40,7 @@ public class EventRetentionJob {
         long outboxDeleted = purgeByTime(
                 "SELECT id FROM sys_event_outbox WHERE sent_at IS NOT NULL AND sent_at < ? LIMIT " + BATCH_SIZE,
                 "DELETE FROM sys_event_outbox WHERE id IN", cutoff);
-        long consumedDeleted = purgeByTime(
-                "SELECT id FROM sys_event_consumed WHERE consumed_at < ? LIMIT " + BATCH_SIZE,
-                "DELETE FROM sys_event_consumed WHERE id IN", cutoff);
+        long consumedDeleted = purgeConsumed(cutoff);
         if (outboxDeleted > 0 || consumedDeleted > 0) {
             org.slf4j.LoggerFactory.getLogger(EventRetentionJob.class)
                     .info("event retention cleanup: days={} outboxDeleted={} consumedDeleted={}",
@@ -61,6 +59,37 @@ public class EventRetentionJob {
             java.util.List<Object> args = new java.util.ArrayList<>(ids);
             deleted += jdbc.update(deletePrefix + " (" + placeholders + ")", args.toArray());
             if (ids.size() < BATCH_SIZE) {
+                return deleted;
+            }
+        }
+    }
+
+    /**
+     * consumed 表主键是 (event_id, consumer) 复合键、无 id 列——不能复用按 id 选删的模板。
+     * 2026-11-29 子代理审查实锤：原实现按 id 选删，列不存在使任务每晚报错，
+     * consumed 表自 v1.32 起从未被清理。改为选出复合键后按键批量删（同批一个事务）。
+     */
+    private long purgeConsumed(LocalDateTime cutoff) {
+        long deleted = 0;
+        while (true) {
+            java.util.List<java.util.Map<String, Object>> keys = jdbc.queryForList(
+                    "SELECT event_id, consumer FROM sys_event_consumed WHERE consumed_at < ? LIMIT " + BATCH_SIZE,
+                    cutoff);
+            if (keys.isEmpty()) {
+                return deleted;
+            }
+            java.util.List<Object[]> args = new java.util.ArrayList<>(keys.size());
+            for (java.util.Map<String, Object> key : keys) {
+                args.add(new Object[]{key.get("event_id"), key.get("consumer")});
+            }
+            int[] affectedPerRow = jdbc.batchUpdate(
+                    "DELETE FROM sys_event_consumed WHERE event_id = ? AND consumer = ?",
+                    args);
+            for (int affected : affectedPerRow) {
+                // 驱动返回 Statement.SUCCESS_NO_INFO(-2) 时按 1 行计，避免误判为"不足一批"提前收工
+                deleted += affected < 0 ? 1 : affected;
+            }
+            if (keys.size() < BATCH_SIZE) {
                 return deleted;
             }
         }

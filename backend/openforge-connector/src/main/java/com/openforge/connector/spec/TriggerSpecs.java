@@ -22,9 +22,11 @@ public final class TriggerSpecs {
     private static final Set<String> TYPES = Set.of(TYPE_NONE, TYPE_EVENT, TYPE_CRON);
 
     /** 平台既有事件主题（一域一 topic，B2 设计）；可经配置扩展新模块主题。
-     *  openforge-material 随 v1.16.0 material 事件化入列（part.released/bom.published）。 */
+     *  openforge-material 随 v1.16.0 material 事件化入列（part.released/bom.published）；
+     *  openforge-notify 随 v1.24 notify.created 入列——Java 兜底清单此前漏了它（模块 yml 有、mono 无该键，
+     *  2026-11-29 五域审查实锤：mono 形态下订阅通知主题的 EVENT 触发被拒）。与 connector/mono yml 默认值保持一致。 */
     public static final String DEFAULT_TOPICS =
-            "openforge-meta,openforge-object,openforge-doc,openforge-change,openforge-task,openforge-connector,openforge-material,openforge-drawing";
+            "openforge-meta,openforge-object,openforge-doc,openforge-change,openforge-task,openforge-connector,openforge-material,openforge-drawing,openforge-notify";
 
     private TriggerSpecs() {
     }

@@ -1,5 +1,4 @@
-import { get, post, upload } from './client'
-import { getToken } from './client'
+import { get, post, upload, download } from './client'
 import type { PageData } from './material'
 
 export interface DocInfo {
@@ -55,16 +54,7 @@ export async function uploadDocFile(id: number, file: File): Promise<DocFile> {
   return upload<DocFile>(`/api/v1/docs/${id}/files`, form)
 }
 
-/** 下载/预览源：blob + 从 Content-Disposition 解析文件名。 */
+/** 下载/预览源：blob + 文件名（经 client.download 统一收口——超时/401 分流/错误体兜底）。 */
 export async function downloadDocFile(id: number, fileId: number): Promise<{ blob: Blob; fileName: string }> {
-  const res = await fetch(`/api/v1/docs/${id}/files/${fileId}/download`, {
-    headers: { Authorization: `Bearer ${getToken() ?? ''}` },
-  })
-  if (!res.ok) {
-    throw new Error('下载失败')
-  }
-  const disposition = res.headers.get('Content-Disposition') ?? ''
-  const match = /filename\*=UTF-8''([^;]+)/.exec(disposition)
-  const fileName = match ? decodeURIComponent(match[1]) : `doc-${fileId}`
-  return { blob: await res.blob(), fileName }
+  return download(`/api/v1/docs/${id}/files/${fileId}/download`, `doc-${fileId}`)
 }

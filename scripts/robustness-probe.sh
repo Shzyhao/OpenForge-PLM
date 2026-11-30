@@ -67,14 +67,18 @@ for i in $(seq 1 20); do
   curl -s -m 5 -X POST "http://localhost:8081/api/v1/internal/notifications" \
     -H "Content-Type: application/json" -H "X-Internal-Token: openforge-internal-dev-token" \
     -d "{\"eventType\":\"task.created\",\"payload\":{\"assigneeId\":1,\"nodeName\":\"R23-BURST-$i\",\"instanceId\":$i}}" >/dev/null 2>&1
-done
-wait
+  done
 sleep 2
 AFTER=$($PSQL -c "SELECT COUNT(*) FROM notify_message WHERE title LIKE '%R23-BURST%'")
 echo "  [diag] BEFORE=$BEFORE AFTER=$AFTER"
-DELTA=$((AFTER - BEFORE))
-[ "$DELTA" -eq 20 ] && ok "20 并发通知全落库（delta=$DELTA）" || bad "burst 落库数异常 delta=$DELTA"
-$PSQL -c "DELETE FROM notify_message WHERE title LIKE '%R23-BURST%'" >/dev/null
+# 计数须为数值：数据库不可达时前后皆空串，原算术展开不成立/空值相等会误判（2026-11-29 五域审查：假绿）
+if [[ "$BEFORE" =~ ^[0-9]+$ && "$AFTER" =~ ^[0-9]+$ ]]; then
+  DELTA=$((AFTER - BEFORE))
+  [ "$DELTA" -eq 20 ] && ok "20 并发通知全落库（delta=$DELTA）" || bad "burst 落库数异常 delta=$DELTA"
+else
+  bad "burst 计数不可读（数据库不可达？）BEFORE=$BEFORE AFTER=$AFTER"
+fi
+$PSQL -c "DELETE FROM notify_message WHERE title LIKE '%R23-BURST%'" >/dev/null 2>&1
 
 echo "=== [5/6] 内部接口网关面（必须不可达） ==="
 c=$(resp POST /api/v1/internal/notifications "$TOKEN" -d '{"eventType":"task.created","payload":{}}' | jcode)
@@ -90,9 +94,13 @@ SKIP_BUILD=1 ./scripts/dev-up.sh > /tmp/devup-r23.log 2>&1
 sleep 3
 N_AFTER=$($PSQL -c "SELECT COUNT(*) FROM notify_message")
 D_AFTER=$($PSQL -c "SELECT COUNT(*) FROM workflow_delegate")
-[ "$N_BEFORE" = "$N_AFTER" ] && [ "$D_BEFORE" = "$D_AFTER" ] \
-  && ok "重启持久性：通知($N_AFTER)/委托($D_AFTER) 计数不变" \
-  || bad "重启后计数漂移 通知 $N_BEFORE→$N_AFTER 委托 $D_BEFORE→$D_AFTER"
+# 四个计数都必须是数值才算通过：docker 掉线时前后皆空串，原「空 = 空」判通过（2026-11-29 五域审查：假绿）
+if [[ "$N_BEFORE" =~ ^[0-9]+$ && "$D_BEFORE" =~ ^[0-9]+$ && "$N_AFTER" =~ ^[0-9]+$ && "$D_AFTER" =~ ^[0-9]+$ ]] \
+   && [ "$N_BEFORE" = "$N_AFTER" ] && [ "$D_BEFORE" = "$D_AFTER" ]; then
+  ok "重启持久性：通知($N_AFTER)/委托($D_AFTER) 计数不变"
+else
+  bad "重启后计数不可比或漂移 通知 $N_BEFORE→$N_AFTER 委托 $D_BEFORE→$D_AFTER"
+fi
 c=$(resp GET /api/v1/notifications/unread-count "$TOKEN" | jcode)
 [ "$c" = "0" ] && ok "重启后 API 正常" || bad "重启后 API 异常($c)"
 

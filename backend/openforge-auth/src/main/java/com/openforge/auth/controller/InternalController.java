@@ -29,23 +29,26 @@ public class InternalController {
     private final RbacService rbacService;
     private final PermissionService permissionService;
     private final com.openforge.auth.service.ModuleRegistryService moduleRegistryService;
-    private final com.openforge.auth.mapper.UserMapper userMapper;
     private final com.openforge.auth.service.SecurityLogService securityLogService;
+    private final com.openforge.auth.service.AccountAccessService accountAccessService;
+    private final jakarta.validation.Validator validator;
     private final String internalToken;
 
     public InternalController(NumberRuleService numberRuleService,
                               RbacService rbacService,
                               PermissionService permissionService,
                               com.openforge.auth.service.ModuleRegistryService moduleRegistryService,
-                              com.openforge.auth.mapper.UserMapper userMapper,
                               com.openforge.auth.service.SecurityLogService securityLogService,
+                              com.openforge.auth.service.AccountAccessService accountAccessService,
+                              jakarta.validation.Validator validator,
                               @Value("${openforge.internal.token:openforge-internal-dev-token}") String internalToken) {
         this.numberRuleService = numberRuleService;
         this.rbacService = rbacService;
         this.permissionService = permissionService;
         this.moduleRegistryService = moduleRegistryService;
-        this.userMapper = userMapper;
         this.securityLogService = securityLogService;
+        this.accountAccessService = accountAccessService;
+        this.validator = validator;
         this.internalToken = internalToken;
     }
 
@@ -62,13 +65,30 @@ public class InternalController {
             @PathVariable Long userId,
             @RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternal(token);
-        com.openforge.auth.entity.SysUser user = userMapper.selectById(userId);
-        String userType = user == null ? "NORMAL" : user.getUserType();
+        com.openforge.auth.dto.AccountAccessView access = accountAccessService.accessOf(userId);
+        if (!access.active()) {
+            // 停用账号/停用租户：不下发任何角色与权限点（含 SUPER 免检资格），消费方按 inactive 拒绝
+            return ApiResponse.ok(new InternalPermissionView(
+                    userId, "NORMAL", java.util.List.of(), java.util.List.of(), false));
+        }
         return ApiResponse.ok(new InternalPermissionView(
                 userId,
-                userType,
+                access.userType(),
                 rbacService.getRoleCodesOfUser(userId),
-                permissionService.getPermissionCodesOfUser(userId)));
+                permissionService.getPermissionCodesOfUser(userId),
+                true));
+    }
+
+    /**
+     * 账号可用性查询（网关请求路径校验，2026-11-29 五域审查 P1）：停用用户/停用租户后旧 JWT 立即失效，
+     * 重置/修改密码后签发早于改密时刻的令牌失效。网关带短 TTL 缓存调用。
+     */
+    @GetMapping("/users/{userId}/access")
+    public ApiResponse<com.openforge.auth.dto.AccountAccessView> accountAccess(
+            @PathVariable Long userId,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternal(token);
+        return ApiResponse.ok(accountAccessService.accessOf(userId));
     }
 
     /**
@@ -80,6 +100,7 @@ public class InternalController {
             @RequestBody AuditRequest request,
             @RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternal(token);
+        requireValid(request);
         securityLogService.audit(request.getOperatorId(), request.getAction(),
                 request.getTargetType(), request.getTargetId(), request.getDetail());
         return ApiResponse.ok(null);
@@ -105,6 +126,7 @@ public class InternalController {
             @RequestBody EnsurePermissionRequest request,
             @RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternal(token);
+        requireValid(request);
         boolean created = permissionService.ensurePermission(
                 request.getPermCode(), request.getPermName(), request.getBindRoleCodes());
         return ApiResponse.ok(java.util.Map.of("created", created));
@@ -127,6 +149,7 @@ public class InternalController {
             @RequestBody ModuleRegisterRequest request,
             @RequestHeader(value = "X-Internal-Token", required = false) String token) {
         requireInternal(token);
+        requireValid(request);
         com.openforge.auth.entity.SysModule module = moduleRegistryService.register(
                 request.getModuleKey(), request.getModuleType(), request.getDisplayName(),
                 request.getVersion(), request.getRoutes(), request.getMenu(),
@@ -175,6 +198,18 @@ public class InternalController {
     private void requireInternal(String token) {
         if (internalToken == null || internalToken.isBlank() || !internalToken.equals(token)) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "内部接口令牌无效");
+        }
+    }
+
+    /**
+     * 请求体约束校验（令牌校验之后）。2026-11-29 五域审查实锤：三个写接口的请求体声明了 @NotBlank
+     * 却从未生效。不用参数级 @Valid——它先于方法体执行，"无令牌 + 空请求体"会从 401 变成 1000，
+     * 内部端点须保持令牌校验优先。
+     */
+    private void requireValid(Object request) {
+        var violations = validator.validate(request);
+        if (!violations.isEmpty()) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, violations.iterator().next().getMessage());
         }
     }
 }

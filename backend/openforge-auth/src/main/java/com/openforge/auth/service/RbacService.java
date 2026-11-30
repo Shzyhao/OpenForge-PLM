@@ -27,7 +27,16 @@ public class RbacService {
     private final SecurityLogService securityLogService;
 
     public List<SysRole> listRoles() {
-        return roleMapper.selectList(null);
+        List<SysRole> all = roleMapper.selectList(null);
+        // 租户边界：非平台租户仅见本租户角色与平台共享角色（tenant 0，分配成员时需要）
+        if (TenantGuard.restricted()) {
+            long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
+            return all.stream()
+                    .filter(r -> r.getTenantId() != null
+                            && (r.getTenantId() == tenantId || r.getTenantId() == com.openforge.common.tenant.TenantContext.DEFAULT_TENANT))
+                    .toList();
+        }
+        return all;
     }
 
     public SysRole createRole(String roleCode, String roleName) {
@@ -52,6 +61,7 @@ public class RbacService {
         if (role == null) {
             throw new BizException(ErrorCode.ROLE_NOT_FOUND);
         }
+        TenantGuard.assertRoleManageable(role);
         if (roleName != null && !roleName.isBlank()) {
             role.setRoleName(roleName);
         }
@@ -62,6 +72,28 @@ public class RbacService {
         return role;
     }
 
+    /**
+     * 角色启停（2026-11-29 五域审查）：sys_role.enabled 自 V14 起就定义为"停用后权限失效但绑定保留"，
+     * 但此前既无启停入口、权限解析也不读它——半建成字段。停用后该角色的权限点与角色编码不再下发，
+     * 成员绑定保留，重新启用即恢复。
+     */
+    @Transactional
+    public SysRole toggleRole(Long id, Long operatorId, boolean enable) {
+        SysRole role = requireRole(id);
+        TenantGuard.assertRoleManageable(role);
+        // 管理员组是次级管理员的引导角色：停用它等于一次性锁死全部管理员，仅固定 admin 可操作
+        if (!enable && "ADMINS".equals(role.getRoleCode())) {
+            assertAdminsMemberChangeAllowed(operatorId, role);
+        }
+        roleMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysRole>()
+                .eq(SysRole::getId, id)
+                .set(SysRole::getEnabled, enable ? 1 : 0));
+        role.setEnabled(enable ? 1 : 0);
+        securityLogService.audit(null, enable ? "ROLE_ENABLE" : "ROLE_DISABLE", "ROLE",
+                String.valueOf(id), (enable ? "启用" : "停用") + "角色 " + role.getRoleCode());
+        return role;
+    }
+
     /** 删除角色（方案 B4）：内置角色与仍有成员绑定的角色拒绝删除。 */
     @Transactional
     public void deleteRole(Long id) {
@@ -69,6 +101,7 @@ public class RbacService {
         if (role == null) {
             throw new BizException(ErrorCode.ROLE_NOT_FOUND);
         }
+        TenantGuard.assertRoleManageable(role);
         if (role.getBuiltin() != null && role.getBuiltin() == 1) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "内置角色不可删除");
         }
@@ -85,7 +118,9 @@ public class RbacService {
 
     // ===== 成员管理（方案 B5） =====
 
-    public List<SysUser> members(Long roleId) {
+    /** 角色成员简表（2026-11-29 五域审查：原返回 SysUser 实体，连邮箱等管理字段一并下发）。
+     *  非平台租户仅见本租户成员——平台共享角色（如 ADMINS）的成员来自全部租户。 */
+    public List<com.openforge.auth.dto.UserBriefResponse> members(Long roleId) {
         requireRole(roleId);
         List<Long> userIds = userRoleMapper.selectList(
                         new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getRoleId, roleId))
@@ -93,7 +128,11 @@ public class RbacService {
         if (userIds.isEmpty()) {
             return List.of();
         }
-        return userMapper.selectBatchIds(userIds);
+        return userMapper.selectBatchIds(userIds).stream()
+                .filter(u -> TenantGuard.inScope(u.getTenantId()))
+                .map(u -> new com.openforge.auth.dto.UserBriefResponse(
+                        u.getId(), u.getUsername(), u.getDisplayName(), u.getOrgId()))
+                .toList();
     }
 
     @Transactional
@@ -102,9 +141,11 @@ public class RbacService {
         assertAdminsMemberChangeAllowed(operatorId, role);
         for (Long userId : userIds) {
             SysUser user = userMapper.selectById(userId);
+            // 租户边界：不存在与跨租户统一按"用户不存在"应答（不泄露他租户账号存在性）
             if (user == null) {
                 throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
             }
+            TenantGuard.assertUserInScope(user);
             Long exists = userRoleMapper.selectCount(new LambdaQueryWrapper<SysUserRole>()
                     .eq(SysUserRole::getUserId, userId).eq(SysUserRole::getRoleId, roleId));
             if (exists == null || exists == 0) {
@@ -120,6 +161,11 @@ public class RbacService {
     public void removeMember(Long roleId, Long operatorId, Long userId) {
         SysRole role = requireRole(roleId);
         assertAdminsMemberChangeAllowed(operatorId, role);
+        SysUser target = userMapper.selectById(userId);
+        if (target != null && !TenantGuard.inScope(target.getTenantId())) {
+            // 跨租户目标：静默不处理（与"用户不存在"同样无副作用，且应答无差别）
+            return;
+        }
         userRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>()
                 .eq(SysUserRole::getRoleId, roleId).eq(SysUserRole::getUserId, userId));
     }
@@ -149,6 +195,13 @@ public class RbacService {
      *  的角色——目标/新增角色含 ADMINS 时仅 SUPER 可操作。 */
     @Transactional
     public void assignRoles(Long userId, Long operatorId, List<Long> roleIds) {
+        // 目标用户必须存在且在操作者租户范围内（此前不校验：可为不存在的 id 落下孤儿绑定，
+        // 且能把其他租户的用户拉进任意角色）
+        SysUser target = userMapper.selectById(userId);
+        if (target == null) {
+            throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在");
+        }
+        TenantGuard.assertUserInScope(target);
         if (roleIds != null && !roleIds.isEmpty()) {
             SysRole admins = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
                     .eq(SysRole::getRoleCode, "ADMINS"));
@@ -176,7 +229,8 @@ public class RbacService {
                 String.valueOf(userId), "覆盖式分配角色: " + roleIds);
     }
 
-    /** 用户信息 + 角色编码列表（/users/me 用）。用户不存在返回 null 由调用方决定响应。 */
+    /** 用户信息 + 角色编码列表（/users/me 用）。用户不存在返回 null 由调用方决定响应。
+     *  停用角色（enabled=0）不下发——与权限点解析口径一致。 */
     public List<String> getRoleCodesOfUser(Long userId) {
         List<SysUserRole> bindings = userRoleMapper.selectList(
                 new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getUserId, userId));
@@ -184,7 +238,9 @@ public class RbacService {
             return Collections.emptyList();
         }
         List<Long> roleIds = bindings.stream().map(SysUserRole::getRoleId).toList();
-        return roleMapper.selectBatchIds(roleIds).stream().map(SysRole::getRoleCode).toList();
+        return roleMapper.selectBatchIds(roleIds).stream()
+                .filter(r -> !Integer.valueOf(0).equals(r.getEnabled()))
+                .map(SysRole::getRoleCode).toList();
     }
 
     public SysUser findUser(Long userId) {

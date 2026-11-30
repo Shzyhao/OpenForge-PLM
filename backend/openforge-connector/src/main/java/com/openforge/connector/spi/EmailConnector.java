@@ -51,7 +51,9 @@ public class EmailConnector implements ConnectorSpi {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(spec.from());
             message.setTo(spec.to().split(","));
-            message.setSubject(String.valueOf(TemplateRenderer.renderTemplate(spec.subject(), params)));
+            // 主题强制单行：邮件头不允许换行，参数带 CR/LF 时可注入额外邮件头（2026-11-29 五域审查）
+            message.setSubject(TemplateRenderer.singleLine(
+                    String.valueOf(TemplateRenderer.renderTemplate(spec.subject(), params))));
             message.setText(String.valueOf(TemplateRenderer.renderTemplate(spec.bodyText(), params)));
             sender.send(message);
             log.info("SMTP 邮件已发送: host={} from={} to={}", spec.host(), spec.from(), spec.to());

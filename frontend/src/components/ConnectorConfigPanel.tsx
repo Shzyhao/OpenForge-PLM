@@ -183,6 +183,12 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
 
     return (
       <Form form={form} layout="vertical">
+        {/* 凭据列表为空可能是无 conn:view 权限（2026-11-30 子代理审查：列表端点已门控，下拉静默空）或尚未创建 */}
+        {credentials.length === 0 && (
+          <Typography.Text type="warning" style={{ display: 'block', marginBottom: 12, fontSize: 12 }}>
+            凭据列表不可用（无权限或尚未创建）——需要认证的连接器请先在集成页创建凭据。
+          </Typography.Text>
+        )}
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
           参数定义（占位符 {connType === 'HTTP_REST' ? '{{name}}' : ':name'} 引用；required 为调用方必填）
         </Typography.Text>

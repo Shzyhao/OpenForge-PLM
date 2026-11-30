@@ -19,6 +19,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -138,6 +139,115 @@ class DrawingIntegrationTest {
         // 作废后禁止一切草稿动作
         assertThatThrownBy(() -> drawingService.checkOut(drawing.getId(), 1L))
                 .isInstanceOf(BizException.class);
+    }
+
+    // ===== 2026-11-29 五域审查：其余流转的条件更新（批二只给 approve 加了 CAS） =====
+
+    /** 两路动作同时发起，返回成功次数；失败方必须是明确的状态冲突（BizException）。 */
+    private int race(java.util.concurrent.Callable<?> first, java.util.concurrent.Callable<?> second) throws Exception {
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger wins = new AtomicInteger();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                run(first, wins);
+                return null;
+            });
+            java.util.concurrent.Future<?> f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                run(second, wins);
+                return null;
+            });
+            ready.await();
+            start.countDown();
+            f1.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            f2.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        return wins.get();
+    }
+
+    private void run(java.util.concurrent.Callable<?> action, java.util.concurrent.atomic.AtomicInteger wins) throws Exception {
+        try {
+            action.call();
+            wins.incrementAndGet();
+        } catch (BizException expected) {
+            // 竞争失败方：状态已被并发变更
+        }
+    }
+
+    @Test
+    @DisplayName("并发单赢家：驳回与发布同时发起只有一方成立，终态与赢家一致")
+    void rejectVsApproveSingleWinner() throws Exception {
+        DrawingInfo drawing = drawingService.create("并发驳回发布", 1L);
+        drawingService.uploadFile(drawing.getId(), "race.dwg", new ByteArrayInputStream(content("dwg")), "MAIN");
+        drawingService.submit(drawing.getId(), 1L);
+
+        assertThat(race(
+                () -> drawingService.reject(drawing.getId(), 1L),
+                () -> drawingService.approve(drawing.getId(), 9L))).isEqualTo(1);
+
+        DrawingInfo after = drawingService.detail(drawing.getId());
+        assertThat(after.getLifecycleState()).isIn("DRAFT", "RELEASED");
+        // 发布成立 → 快照固化且发布事件恰好一次；驳回成立 → 无快照无发布审计
+        if ("RELEASED".equals(after.getLifecycleState())) {
+            assertThat(drawingService.versions(drawing.getId())).hasSize(1);
+            org.mockito.Mockito.verify(auditClient).record(eq(9L), eq("DRW_PUBLISH"), eq("DRAWING"),
+                    eq(drawing.getDrawingNumber()), any());
+        } else {
+            assertThat(drawingService.versions(drawing.getId())).isEmpty();
+            org.mockito.Mockito.verify(auditClient, org.mockito.Mockito.never()).record(
+                    any(), eq("DRW_PUBLISH"), eq("DRAWING"), eq(drawing.getDrawingNumber()), any());
+        }
+    }
+
+    @Test
+    @DisplayName("并发单赢家：作废与升版同时发起只有一方成立，不出现「已作废却升了版」的混合终态")
+    void obsoleteVsReviseSingleWinner() throws Exception {
+        DrawingInfo drawing = drawingService.create("并发作废升版", 1L);
+        drawingService.uploadFile(drawing.getId(), "race2.dwg", new ByteArrayInputStream(content("dwg")), "MAIN");
+        drawingService.submit(drawing.getId(), 1L);
+        drawingService.approve(drawing.getId(), 9L);
+
+        assertThat(race(
+                () -> drawingService.obsolete(drawing.getId(), 1L),
+                () -> drawingService.revise(drawing.getId(), 1L))).isEqualTo(1);
+
+        DrawingInfo after = drawingService.detail(drawing.getId());
+        if ("OBSOLETE".equals(after.getLifecycleState())) {
+            assertThat(after.version()).isEqualTo("A/0");   // 作废赢：版本不动
+        } else {
+            assertThat(after.version()).isEqualTo("B/0");   // 升版赢：回草稿且大版本 +1
+            assertThat(after.getLifecycleState()).isEqualTo("DRAFT");
+        }
+    }
+
+    @Test
+    @DisplayName("审计操作人：驳回/作废/升版/删除的审计带操作人（原传 null 无法追溯是谁操作）")
+    void lifecycleAuditCarriesOperator() throws Exception {
+        DrawingInfo drawing = drawingService.create("审计操作人图纸", 1L);
+        drawingService.uploadFile(drawing.getId(), "op.dwg", new ByteArrayInputStream(content("dwg")), "MAIN");
+        drawingService.submit(drawing.getId(), 1L);
+        drawingService.reject(drawing.getId(), 7L);
+        drawingService.submit(drawing.getId(), 1L);
+        drawingService.approve(drawing.getId(), 9L);
+        drawingService.revise(drawing.getId(), 7L);
+        drawingService.submit(drawing.getId(), 1L);
+        drawingService.approve(drawing.getId(), 9L);
+        drawingService.obsolete(drawing.getId(), 7L);
+
+        verify(auditClient).record(eq(7L), eq("DRW_REJECT"), eq("DRAWING"), eq(drawing.getDrawingNumber()), any());
+        verify(auditClient).record(eq(7L), eq("DRW_REVISE"), eq("DRAWING"), eq(drawing.getDrawingNumber()), any());
+        verify(auditClient).record(eq(7L), eq("DRW_OBSOLETE"), eq("DRAWING"), eq(drawing.getDrawingNumber()), any());
+
+        DrawingInfo draft = drawingService.create("待删草稿", 1L);
+        drawingService.delete(draft.getId(), 7L);
+        verify(auditClient).record(eq(7L), eq("DRW_DELETE"), eq("DRAWING"), eq(draft.getDrawingNumber()), any());
     }
 
     @Test

@@ -78,7 +78,7 @@ export const PART_STATE_LABELS: Record<string, { label: string; color: string }>
   PHASED_OUT: { label: '已废止', color: 'error' },
 }
 
-/** 有效期三态（刀3，决策 D4：仅标注不过滤） */
+/** BOM 行视图（含有效期三态字段；2026-11-29 清理：此前同文件重复声明两份 BomLineView 靠声明合并生效） */
 export interface BomLineView {
   id: number
   position: number
@@ -94,6 +94,7 @@ export interface BomLineView {
   substitutes: BomSubstituteView[]
 }
 
+/** 有效期三态（刀3，决策 D4：仅标注不过滤） */
 export const VALIDITY_LABELS: Record<string, { label: string; color: string }> = {
   VALID: { label: '有效', color: 'success' },
   EXPIRING: { label: '即将到期', color: 'orange' },
@@ -119,18 +120,6 @@ export interface BomSubstituteView {
   name: string
   priority: number
   qtyCoefficient: number
-}
-
-export interface BomLineView {
-  id: number
-  position: number
-  childPartId: number
-  childPartNumber: string
-  childPartName: string
-  quantity: number
-  refDes: string | null
-  usageType: string
-  substitutes: BomSubstituteView[]
 }
 
 export function fetchBom(id: number): Promise<BomHeader> {

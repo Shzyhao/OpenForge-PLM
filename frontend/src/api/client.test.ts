@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, clearToken, get, post, put, saveToken, upload } from './client'
+import { ApiError, clearToken, download, get, post, put, saveToken, upload } from './client'
 
 /** 统一响应体解析/错误传播/401 分流——API 层是所有页面的共同底座（R14 体检蓝本第一层）。 */
 function jsonResponse(body: unknown, status = 200) {
@@ -78,5 +78,55 @@ describe('api client', () => {
     expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token-1')
     expect(init.body).toBe(JSON.stringify({ name: 'x' }))
+  })
+})
+
+describe('api client download', () => {
+  function binaryResponse(overrides: Record<string, unknown>) {
+    return {
+      ok: true, status: 200,
+      headers: { get: () => null },
+      blob: async () => new Blob(['abc']),
+      ...overrides,
+    } as unknown as Response
+  }
+
+  it('成功：返回 blob 与 Content-Disposition 解析的文件名，携带令牌与超时信号', async () => {
+    saveToken('token-1')
+    const fetchMock = vi.fn(async () => binaryResponse({
+      headers: { get: (k: string) => k === 'Content-Disposition' ? "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf" : null },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await download('/api/v1/docs/1/files/2/download', 'fallback.pdf')
+    expect(result.fileName).toBe('报告.pdf')
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token-1')
+    expect(init.signal).toBeDefined()
+  })
+
+  it('无 Content-Disposition 时用兜底文件名', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => binaryResponse({})))
+    await expect(download('/api/v1/drawings/1/files/3/download', 'drawing-3')).resolves.toMatchObject({ fileName: 'drawing-3' })
+  })
+
+  it('401+2001（会话失效）：清令牌并抛 2001（2026-11-29 审查：原裸 fetch 只报下载失败且不登出）', async () => {
+    saveToken('token-1')
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ code: 2001, message: '登录已过期', data: null, traceId: 't' }, 401)))
+    await expect(download('/api/v1/docs/1/files/2/download', 'x')).rejects.toMatchObject({ code: 2001 })
+    expect(localStorage.getItem('openforge_token')).toBeNull()
+  })
+
+  it('非 2xx：抛带状态提示的 ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => binaryResponse({ ok: false, status: 404 })))
+    await expect(download('/api/v1/docs/1/files/9/download', 'x')).rejects.toMatchObject({ code: -1, message: '资源不存在' })
+  })
+
+  it('网络层异常：中文提示而非浏览器英文 TypeError（请求/上传/下载三处同口径）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    const downloadErr = await download('/x', 'y').catch((e) => e)
+    expect(downloadErr).toBeInstanceOf(ApiError)
+    expect((downloadErr as ApiError).message).toBe('网络异常，请检查连接后重试')
+    const getErr = await get('/api/v1/things').catch((e) => e)
+    expect((getErr as ApiError).message).toBe('网络异常，请检查连接后重试')
   })
 })

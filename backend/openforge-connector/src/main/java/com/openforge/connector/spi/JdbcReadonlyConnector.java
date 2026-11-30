@@ -77,6 +77,10 @@ public class JdbcReadonlyConnector implements ConnectorSpi {
         // checkHost 抛 BizException 直接上抛（白名单违规不应伪装成"查询失败"）。
         JdbcTarget target = jdbcTarget(spec.jdbcUrl());
         egressGuard.checkHost(target.host(), target.port());
+        // 连接固定到校验过的解析结果（2026-11-29 五域审查：校验与驱动连接分两次解析，DNS 重绑定可让
+        // 二者落到不同地址——HTTP 路径以注入解析器消除了该窗口，JDBC 驱动无法注入，改为把 URL 的主机位
+        // 替换为已校验地址；驱动自带证书主机名校验的配置保持主机名连接）
+        String connectUrl = pinnedUrl(spec.jdbcUrl(), target, egressGuard.resolveValidated(target.host()));
         String sql = spec.sqlTemplate();
         Set<String> paramOrder = new LinkedHashSet<>();
         Matcher m = PARAM.matcher(sql);
@@ -88,7 +92,7 @@ public class JdbcReadonlyConnector implements ConnectorSpi {
         long start = System.currentTimeMillis();
         try {
             // 建池纳入 try（2026-11-28 测试揭示：fail-fast 初始化失败此前会裸 500——错误应承接为 fail）
-            HikariDataSource pool = poolOf(spec, credential.secret());
+            HikariDataSource pool = poolOf(connectUrl, spec.username(), spec.timeoutMs(), credential.secret());
             try (Connection connection = pool.getConnection()) {
             connection.setReadOnly(true);
             try (PreparedStatement statement = connection.prepareStatement(positionalSql)) {
@@ -169,26 +173,75 @@ public class JdbcReadonlyConnector implements ConnectorSpi {
         return value;
     }
 
-    private synchronized HikariDataSource poolOf(JdbcReadonlySpec spec, String password) {
+    private synchronized HikariDataSource poolOf(String jdbcUrl, String username, int timeoutMs, String password) {
         // 池 key 只含密码摘要，不含明文；凭据轮换自然生成新池，旧池经 LRU 驱逐关闭
-        String key = Integer.toHexString((spec.jdbcUrl() + "|" + spec.username() + "|"
+        String key = Integer.toHexString((jdbcUrl + "|" + username + "|"
                 + java.util.Arrays.hashCode(password.toCharArray())).hashCode());
         HikariDataSource pool = pools.get(key);
         if (pool == null || pool.isClosed()) {
             HikariConfig config = new HikariConfig();
-            config.setJdbcUrl(spec.jdbcUrl());
-            config.setUsername(spec.username());
+            config.setJdbcUrl(jdbcUrl);
+            config.setUsername(username);
             config.setPassword(password);
             config.setMaximumPoolSize(2);
             config.setMinimumIdle(0);
             config.setIdleTimeout(30_000);
-            config.setConnectionTimeout(spec.timeoutMs());
+            config.setConnectionTimeout(timeoutMs);
             config.setPoolName("conn-" + key);
             config.setReadOnly(true);
             pool = new HikariDataSource(config);
             pools.put(key, pool);
         }
         return pool;
+    }
+
+    /**
+     * 把 jdbcUrl 的主机位替换为已校验的解析地址（端口显式写出）。
+     * 驱动自带证书主机名校验的配置保持原 URL：这类连接由驱动校验证书主机名，重绑定到别的服务器
+     * 会被证书校验拦下，且换成 IP 反而会导致校验失败。豁免按 sslmode/sslMode **参数值**精确匹配
+     * （2026-11-30 子代理审查：原整条 URL 子串 contains 可被任意参数值如 ApplicationName=verify-full 绕过）。
+     * validated 为空（无法得到解析结果）时同样保持原 URL——不放大为新的失败面，白名单校验已在前面完成。
+     */
+    static String pinnedUrl(String jdbcUrl, JdbcTarget target, java.net.InetAddress[] validated) {
+        if (validated == null || validated.length == 0 || jdbcUrl == null) {
+            return jdbcUrl;
+        }
+        if (hostnameVerifying(jdbcUrl)) {
+            return jdbcUrl;
+        }
+        // 同名多地址时优先 IPv4（如 localhost 同时解析到 ::1 与 127.0.0.1，多数数据库默认只监听 IPv4）
+        java.net.InetAddress pinned = validated[0];
+        for (java.net.InetAddress candidate : validated) {
+            if (candidate instanceof java.net.Inet4Address) {
+                pinned = candidate;
+                break;
+            }
+        }
+        String literal = pinned instanceof java.net.Inet6Address
+                ? "[" + pinned.getHostAddress() + "]" : pinned.getHostAddress();
+        int hostStart = jdbcUrl.indexOf("//") + 2;
+        int hostEnd = jdbcUrl.length();
+        int slash = jdbcUrl.indexOf('/', hostStart);
+        if (slash >= 0) {
+            hostEnd = Math.min(hostEnd, slash);
+        }
+        int query = jdbcUrl.indexOf('?', hostStart);
+        if (query >= 0) {
+            hostEnd = Math.min(hostEnd, query);
+        }
+        return jdbcUrl.substring(0, hostStart) + literal + ":" + target.port() + jdbcUrl.substring(hostEnd);
+    }
+
+    /** 是否配置了驱动级证书主机名校验：解析 sslmode/sslMode（大小写不敏感）参数值判断。 */
+    private static boolean hostnameVerifying(String jdbcUrl) {
+        Matcher m = java.util.regex.Pattern.compile("[?&]ssl(?i:mode)?=([^&]*)").matcher(jdbcUrl);
+        while (m.find()) {
+            String value = m.group(1).toLowerCase(java.util.Locale.ROOT);
+            if (value.equals("verify-full") || value.equals("verifyidentity") || value.equals("verify_identity")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String sanitize(String message, String secret) {
