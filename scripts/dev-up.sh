@@ -78,7 +78,11 @@ echo "=== [2/4] 构建后端（需先停止运行中的服务，否则 jar 被�
 export MAVEN_OPTS="${MAVEN_OPTS:--Xmx512m -XX:+UseSerialGC}"
 MARKER_JAR="$ROOT/backend/openforge-gateway/target/openforge-gateway-0.1.0-SNAPSHOT-exec.jar"
 # yml/迁移 SQL 也计入（子代理实纱：仅改 yml/迁移时复用旧 jar——新配置缺口静默上线）
-STALE_SRC="$(find "$ROOT/backend" \( -name '*.java' -o -name 'pom.xml' -o -name '*.yml' -o -path '*db/migration*' \) -newer "$MARKER_JAR" -print -quit 2>/dev/null)"
+# 参照 jar 不存在时（干净检出/CI）find -newer 会报错，set -e 下赋值失败即静默退出——先判存在
+STALE_SRC=""
+if [ -f "$MARKER_JAR" ]; then
+  STALE_SRC="$(find "$ROOT/backend" \( -name '*.java' -o -name 'pom.xml' -o -name '*.yml' -o -path '*db/migration*' \) -newer "$MARKER_JAR" -print -quit 2>/dev/null || true)"
+fi
 # 构建护栏（v1.20.0 实纱教训）：栈在跑时重打包与运行中 JVM 争内存（宿主机 OOM 闪退），
 # Windows 上还会因 jar 替换击落在跑服务——检测到任一服务健康即跳过构建并提示
 STACK_RUNNING=""

@@ -96,8 +96,13 @@ else
   bad "通知靶标植入失败"
 fi
 # 内部摄取接口：网关不路由（ingress 剥内部令牌后不可达）；直连 auth 错误令牌 401
+# 直连地址自动探测（2026-11-30 审查：mono 形态 8081 无监听 → curl 静默空响应 → NOCODE 恒"通过"，21 断言暗中变 20）
 iso "内部通知接口网关不暴露" "$(resp POST /api/v1/internal/notifications "$AT" -d '{"eventType":"task.created","payload":{}}')"
-R=$(curl -s -m 5 -X POST "${DIRECT_AUTH:-http://localhost:8081}/api/v1/internal/notifications"   -H "Content-Type: application/json" -H "X-Internal-Token: wrong-probe-token"   -d '{"eventType":"task.created","payload":{}}' 2>/dev/null)
+if [ -z "${DIRECT_AUTH:-}" ]; then
+  DIRECT_AUTH=http://localhost:8081
+  curl -s -m 1 http://localhost:8081/actuator/health 2>/dev/null | grep -q UP || DIRECT_AUTH=http://localhost:8090   # mono 形态 internal 面在 8090
+fi
+R=$(curl -s -m 5 -X POST "$DIRECT_AUTH/api/v1/internal/notifications"   -H "Content-Type: application/json" -H "X-Internal-Token: wrong-probe-token"   -d '{"eventType":"task.created","payload":{}}' 2>/dev/null)
 c=$(echo "$R" | codeof); [ "$c" != "0" ] && ok "内部接口错误令牌被拒($c)" || bad "内部接口错误令牌放行（P0）"
 
 echo "=== [7/7] v1.23 回收站越权 ===="
