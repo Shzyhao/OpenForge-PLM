@@ -1,6 +1,6 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-11-30（v1.39.0 已发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-01（v1.39.0 已发版；dev 领先 main 一个工具批待发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
@@ -8,10 +8,22 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.39.0**（tag + GitHub Release；审查遗留全量修复约 60 项 + 独立审查收口 + **v1.38.0 P0 回归修复**——v1.38.0 含网关启动失败回归，生产请用 v1.39.0+，勿用 v1.38.0 镜像） |
-| dev 最新 | 与 main 同步（v1.39.0 回灌 9339dc3）；**无在途提交** |
+| dev 最新 | **领先 main 一个流程工具批**（568b20e→b3b13f7 五提交，CI 全绿待发版）：CI 起栈冒烟门 stack-smoke（dev-up mono 形态跑 smoke 35+authz 21）、verify-all/release/check-syncpoints/handoff-snapshot 四脚本、开发约定入册、判停/观察项 issue 化（#138~#146）；起栈门首跑连抓三个全新库探针假设缺陷（sys_tenant 无种子/part_category 零种子/psql RETURNING 标签行）已修 |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-11-30 流程工具化批（dev 待发版 · CI 全绿 b3b13f7）
+
+用户批准的流程优化全量落地（细节与实纱见 docs/OpenForge-开发约定.md 与仓库 Issues）：
+
+1. **CI 起栈冒烟门**（ci.yml 第 4 job）：dev-up `PROFILE=mono` 起 mono+gateway → smoke 35 + authz-probe 21 断言 → 失败 dump 服务日志。防 v1.38.0 式"编译/单测不起栈"P0；单 job 成本 ≈1 分钟。
+2. **四脚本**：`verify-all.sh`（统一验证入口，防管道假绿）、`release.sh`（发版六子命令：SHA 锚定核验/ls-remote 双确认/502 退避/gh 幂等检测/README 版本检查内置）、`check-syncpoints.sh`（四组同步点交叉检查，`--strict` 可挂 CI——首跑实抓 prometheus 三 job 盲区已补）、`handoff-snapshot.sh`（交接事实段生成）。
+3. **docs/OpenForge-开发约定.md** 入册 + CONTRIBUTING/PR 模板对齐（18 模块/35 断言基线）+ 审查发现 issue 模板。
+4. **判停/观察/门控项 issue 化**：#138 mono 事务内回环、#139 ECR 惰性回流、#140 BomLine.attrs、#141 跨 BOM 并发、#142 已发布 BOM 父件、#143 后端幂等键、#144 Playwright 契约层 e2e（中期候选）、#145 外部条件门控汇总、#146 emit 无消费事件（connector.published/change.closed，TTL 兜底判停）。
+5. **独立审查与修复**：debug-coder 审查 P0×2（全仓脚本无执行位 CI 必挂/dev-up 干净检出静默崩）+ P2×5 + P3×7 全处置；CI 首跑连抓三个全新库探针假设缺陷（sys_tenant 无种子撞 v1.35 登录租户校验、part_category 零种子撞靶标制造、psql RETURNING 标签行污染 id）——**本地全新库仿真法**（侧端口 + PG_DB 指新库 + 探针 sed 副本）分钟级定位，比 CI 迭代快 20 倍。
+
+发版提醒：本批随下一功能批一起发版即可（工具批单独发 v1.40.0 亦可）；发版走 `./scripts/release.sh` 六步（preflight→merge→tag→release→backfill）。
 
 ## 专项任务处理记录（2026-11-24 登记，2026-11-28 完成，已发版 v1.34.0 · PR #132）
 
