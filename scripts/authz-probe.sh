@@ -54,7 +54,13 @@ AT=$(login admin); T2S=$(login probe_t2s); T2P=$(login probe_t2p)
 [ -n "$AT" ] && [ -n "$T2S" ] && [ -n "$T2P" ] && echo "  三令牌就绪" || { echo "  登录失败，退出"; exit 1; }
 
 echo "=== [3/7] 靶标制造（租户0）==="
-CATID=$($PSQL -c "SELECT id FROM part_category ORDER BY id LIMIT 1"); [ -z "$CATID" ] && CATID=1
+# 分类靶标自造（2026-11-30 CI 全新库第二实纱：material 迁移零种子，part_category 空表——
+# 原取 LIMIT 1 回退 1 必败；本地陈库有历史分类从未暴露。编号规则出厂种子在 auth V5/V8/V9/V11/V13/V29，无此缺口）
+CATID=$($PSQL -c "INSERT INTO part_category (category_code,category_name,path,tenant_id)
+                  VALUES ('PROBE-CAT','探针分类','/probe/',0)
+                  ON CONFLICT (category_code) DO UPDATE SET category_name=EXCLUDED.category_name
+                  RETURNING id;" | tr -d '[:space:]')
+[ -n "$CATID" ] || { echo "  分类靶标制造失败"; exit 1; }
 VID=$(resp POST /api/v1/parts "$AT" -d "{\"name\":\"PROBE-VICTIM-$(date +%s)\",\"type\":\"RAW\",\"categoryId\":$CATID}" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null)
 VDW=$(resp POST /api/v1/drawings "$AT" -d "{\"title\":\"PROBE-VICTIM-DWG-$(date +%s)\"}" \
@@ -130,6 +136,10 @@ echo "=== 收尾：清理探针数据 ==="
 [ -n "$VDW" ] && resp DELETE /api/v1/drawings/$VDW "$AT" >/dev/null
 $PSQL -c "DELETE FROM notify_message WHERE user_id=$VUID OR title='PROBE-NOTIFY';" >/dev/null
 $PSQL -c "DELETE FROM sys_user WHERE username IN ('probe_t2s','probe_t2p','probe_victim');" >/dev/null && echo "  探针用户已清（靶标 part/drawing 软删、通知靶标硬删）"
+# 分类靶标回收：先硬删探针 part 行（API 删除是软删，行仍持外键；RP 只软删未 purge 同理），再删分类
+[ -n "$VID" ] && $PSQL -c "DELETE FROM part WHERE id=$VID;" >/dev/null
+[ -n "$RP" ] && $PSQL -c "DELETE FROM part WHERE id=$RP;" >/dev/null
+$PSQL -c "DELETE FROM part_category WHERE category_code='PROBE-CAT';" >/dev/null
 
 echo ""
 echo "=== 探针结果: PASS=$PASS SUSPECT=$SUSPECT ==="
