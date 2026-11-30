@@ -74,9 +74,10 @@ export const CHANGE_TYPE_LABELS: Record<string, { label: string; color: string }
   PART_STATE_CHANGE: { label: '禁用启用变更', color: 'purple' },
 }
 
-/** 审批后执行状态（决策 D6：审批与执行分离） */
+/** 审批后执行状态（决策 D6：审批与执行分离；APPLYING=重试执行中，悬挂超阈值后可重新认领） */
 export const APPLY_STATE_LABELS: Record<string, { label: string; color: string }> = {
   PENDING: { label: '待执行', color: 'processing' },
+  APPLYING: { label: '执行中', color: 'processing' },
   APPLIED: { label: '已生效', color: 'success' },
   FAILED: { label: '执行失败', color: 'error' },
 }

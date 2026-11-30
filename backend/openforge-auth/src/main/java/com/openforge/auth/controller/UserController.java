@@ -36,6 +36,7 @@ public class UserController {
     private final OrgService orgService;
     private final com.openforge.auth.service.UserAdminService userAdminService;
     private final com.openforge.auth.service.PermissionService permissionService;
+    private final com.openforge.auth.service.JwtService jwtService;
 
     @GetMapping("/me")
     public ApiResponse<UserInfoResponse> me(HttpServletRequest request) {
@@ -161,14 +162,21 @@ public class UserController {
         return ApiResponse.ok();
     }
 
-    /** 修改自己的密码（方案 E5，无需权限点——本人凭证）。 */
+    /**
+     * 修改自己的密码（方案 E5，无需权限点——本人凭证）。
+     * 改密后签发早于改密时刻的旧令牌全部失效（网关按 passwordUpdatedAt 校验，含其他设备上的会话）；
+     * 为保持"主动改密后继续使用"的既有体验，此处换发新令牌返回（前端保存后会话无感延续）。
+     */
     @PutMapping("/me/password")
-    public ApiResponse<Void> changeMyPassword(
+    public ApiResponse<com.openforge.auth.dto.TokenResponse> changeMyPassword(
             @org.springframework.web.bind.annotation.RequestBody Map<String, String> body,
             HttpServletRequest httpRequest) {
-        userAdminService.changeMyPassword(currentUserId(httpRequest),
-                body.get("oldPassword"), body.get("newPassword"));
-        return ApiResponse.ok();
+        Long userId = currentUserId(httpRequest);
+        userAdminService.changeMyPassword(userId, body.get("oldPassword"), body.get("newPassword"));
+        SysUser user = rbacService.findUser(userId);
+        return ApiResponse.ok(com.openforge.auth.dto.TokenResponse.of(
+                jwtService.generate(user.getId(), user.getUsername(), user.getDisplayName(), user.getTenantId()),
+                jwtService.getTtlMinutes(), "OK", null));
     }
 
     private Long currentUserId(HttpServletRequest request) {

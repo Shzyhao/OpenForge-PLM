@@ -110,7 +110,9 @@ public class WorkflowController {
         return ApiResponse.ok(instance);
     }
 
-    @Value("${openforge.internal.token:openforge-internal-dev-token}")
+    /** 与本模块 yml 及 mono yml 定义的键位一致（2026-11-29 五域审查实锤：原读 openforge.internal.token，
+     *  该键仅 auth/mono 的 yml 有定义——独立部署形态下自定义 INTERNAL_TOKEN 后，ECR/图纸提交发起流程恒 401）。 */
+    @Value("${openforge.security.internal-token:openforge-internal-dev-token}")
     private String internalToken;
 
     private void requireInternalToken(String token) {

@@ -76,13 +76,22 @@ public class AiProviderService {
         return AiProviderResponse.from(provider);
     }
 
-    /** apiKey 留空 = 仅更新其余字段（key 不回显、无法原样读回）。 */
+    /** apiKey 留空 = 仅更新其余字段（key 不回显、无法原样读回）。
+     *  例外（2026-11-29 五域审查）：修改 baseUrl 必须同时重新输入 apiKey——否则持有 ai:manage 者可把
+     *  已存密钥导向白名单内的另一台主机（密钥随请求外发）。providerCode 创建后不可变。 */
     @Transactional
     public AiProviderResponse update(Long id, SaveAiProviderRequest request, Long userId) {
         AiProvider provider = requireProvider(id);
         Integer oldEnabled = provider.getEnabled();
+        boolean keyProvided = request.getApiKey() != null && !request.getApiKey().isBlank();
+        boolean urlChanged = request.getBaseUrl() != null && !request.getBaseUrl().isBlank()
+                && !request.getBaseUrl().trim().equals(provider.getBaseUrl());
+        if (urlChanged && !keyProvided) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "修改 baseUrl 须同时重新输入 API Key（已存密钥不得导向新的主机）");
+        }
         applyRequest(provider, request, false);
-        if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
+        if (keyProvided) {
             provider.setApiKeyEnc(cipher.encrypt(request.getApiKey()));
         }
         provider.setUpdatedBy(userId);

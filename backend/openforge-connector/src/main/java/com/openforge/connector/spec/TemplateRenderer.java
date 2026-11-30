@@ -52,9 +52,16 @@ public final class TemplateRenderer {
         return template;
     }
 
+    /** HTTP 请求头渲染：结果强制单行——头值不允许换行，调用入参带 CR/LF 时可构成头注入
+     *  （2026-11-29 五域审查：此前不过滤，能否拦截取决于 HTTP 客户端实现）。 */
     public static String renderHeader(String value, Map<String, Object> params) {
         Object rendered = renderString(value, params, false);
-        return String.valueOf(rendered);
+        return singleLine(String.valueOf(rendered));
+    }
+
+    /** 单行化：行分隔符（连续 CR/LF 算一处）替换为单个空格。 */
+    public static String singleLine(String value) {
+        return value == null ? null : value.replaceAll("[\\r\\n\\u0085\\u2028\\u2029]+", " ");
     }
 
     /** URL 渲染：替换值做 URL 编码。 */

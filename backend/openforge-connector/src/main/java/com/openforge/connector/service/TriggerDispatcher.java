@@ -1,6 +1,7 @@
 package com.openforge.connector.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openforge.common.api.BizException;
@@ -96,17 +97,25 @@ public class TriggerDispatcher {
             log.debug("触发跳过（连接器非发布态）: connCode={}, status={}", def.getConnCode(), def.getStatus());
             return false;
         }
+        Attempt attempt = attempt(def, params, triggerType);
+        if (attempt.success()) {
+            return true;
+        }
+        recordDlq(def, triggerType, source, params, attempt.error());
+        return false;
+    }
+
+    /** 一次触发执行（触发路径与死信重放共用）：返回是否成功与失败原因，不落死信。 */
+    private record Attempt(boolean success, String error) {
+    }
+
+    private Attempt attempt(ConnDefinition def, Map<String, Object> params, String triggerType) {
         try {
             InvokeResponse response = executionGateway.execute(def.getConnType(), def.getSpecJson(),
                     def.getCurrentVersion(), def.getId(), params, triggerType);
-            if ("SUCCESS".equals(response.getStatus())) {
-                return true;
-            }
-            recordDlq(def, triggerType, source, params, response.getError());
-            return false;
+            return new Attempt("SUCCESS".equals(response.getStatus()), response.getError());
         } catch (BizException e) {
-            recordDlq(def, triggerType, source, params, e.getMessage());
-            return false;
+            return new Attempt(false, e.getMessage());
         }
     }
 
@@ -134,11 +143,20 @@ public class TriggerDispatcher {
         }
     }
 
-    /** 重放：原样重投 payload；成功置 RESOLVED，仍失败 retry_count+1 保持 PENDING。 */
+    /** 重放：原样重投 payload；成功置 RESOLVED，仍失败 retry_count+1 保持 PENDING。
+     *  ① 仅 PENDING 可重放（原不校验状态——已解决/已丢弃的记录可反复重放，对外部系统重复调用）；
+     *  ② 重放失败只更新本记录（原走触发路径会再落一条新死信）；
+     *  ③ 并发互斥靠**认领式条件更新**（PENDING→APPLYING 原子占位，2026-11-30 子代理审查：
+     *  原 JVM 锁 map 在等待者入队时被 finally 提前摘除，第三请求可新建锁与在途重放并发）。
+     *  版本语义：使用连接器**当前发布版本**执行；实际执行版本以执行日志为准。 */
     public Map<String, Object> replay(Long dlqId) {
         ConnTriggerDlq dlq = dlqMapper.selectById(dlqId);
         if (dlq == null) {
             throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "死信记录不存在: " + dlqId);
+        }
+        if (!"PENDING".equals(dlq.getStatus())) {
+            throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT,
+                    "仅待处理（PENDING）的死信可重放，当前状态: " + dlq.getStatus());
         }
         ConnDefinition def = definitionMapper.selectById(dlq.getConnId());
         if (def == null) {
@@ -153,19 +171,54 @@ public class TriggerDispatcher {
         } catch (Exception e) {
             throw new BizException(com.openforge.common.api.ErrorCode.CONN_SPEC_INVALID, "死信 payload 不可解析");
         }
-        boolean success = executeTrigger(def, params, dlq.getTriggerType(), dlq.getSource());
-        if (success) {
-            dlq.setStatus("RESOLVED");
-            dlq.setReplayedAt(LocalDateTime.now());
-        } else {
-            dlq.setRetryCount(dlq.getRetryCount() == null ? 1 : dlq.getRetryCount() + 1);
-            // 重放失败错误以最新一次为准（成功失败本身已落执行日志）
+        // 认领（原子）：PENDING → APPLYING。并发第二请求 affected=0 直接拒绝；
+        // discard 的条件更新同样只认 PENDING，在途重放期间不可丢弃。
+        // 悬挂兜底：认领时盖 replayed_at 时间戳——重放执行中进程崩溃会把记录卡在 APPLYING，
+        // 超过 60s 的 APPLYING 允许重新认领（重放是秒级外部调用，远小于该阈值）
+        LocalDateTime claimAt = LocalDateTime.now();
+        int claimed = dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
+                .eq(ConnTriggerDlq::getId, dlqId)
+                .and(w -> w.eq(ConnTriggerDlq::getStatus, "PENDING")
+                        .or(a -> a.eq(ConnTriggerDlq::getStatus, "APPLYING")
+                                .lt(ConnTriggerDlq::getReplayedAt, claimAt.minusSeconds(STALE_APPLYING_SECONDS))))
+                .set(ConnTriggerDlq::getStatus, "APPLYING")
+                .set(ConnTriggerDlq::getReplayedAt, claimAt));
+        if (claimed == 0) {
+            throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "该死信已被处理，请刷新后查看");
         }
-        dlqMapper.updateById(dlq);
+        boolean success;
+        String failure;
+        if (!"PUBLISHED".equals(def.getStatus())) {
+            success = false;
+            failure = "连接器未处于发布态（" + def.getStatus() + "），无法重放";
+        } else {
+            Attempt attempt = attempt(def, params, dlq.getTriggerType());
+            success = attempt.success();
+            failure = attempt.error();
+        }
+        if (success) {
+            dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
+                    .eq(ConnTriggerDlq::getId, dlqId)
+                    .eq(ConnTriggerDlq::getStatus, "APPLYING")
+                    .set(ConnTriggerDlq::getStatus, "RESOLVED")
+                    .set(ConnTriggerDlq::getReplayedAt, LocalDateTime.now()));
+        } else {
+            // 回到 PENDING；重放失败原因以最新一次为准（执行日志另有完整记录）
+            dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
+                    .eq(ConnTriggerDlq::getId, dlqId)
+                    .eq(ConnTriggerDlq::getStatus, "APPLYING")
+                    .set(ConnTriggerDlq::getStatus, "PENDING")
+                    .set(ConnTriggerDlq::getRetryCount, (dlq.getRetryCount() == null ? 0 : dlq.getRetryCount()) + 1)
+                    .set(ConnTriggerDlq::getErrorMsg, failure == null ? null
+                            : failure.substring(0, Math.min(failure.length(), 1000))));
+        }
         return Map.of("dlqId", dlqId, "connCode", dlq.getConnCode(),
                 "status", success ? "SUCCESS" : "FAILED",
-                "retryCount", dlq.getRetryCount() == null ? 0 : dlq.getRetryCount());
+                "retryCount", (dlq.getRetryCount() == null ? 0 : dlq.getRetryCount()) + (success ? 0 : 1));
     }
+
+    /** APPLYING 认领超过该秒数未落终态 → 视为悬挂可重新认领（重放是秒级外部调用） */
+    static final int STALE_APPLYING_SECONDS = 60;
 
     /** 死信分页（status 可选过滤；租户行级过滤自动生效）。 */
     public com.openforge.connector.dto.PageResponse<com.openforge.connector.dto.DlqResponse> dlqPage(
@@ -181,14 +234,24 @@ public class TriggerDispatcher {
         return com.openforge.connector.dto.PageResponse.from(result, com.openforge.connector.dto.DlqResponse::from);
     }
 
-    /** 人工丢弃（保留记录供追溯，status=DISCARDED）。 */
+    /** 人工丢弃（保留记录供追溯，status=DISCARDED）。仅 PENDING 可丢弃——已解决的记录不得被改写成丢弃。 */
     public void discard(Long dlqId) {
         ConnTriggerDlq dlq = dlqMapper.selectById(dlqId);
         if (dlq == null) {
             throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "死信记录不存在: " + dlqId);
         }
-        dlq.setStatus("DISCARDED");
-        dlq.setReplayedAt(LocalDateTime.now());
-        dlqMapper.updateById(dlq);
+        if (!"PENDING".equals(dlq.getStatus())) {
+            throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT,
+                    "仅待处理（PENDING）的死信可丢弃，当前状态: " + dlq.getStatus());
+        }
+        // 条件更新：与并发重放互斥（重放成功置 RESOLVED 后不得再被改成 DISCARDED）
+        int updated = dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
+                .eq(ConnTriggerDlq::getId, dlqId)
+                .eq(ConnTriggerDlq::getStatus, "PENDING")
+                .set(ConnTriggerDlq::getStatus, "DISCARDED")
+                .set(ConnTriggerDlq::getReplayedAt, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "该死信状态已变更，请刷新后查看");
+        }
     }
 }

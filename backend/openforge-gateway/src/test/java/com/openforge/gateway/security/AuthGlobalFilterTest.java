@@ -113,4 +113,94 @@ class AuthGlobalFilterTest {
         // 伪造值不得残留（同名头被整体移除后重设，只保留网关注入的值）
         assertThat(forwarded.getRequest().getHeaders().get(AuthGlobalFilter.HEADER_USER_ID)).hasSize(1);
     }
+
+    // ===== 账号可用性校验（2026-11-29 五域审查 P1：停用/改密后的旧 JWT 此前在 TTL 内仍可用） =====
+
+    private static UserAccessClient accessClientReturning(UserAccessClient.AccountAccessView view) {
+        return new UserAccessClient("http://localhost:1", "test-internal-token", 60) {
+            @Override
+            Mono<UserAccessClient.AccountAccessView> requestAuth(Long userId) {
+                return Mono.just(view);
+            }
+        };
+    }
+
+    private MockServerWebExchange authenticated(long uid) {
+        return MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/notifications")
+                        .header("Authorization", "Bearer " + token(uid, "user-" + uid))
+                        .build());
+    }
+
+    private void assertRejected401(MockServerWebExchange exchange) {
+        verify(chain, never()).filter(any());
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("\"code\":2001");
+    }
+
+    @Test
+    @DisplayName("在用账号：验签 + 账号校验通过后放行并注入信任头")
+    void activeAccountShouldPass() {
+        AuthGlobalFilter checking = new AuthGlobalFilter(new JwtVerifier(SECRET), WHITELIST_CSV,
+                accessClientReturning(new UserAccessClient.AccountAccessView(42L, true, null, "NORMAL", null)));
+        MockServerWebExchange exchange = authenticated(42L);
+
+        checking.filter(exchange, chain).block();
+
+        ArgumentCaptor<ServerWebExchange> captor = ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(captor.capture());
+        assertThat(captor.getValue().getRequest().getHeaders().getFirst(AuthGlobalFilter.HEADER_USER_ID)).isEqualTo("42");
+    }
+
+    @Test
+    @DisplayName("账号已停用：验签通过仍返回 401（2001），不进入下游")
+    void disabledAccountShouldBeRejected() {
+        AuthGlobalFilter checking = new AuthGlobalFilter(new JwtVerifier(SECRET), WHITELIST_CSV,
+                accessClientReturning(new UserAccessClient.AccountAccessView(42L, false, 2003, null, null)));
+        MockServerWebExchange exchange = authenticated(42L);
+
+        checking.filter(exchange, chain).block();
+
+        assertRejected401(exchange);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("账号已停用");
+    }
+
+    @Test
+    @DisplayName("所属租户已停用：返回 401，不进入下游")
+    void disabledTenantShouldBeRejected() {
+        AuthGlobalFilter checking = new AuthGlobalFilter(new JwtVerifier(SECRET), WHITELIST_CSV,
+                accessClientReturning(new UserAccessClient.AccountAccessView(42L, false, 2007, null, null)));
+        MockServerWebExchange exchange = authenticated(42L);
+
+        checking.filter(exchange, chain).block();
+
+        assertRejected401(exchange);
+    }
+
+    @Test
+    @DisplayName("签发早于改密时刻的旧令牌：返回 401 提示重新登录")
+    void tokenIssuedBeforePasswordChangeShouldBeRejected() {
+        // 令牌刚签发（now），改密时刻在其后 1 分钟 → 该令牌已吊销
+        AuthGlobalFilter checking = new AuthGlobalFilter(new JwtVerifier(SECRET), WHITELIST_CSV,
+                accessClientReturning(new UserAccessClient.AccountAccessView(
+                        42L, true, null, "NORMAL", System.currentTimeMillis() + 60_000)));
+        MockServerWebExchange exchange = authenticated(42L);
+
+        checking.filter(exchange, chain).block();
+
+        assertRejected401(exchange);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("密码已变更");
+    }
+
+    @Test
+    @DisplayName("账号校验关闭（TTL=0）：退回纯验签行为，放行")
+    void accountCheckDisabledFallsBackToSignatureOnly() {
+        // TTL=0：客户端自身判定为关闭（恒放行，不回源）
+        AuthGlobalFilter checking = new AuthGlobalFilter(new JwtVerifier(SECRET), WHITELIST_CSV,
+                new UserAccessClient("http://localhost:1", "test-internal-token", 0));
+
+        checking.filter(authenticated(42L), chain).block();
+
+        verify(chain).filter(any());
+    }
 }

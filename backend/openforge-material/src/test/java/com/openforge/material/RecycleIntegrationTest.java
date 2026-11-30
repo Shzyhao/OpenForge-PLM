@@ -134,6 +134,26 @@ class RecycleIntegrationTest {
     }
 
     @Test
+    @DisplayName("父件引用护栏（2026-11-29 五域审查）：物料作为 BOM 父件时不可删除/彻底删除；BOM 彻底删除后放行")
+    void bomParentGuardOnPartDelete() {
+        Part parent = part("父件护栏物料");
+        com.openforge.material.entity.Bom bom = bomService.create(parent.getId(), 1L);
+
+        assertThatThrownBy(() -> partService.deleteDraft(parent.getId()))
+                .isInstanceOf(BizException.class).hasMessageContaining("BOM 的父件");
+
+        // BOM 进了回收站仍可被恢复：父件依旧不可删
+        bomService.deleteDraft(bom.getId());
+        assertThatThrownBy(() -> partService.deleteDraft(parent.getId()))
+                .isInstanceOf(BizException.class).hasMessageContaining("BOM 的父件");
+
+        recycleService.purgeBom(bom.getId());
+        partService.deleteDraft(parent.getId());
+        recycleService.purgePart(parent.getId());
+        assertThat(recycleService.trashedParts()).noneMatch(t -> t.getId().equals(parent.getId()));
+    }
+
+    @Test
     @DisplayName("彻底删除：物料被 BOM 行引用时拒绝；purge BOM 清行后物料可彻底删除")
     void purgeWithReferenceGuard() {
         Part parent = part("purge父件");
@@ -149,7 +169,7 @@ class RecycleIntegrationTest {
 
         partService.deleteDraft(child.getId());
         assertThatThrownBy(() -> recycleService.purgePart(child.getId()))
-                .isInstanceOf(BizException.class).hasMessageContaining("BOM 行/替代组引用");
+                .isInstanceOf(BizException.class).hasMessageContaining("BOM 行");
 
         bomService.deleteDraft(bom.getId());
         recycleService.purgeBom(bom.getId());

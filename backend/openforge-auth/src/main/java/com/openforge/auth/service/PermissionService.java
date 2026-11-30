@@ -89,6 +89,8 @@ public class PermissionService {
         if (role == null) {
             throw new BizException(ErrorCode.ROLE_NOT_FOUND);
         }
+        // 租户边界：平台共享角色（tenant 0）的权限矩阵仅平台租户可改——改它会连带影响全部租户
+        TenantGuard.assertRoleManageable(role);
         rolePermissionMapper.delete(
                 new LambdaQueryWrapper<SysRolePermission>().eq(SysRolePermission::getRoleId, roleId));
         if (permissionIds == null || permissionIds.isEmpty()) {
@@ -151,8 +153,16 @@ public class PermissionService {
             return Collections.emptyList();
         }
         List<Long> roleIds = userRoles.stream().map(SysUserRole::getRoleId).toList();
+        // 停用角色的权限点不下发（绑定保留，重新启用即恢复）——2026-11-29 五域审查：
+        // enabled 列此前权限解析不读，"停用后权限失效"的设计承诺落空
+        java.util.Set<Long> enabledRoleIds = roleMapper.selectList(
+                        new LambdaQueryWrapper<SysRole>().in(SysRole::getId, roleIds).eq(SysRole::getEnabled, 1))
+                .stream().map(SysRole::getId).collect(java.util.stream.Collectors.toSet());
+        if (enabledRoleIds.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<SysRolePermission> rolePerms = rolePermissionMapper.selectList(
-                new LambdaQueryWrapper<SysRolePermission>().in(SysRolePermission::getRoleId, roleIds));
+                new LambdaQueryWrapper<SysRolePermission>().in(SysRolePermission::getRoleId, enabledRoleIds));
         if (rolePerms.isEmpty()) {
             return Collections.emptyList();
         }

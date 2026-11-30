@@ -59,24 +59,29 @@ public class KnowledgeService {
         return item;
     }
 
-    /** 彻底删除（不可逆）：反馈行 GC + 向量移除（best-effort，失败不阻断行删除）。 */
+    /** 彻底删除（不可逆）：反馈行 GC + 向量移除（best-effort，失败不阻断行删除）。
+     *  向量移除推迟到事务提交之后（2026-11-29 五域审查实锤：原先删向量后删行——并发 restore 抢先时
+     *  条件删除落空、事务回滚，向量却已被移除，恢复后的条目再也检索不到）。 */
     @Transactional
     public KnowledgeItem purgeItem(Long id) {
         KnowledgeItem item = recycleMapper.trashedItem(id);
         if (item == null) {
             throw new com.openforge.common.api.BizException(com.openforge.common.api.ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该知识条目");
         }
-        if (item.getVectorId() != null) {
-            try {
-                vectorStore.remove(item.getVectorId());
-            } catch (Exception e) {
-                org.slf4j.LoggerFactory.getLogger(KnowledgeService.class)
-                        .warn("知识向量移除失败（继续行删除）: vectorId={} — {}", item.getVectorId(), e.getMessage());
-            }
-        }
         recycleMapper.deleteFeedbackByItem(id);
         if (recycleMapper.purgeItem(id) != 1) {
             throw new com.openforge.common.api.BizException(com.openforge.common.api.ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该知识条目");
+        }
+        if (item.getVectorId() != null) {
+            String vectorId = item.getVectorId();
+            com.openforge.common.event.AfterCommit.run(() -> {
+                try {
+                    vectorStore.remove(vectorId);
+                } catch (Exception e) {
+                    org.slf4j.LoggerFactory.getLogger(KnowledgeService.class)
+                            .warn("知识向量移除失败（孤儿由周清扫回收）: vectorId={} — {}", vectorId, e.getMessage());
+                }
+            });
         }
         return item;
     }

@@ -11,7 +11,7 @@ import {
   toDefinitionJson, validateFlow, visualEdges,
   type FlowDef, type FlowNode, type NodeType,
 } from '../flow/flowModel'
-import { behaviorOf, type NodeBehavior } from '../flow/nodeTypes'
+import { behaviorOf, WORKFLOW_NODE_TYPES, type NodeBehavior } from '../flow/nodeTypes'
 import { NODE_PANEL_SLOTS } from '../flow/propertyPanels'
 
 interface Props {
@@ -55,7 +55,8 @@ export default function FlowDesigner({ value, onChange, readOnly = false, height
   const [connectPos, setConnectPos] = useState<{ x: number; y: number } | null>(null)
   const [ruleModal, setRuleModal] = useState<{ from: string; to: string; expr: string } | null>(null)
   const interRef = useRef<Interaction | null>(null)
-  const toolbarTypes: NodeType[] = nodeTypes ?? ['START', 'APPROVAL', 'CONDITION', 'END']
+  // 默认取注册表的工作流节点集（此前此处重复写了一份字面量，注册表常量反而零引用）
+  const toolbarTypes: NodeType[] = nodeTypes ?? WORKFLOW_NODE_TYPES
 
   const nodesById = new Map(value.nodes.map((n) => [n.id, n]))
   const selNode = selected?.kind === 'node' ? nodesById.get(selected.id) ?? null : null

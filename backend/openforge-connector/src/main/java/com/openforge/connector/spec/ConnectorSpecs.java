@@ -290,8 +290,10 @@ public final class ConnectorSpecs {
         if (datasource == null) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID, "datasource 不能为空");
         }
-        String jdbcUrl = strOf(datasource.get("jdbcUrl"), "datasource.jdbcUrl").toLowerCase();
-        if (JDBC_URL_PREFIXES.stream().noneMatch(jdbcUrl::startsWith)) {
+        // 只对前缀做大小写无关比较，URL 原样保留：库名、主机名与连接参数（user/password/schema 等）
+        // 区分大小写，整体转小写会让带大写名称的库连不上（2026-11-29 五域审查）
+        String jdbcUrl = strOf(datasource.get("jdbcUrl"), "datasource.jdbcUrl").trim();
+        if (JDBC_URL_PREFIXES.stream().noneMatch(prefix -> jdbcUrl.toLowerCase().startsWith(prefix))) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID,
                     "jdbcUrl 仅支持 postgresql/mysql: " + jdbcUrl);
         }

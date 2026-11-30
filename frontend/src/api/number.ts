@@ -44,11 +44,6 @@ export function previewNumber(ruleKey: string): Promise<string> {
   return get<string>(`/api/v1/numbers/preview/${ruleKey}`)
 }
 
-/** 真实取号（管理面调试用，消费计数器；业务取号走后端服务间调用） */
-export function consumeNextNumber(ruleKey: string): Promise<string> {
-  return post<string>(`/api/v1/numbers/next/${ruleKey}`)
-}
-
 /** 规则停用/启用（2026-11-28 审查补齐：此前只能建不能停） */
 export function toggleNumberRule(id: number, enable: boolean): Promise<NumberRule> {
   return post<NumberRule>(`/api/v1/numbers/rules/${id}/${enable ? 'enable' : 'disable'}`)

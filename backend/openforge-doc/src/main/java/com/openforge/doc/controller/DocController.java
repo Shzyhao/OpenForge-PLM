@@ -93,8 +93,10 @@ public class DocController {
     @PostMapping("/{id}/files")
     @RequirePermission("doc:write")
     public ApiResponse<DocFile> upload(@PathVariable Long id,
-                                       @RequestParam("file") MultipartFile file) throws Exception {
-        return ApiResponse.ok(docService.uploadFile(id, file.getOriginalFilename(), file.getInputStream()));
+                                       @RequestParam("file") MultipartFile file,
+                                       HttpServletRequest request) throws Exception {
+        return ApiResponse.ok(docService.uploadFile(id, file.getOriginalFilename(), file.getInputStream(),
+                currentUserId(request)));
     }
 
     @GetMapping("/{id}/files")

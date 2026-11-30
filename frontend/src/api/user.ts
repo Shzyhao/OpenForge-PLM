@@ -18,8 +18,19 @@ export function fetchCurrentUser(): Promise<UserInfo> {
   return get<UserInfo>('/api/v1/users/me')
 }
 
-export function changeMyPassword(oldPassword: string, newPassword: string): Promise<void> {
-  return put('/api/v1/users/me/password', { oldPassword, newPassword })
+/** 改密响应（与后端 TokenResponse 对应）：服务端换发的新令牌。
+ *  改密后旧令牌全部失效（网关按改密时刻校验，含其他设备上的会话），需要继续会话时改用此令牌。 */
+export interface ChangedPasswordToken {
+  accessToken: string
+  tokenType: string
+  expiresInSeconds: number
+  /** OK / EXPIRING_SOON */
+  passwordStatus: string
+  daysToExpiry: number | null
+}
+
+export function changeMyPassword(oldPassword: string, newPassword: string): Promise<ChangedPasswordToken> {
+  return put<ChangedPasswordToken>('/api/v1/users/me/password', { oldPassword, newPassword })
 }
 
 /** 联系邮箱自助设置（邮箱改造 2026-11）：每个用户可自行维护自己的邮箱。 */
@@ -88,7 +99,10 @@ export interface Role {
   roleName: string
   builtin: number
   description: string | null
+  /** 1 在用 / 0 已停用（停用后权限失效、绑定保留） */
   enabled: number
+  /** 归属租户；0 = 平台共享角色，仅平台管理员可维护定义 */
+  tenantId: number
 }
 
 export function fetchRoles(): Promise<Role[]> {
@@ -107,8 +121,24 @@ export function deleteRole(id: number): Promise<void> {
   return del(`/api/v1/roles/${id}`)
 }
 
-export function fetchRoleMembers(id: number): Promise<AdminUser[]> {
-  return get<AdminUser[]>(`/api/v1/roles/${id}/members`)
+/** 角色成员简表：后端 2026-11-29 起只下发 id/账号/显示名/组织（原返回完整用户实体，连邮箱一并下发）。 */
+export interface RoleMember {
+  id: number
+  username: string
+  displayName: string | null
+  orgId: number | null
+}
+
+export function fetchRoleMembers(id: number): Promise<RoleMember[]> {
+  return get<RoleMember[]>(`/api/v1/roles/${id}/members`)
+}
+
+/** 角色启停：停用后该角色的权限点与角色编码不再下发，成员绑定保留，重新启用即恢复。 */
+export function disableRole(id: number): Promise<void> {
+  return post(`/api/v1/roles/${id}/disable`)
+}
+export function enableRole(id: number): Promise<void> {
+  return post(`/api/v1/roles/${id}/enable`)
 }
 
 export function addRoleMembers(id: number, userIds: number[]): Promise<void> {

@@ -10,9 +10,11 @@ import {
   type TrashedBom, type TrashedChange, type TrashedDoc, type TrashedDrawing,
   type TrashedKnowledge, type TrashedPart, type TrashedProject,
 } from '../api/recycle'
+import { usePerm } from '../perm/PermContext'
 
 /** 回收站（v1.23~v1.25）：七域软删行的列表/恢复/彻底删除。恢复与删除同权；purge 不可逆。 */
 export default function RecycleBinPage() {
+  const { hasPerm } = usePerm()
   const [parts, setParts] = useState<TrashedPart[]>([])
   const [boms, setBoms] = useState<TrashedBom[]>([])
   const [docs, setDocs] = useState<TrashedDoc[]>([])
@@ -63,17 +65,18 @@ export default function RecycleBinPage() {
     }
   }
 
-  const restoreBtn = (what: string, fn: () => Promise<unknown>) => (
-    <Button size="small" type="primary" ghost icon={<UndoOutlined />}
+  // 恢复/彻底删除按各域的后端码位门控（2026-11-29 五域审查：回收站整页写入口此前无门控）
+  const restoreBtn = (what: string, perm: string, fn: () => Promise<unknown>) => (
+    <Button size="small" type="primary" ghost icon={<UndoOutlined />} disabled={!hasPerm(perm)}
       onClick={() => run(`恢复${what}`, fn)}>恢复</Button>
   )
-  const purgeBtn = (label: string, fn: () => Promise<unknown>) => (
+  const purgeBtn = (label: string, perm: string, fn: () => Promise<unknown>) => (
     <Popconfirm
       title={`彻底删除${label}？`}
       description="文件与关联数据将被物理删除，不可恢复。"
-      okText="彻底删除" okButtonProps={{ danger: true }}
+      okText="彻底删除" okButtonProps={{ danger: true }} disabled={!hasPerm(perm)}
       onConfirm={() => run(`彻底删除${label}`, fn)}>
-      <Button size="small" danger icon={<DeleteOutlined />}>彻底删除</Button>
+      <Button size="small" danger icon={<DeleteOutlined />} disabled={!hasPerm(perm)}>彻底删除</Button>
     </Popconfirm>
   )
 
@@ -86,8 +89,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('物料', () => restorePart(r.id))}
-          {purgeBtn(`物料 ${r.partNumber}`, () => purgePart(r.id))}
+          {restoreBtn('物料', 'part:delete', () => restorePart(r.id))}
+          {purgeBtn(`物料 ${r.partNumber}`, 'part:delete', () => purgePart(r.id))}
         </Space>
       ),
     },
@@ -101,8 +104,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('BOM', () => restoreBom(r.id))}
-          {purgeBtn(`BOM ${r.bomNumber}`, () => purgeBom(r.id))}
+          {restoreBtn('BOM', 'bom:manage', () => restoreBom(r.id))}
+          {purgeBtn(`BOM ${r.bomNumber}`, 'bom:manage', () => purgeBom(r.id))}
         </Space>
       ),
     },
@@ -116,8 +119,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('文档', () => restoreDoc(r.id))}
-          {purgeBtn(`文档 ${r.docNumber}`, () => purgeDoc(r.id))}
+          {restoreBtn('文档', 'doc:delete', () => restoreDoc(r.id))}
+          {purgeBtn(`文档 ${r.docNumber}`, 'doc:delete', () => purgeDoc(r.id))}
         </Space>
       ),
     },
@@ -131,8 +134,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('图纸', () => restoreDrawing(r.id))}
-          {purgeBtn(`图纸 ${r.drawingNumber}`, () => purgeDrawing(r.id))}
+          {restoreBtn('图纸', 'drawing:manage', () => restoreDrawing(r.id))}
+          {purgeBtn(`图纸 ${r.drawingNumber}`, 'drawing:manage', () => purgeDrawing(r.id))}
         </Space>
       ),
     },
@@ -146,8 +149,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('知识条目', () => restoreKnowledge(r.id))}
-          {purgeBtn(`知识条目 ${r.title}`, () => purgeKnowledge(r.id))}
+          {restoreBtn('知识条目', 'knowledge:manage', () => restoreKnowledge(r.id))}
+          {purgeBtn(`知识条目 ${r.title}`, 'knowledge:manage', () => purgeKnowledge(r.id))}
         </Space>
       ),
     },
@@ -161,8 +164,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('变更单', () => restoreChange(r.id))}
-          {purgeBtn(`变更单 ${r.ecrNumber}`, () => purgeChange(r.id))}
+          {restoreBtn('变更单', 'change:manage', () => restoreChange(r.id))}
+          {purgeBtn(`变更单 ${r.ecrNumber}`, 'change:manage', () => purgeChange(r.id))}
         </Space>
       ),
     },
@@ -176,8 +179,8 @@ export default function RecycleBinPage() {
       width: 200,
       render: (_, r) => (
         <Space>
-          {restoreBtn('项目', () => restoreProject(r.id))}
-          {purgeBtn(`项目 ${r.projectNumber}`, () => purgeProject(r.id))}
+          {restoreBtn('项目', 'project:manage', () => restoreProject(r.id))}
+          {purgeBtn(`项目 ${r.projectNumber}`, 'project:manage', () => purgeProject(r.id))}
         </Space>
       ),
     },

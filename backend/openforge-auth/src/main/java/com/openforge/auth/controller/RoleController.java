@@ -60,10 +60,28 @@ public class RoleController {
         return ApiResponse.ok();
     }
 
+    /** 角色启停（2026-11-29 五域审查：enabled 列半建成——此前无入口且权限解析不读）。停用后权限立即失效，绑定保留。 */
+    @PostMapping("/{id}/disable")
+    @RequirePermission("role:create")
+    public ApiResponse<Void> disable(@PathVariable Long id, HttpServletRequest httpRequest) {
+        rbacService.toggleRole(id, currentUserId(httpRequest), false);
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/{id}/enable")
+    @RequirePermission("role:create")
+    public ApiResponse<Void> enable(@PathVariable Long id, HttpServletRequest httpRequest) {
+        rbacService.toggleRole(id, currentUserId(httpRequest), true);
+        return ApiResponse.ok();
+    }
+
     // ===== 成员管理（B5） =====
 
+    /** 成员简表（2026-11-29 五域审查：原无权限注解且返回 SysUser 实体——任意登录用户可枚举
+     *  全部角色成员的邮箱等管理字段）。读门控与成员变更同码位；响应仅含 id/账号/显示名/组织。 */
     @GetMapping("/{id}/members")
-    public ApiResponse<List<com.openforge.auth.entity.SysUser>> members(@PathVariable Long id) {
+    @RequirePermission("role:assign")
+    public ApiResponse<List<com.openforge.auth.dto.UserBriefResponse>> members(@PathVariable Long id) {
         return ApiResponse.ok(rbacService.members(id));
     }
 
@@ -86,7 +104,9 @@ public class RoleController {
 
     // ===== 角色权限矩阵（B6/C 组） =====
 
+    /** 角色权限矩阵读取（2026-11-29 五域审查：读门控漏网）——与矩阵保存同码位。 */
     @GetMapping("/{id}/permissions")
+    @RequirePermission("perm:manage")
     public ApiResponse<List<String>> rolePermissions(@PathVariable Long id) {
         return ApiResponse.ok(permissionService.getPermissionCodesOfRole(id));
     }

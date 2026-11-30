@@ -34,7 +34,12 @@ openforge:
     # 与 auth 服务共享（环境变量 JWT_SECRET 注入；M2 演进 RS256 后网关只持公钥）
     secret: ${JWT_SECRET:openforge-dev-secret-key-change-me-in-production-0001}
   security:
+    # 此白名单只作用于"经网关路由转发"的请求；/actuator/** 由网关自身端点服务、不经过 GlobalFilter
+    # （module-routes 的鉴权由 ActuatorEndpointAuthFilter 单独承担，2026-11-30 子代理审查实锤）
     whitelist: /api/v1/auth/login,/api/v1/auth/register,/actuator/**
+    # 账号可用性校验缓存 TTL（秒，2026-11-29 五域审查 P1）：停用用户/停用租户/改密后的旧令牌
+    # 最长在此延迟内失效；0 或负值 = 关闭校验（退回纯验签行为）
+    account-check-ttl-seconds: ${ACCOUNT_CHECK_TTL_SECONDS:10}
   module:
     auth-base-url: ${AUTH_SERVICE_URI:http://localhost:8081}
     internal-token: ${INTERNAL_TOKEN:openforge-internal-dev-token}

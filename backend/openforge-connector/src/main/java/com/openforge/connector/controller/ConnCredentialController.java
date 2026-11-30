@@ -48,7 +48,9 @@ public class ConnCredentialController {
         return ApiResponse.ok(credentialService.create(request, currentUserId(http)));
     }
 
+    /** 凭据列表读门控（2026-11-29 五域审查）：与连接器列表同用 conn:view；响应不含密钥明文。 */
     @GetMapping
+    @RequirePermission("conn:view")
     public ApiResponse<PageResponse<CredentialResponse>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize) {

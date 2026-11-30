@@ -92,7 +92,14 @@ public class UserAdminService {
         user.setFailedLoginCount(0);
         user.setTenantId(com.openforge.common.tenant.TenantContext.getTenantId());
         user.setDeleted(0);
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发创建撞名，或用户名仍被已软删账号占用（username 唯一索引不区分 deleted）——
+            // 此前落全局兜底的"数据不合法"，2026-11-29 子代理审查实锤后改为明确提示
+            throw new BizException(ErrorCode.USERNAME_ALREADY_EXISTS,
+                    "用户名已存在（可能仍被已删除的账号占用），请更换");
+        }
 
         if (request.getRoleIds() != null && !request.getRoleIds().isEmpty()) {
             rbacService.assignRoles(user.getId(), operatorId, request.getRoleIds());

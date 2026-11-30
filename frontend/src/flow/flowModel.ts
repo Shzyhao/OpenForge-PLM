@@ -70,11 +70,6 @@ export function nodeLabel(n: FlowNode): string {
   return n.name || behaviorOf(n.type).label
 }
 
-/** 审批人摘要（节点副标题；由注册表 summary 承载） */
-export function assigneeSummary(n: FlowNode): string {
-  return behaviorOf(n.type).summary?.(n) ?? ''
-}
-
 /**
  * 画布可见连线 = edges[]（顺序流出）+ 条件类型的规则分支（expr 标注，注册表 expandsRules）。
  * 引擎推进：非条件节点走 edgeFrom 单出边；条件节点完全由 rules[].to 决定（edges 不读）。

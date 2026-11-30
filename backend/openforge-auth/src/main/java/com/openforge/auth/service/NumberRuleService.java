@@ -10,7 +10,7 @@ import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +18,6 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 编号规则引擎：段化配置(CONST/DATE/SEQ) + 并发防重号。
@@ -45,13 +44,25 @@ public class NumberRuleService {
     private static final Set<String> SEGMENT_TYPES = Set.of("CONST", "DATE", "SEQ", "CATEGORY");
     private static final Set<String> RESET_POLICIES = Set.of("NONE", "DAILY", "MONTHLY", "YEARLY");
     private static final int SEQ_LENGTH_MAX = 9;
+    /** sys_number_counter.period 列宽（V5）——周期键超出会插入失败，必须前置拒绝而非落库后吞异常 */
+    private static final int PERIOD_MAX_LENGTH = 16;
 
     private final NumberRuleMapper ruleMapper;
     private final NumberCounterMapper counterMapper;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    /** (ruleKey:period) -> 监视器锁，单实例取号串行化 */
-    private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+    /** 分段锁（固定条带，按 ruleKey:period 哈希落带）：单实例取号串行化。
+     *  2026-11-29 子代理审查实锤：原 ConcurrentHashMap 按周期键只增不减（DAILY 规则每天、CATEGORY 规则
+     *  每分类每天各新增一把锁），长期运行缓慢泄漏——固定条带使内存有界，互斥语义不变
+     *  （同键恒落同带；不同键偶合到同带只是无谓串行）。 */
+    private static final int LOCK_STRIPES = 64;
+    private final Object[] locks = createLocks();
+
+    private static Object[] createLocks() {
+        Object[] stripes = new Object[LOCK_STRIPES];
+        java.util.Arrays.setAll(stripes, i -> new Object());
+        return stripes;
+    }
 
     public List<SysNumberRule> listRules() {
         return ruleMapper.selectList(null);
@@ -120,9 +131,9 @@ public class NumberRuleService {
         boolean hasCategory = segments.stream().anyMatch(s -> "CATEGORY".equals(s.type()));
         String period = periodOf(rule, segments, date, hasCategory ? categoryCode : null);
 
-        // 分段锁串行化（单实例）；锁粒度 = 规则+周期，不同规则互不影响
+        // 分段锁串行化（单实例）；同规则同周期恒落同一条带
         String lockKey = ruleKey + ":" + period;
-        synchronized (locks.computeIfAbsent(lockKey, k -> new Object())) {
+        synchronized (locks[Math.floorMod(lockKey.hashCode(), LOCK_STRIPES)]) {
             long next = currentValue(ruleKey, period) + 1;
             String rendered = render(segments, date, next, hasCategory ? categoryCode : null);
             // 先格式化后落号（2026-11-28 审查实锤：原实现先 saveValue 后格式化——格式化失败也跳号）
@@ -169,14 +180,20 @@ public class NumberRuleService {
             init.setPeriod(period);
             init.setCurrentValue(0L);
             counterMapper.insert(init);
-        } catch (DataAccessException e) {
+        } catch (DuplicateKeyException e) {
+            // 仅并发初始化撞主键可视为"已存在"；其余数据访问异常（如列宽超限）必须上抛——
+            // 2026-11-29 子代理审查实锤：原 catch(DataAccessException) 把 period 超长也吞成"已存在"，
+            // 水位恒 0，长分类码每次取号都发出 …00001
             log.debug("counter init skipped (exists): {}/{}", ruleKey, period);
         }
         return 0L;
     }
 
     private void saveValue(String ruleKey, String period, long value) {
-        counterMapper.updateValue(ruleKey, period, value);
+        if (counterMapper.updateValue(ruleKey, period, value) != 1) {
+            // 计数器行不存在时 UPDATE 影响 0 行：编号已渲染却不落水位，下一次仍发同号——必须失败
+            throw new BizException(ErrorCode.INTERNAL_ERROR, "编号计数器写入失败: " + ruleKey + "/" + period);
+        }
     }
 
     /** 周期键（批三-A）：规则含 CATEGORY 段时 period 以分类编码打头（流水按分类独立计数），
@@ -191,7 +208,14 @@ public class NumberRuleService {
                     "编号规则 " + rule.getRuleKey() + " 启用了分类码段，取号必须携带分类编码");
         }
         String datePart = "NONE".equals(rule.getResetPolicy()) ? "" : "-" + periodOf(rule.getResetPolicy(), date);
-        return categoryCode.trim() + datePart;
+        String period = categoryCode.trim() + datePart;
+        if (period.length() > PERIOD_MAX_LENGTH) {
+            // 计数器 period 列仅 16 字符：超长分类码会让计数行插不进去（审查实锤的重号根因）——硬拒绝
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "分类编码过长：规则 " + rule.getRuleKey() + " 的分类编码最多 "
+                            + (PERIOD_MAX_LENGTH - datePart.length()) + " 个字符");
+        }
+        return period;
     }
 
     /** 纯渲染（无副作用）；取号成功路径在调用方先渲染后落号。 */

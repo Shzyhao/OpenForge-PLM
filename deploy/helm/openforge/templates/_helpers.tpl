@@ -25,6 +25,8 @@ app.kubernetes.io/version: {{ $.Chart.AppVersion | quote }}
   value: {{ $.Values.global.jwtSecret | quote }}
 - name: ADMIN_INITIAL_PASSWORD
   value: {{ $.Values.global.adminInitialPassword | quote }}
+- name: KNOWLEDGE_VECTOR_STORE
+  value: {{ $.Values.global.knowledgeVectorStore | default "pgvector" | quote }}
 - name: NACOS_ENABLED
   value: {{ $.Values.global.nacos.enabled | quote }}
 - name: NACOS_ADDR

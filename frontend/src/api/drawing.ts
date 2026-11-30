@@ -1,4 +1,4 @@
-import { get, post, del, getToken, upload } from './client'
+import { get, post, del, upload, download } from './client'
 import type { PageData } from './material'
 
 /** 图纸档案（v1.20.0；对应后端 openforge-drawing DrawingInfo） */
@@ -115,18 +115,9 @@ export async function uploadDrawingFile(id: number, file: File, kind: string): P
   return upload<DrawingFile>(`/api/v1/drawings/${id}/files`, form)
 }
 
-/** 下载/预览源：blob + 从 Content-Disposition 解析文件名。 */
+/** 下载/预览源：blob + 文件名（经 client.download 统一收口——超时/401 分流/错误体兜底）。 */
 export async function downloadDrawingFile(id: number, fileId: number): Promise<{ blob: Blob; fileName: string }> {
-  const res = await fetch(`/api/v1/drawings/${id}/files/${fileId}/download`, {
-    headers: { Authorization: `Bearer ${getToken() ?? ''}` },
-  })
-  if (!res.ok) {
-    throw new Error('下载失败')
-  }
-  const disposition = res.headers.get('Content-Disposition') ?? ''
-  const match = /filename\*=UTF-8''([^;]+)/.exec(disposition)
-  const fileName = match ? decodeURIComponent(match[1]) : `drawing-${fileId}`
-  return { blob: await res.blob(), fileName }
+  return download(`/api/v1/drawings/${id}/files/${fileId}/download`, `drawing-${fileId}`)
 }
 
 /** 审签开关（批三-B）：true=审签流程启用——REVIEWING 状态须经评审流任务办理，页面隐藏「直接发布」。 */

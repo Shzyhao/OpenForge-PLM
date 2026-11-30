@@ -71,8 +71,51 @@ class RbacServiceTest {
         superUser.setId(1L);
         superUser.setUserType("SUPER");
         when(userMapper.selectById(1L)).thenReturn(superUser);
-        when(userMapper.selectById(3L)).thenReturn(new SysUser());
+        SysUser member = new SysUser();
+        member.setId(3L);
+        member.setTenantId(0L);
+        when(userMapper.selectById(3L)).thenReturn(member);
         assertThatCode(() -> rbacService.addMembers(1L, 1L, List.of(3L))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("租户边界：非平台租户不能把其他租户的用户拉进角色；平台共享角色定义仅平台可改")
+    void tenantBoundaryOnMembershipAndRoleDefinition() {
+        com.openforge.common.tenant.TenantContext.setTenantId(7L);
+        try {
+            SysRole viewer = new SysRole();
+            viewer.setId(5L);
+            viewer.setRoleCode("VIEWER");
+            viewer.setTenantId(0L);
+            when(roleMapper.selectById(5L)).thenReturn(viewer);
+            SysUser foreign = new SysUser();
+            foreign.setId(9L);
+            foreign.setTenantId(8L);
+            when(userMapper.selectById(9L)).thenReturn(foreign);
+
+            // 成员变更：目标用户不在本租户 → 按"用户不存在"应答，不落绑定
+            assertThatThrownBy(() -> rbacService.addMembers(5L, 1L, List.of(9L)))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("用户不存在");
+            verify(userRoleMapper, never()).insert(any(SysUserRole.class));
+            // 跨租户移除：静默不处理
+            rbacService.removeMember(5L, 1L, 9L);
+            verify(userRoleMapper, never()).delete(any());
+            // 分配角色：同样拒绝
+            assertThatThrownBy(() -> rbacService.assignRoles(9L, 1L, List.of(5L)))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("用户不存在");
+
+            // 平台共享角色（tenant 0）的定义仅平台租户可改
+            assertThatThrownBy(() -> rbacService.updateRole(5L, "改名", null))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("仅平台管理员可维护");
+            assertThatThrownBy(() -> rbacService.deleteRole(5L))
+                    .isInstanceOf(BizException.class)
+                    .hasMessageContaining("仅平台管理员可维护");
+        } finally {
+            com.openforge.common.tenant.TenantContext.clear();
+        }
     }
 
     @Test
@@ -89,6 +132,9 @@ class RbacServiceTest {
     @Test
     @DisplayName("分配角色：包含不存在的 roleId 应抛 ROLE_NOT_FOUND 且不落库")
     void assignRolesWithUnknownRoleShouldFail() {
+        SysUser target = new SysUser();
+        target.setId(1L);
+        when(userMapper.selectById(1L)).thenReturn(target);
         when(roleMapper.selectCount(any())).thenReturn(1L); // 传了 2 个角色但只有 1 个有效
 
         assertThatThrownBy(() -> rbacService.assignRoles(1L, 1L, List.of(10L, 999L)))
@@ -101,6 +147,9 @@ class RbacServiceTest {
     @Test
     @DisplayName("分配角色：先清空旧绑定再全量插入（覆盖语义）")
     void assignRolesShouldReplaceAll() {
+        SysUser target = new SysUser();
+        target.setId(3L);
+        when(userMapper.selectById(3L)).thenReturn(target);
         when(roleMapper.selectCount(any())).thenReturn(2L);
 
         rbacService.assignRoles(3L, 1L, List.of(10L, 20L, 20L)); // 含重复，应去重后插入 2 条
@@ -149,6 +198,10 @@ class RbacServiceTest {
     @Test
     @DisplayName("分配空角色列表：仅清空绑定")
     void assignEmptyRolesShouldOnlyDelete() {
+        SysUser target = new SysUser();
+        target.setId(1L);
+        when(userMapper.selectById(1L)).thenReturn(target);
+
         rbacService.assignRoles(1L, 1L, List.of());
 
         verify(userRoleMapper, times(1)).delete(any());

@@ -173,7 +173,7 @@ export default function OrgAdminPage() {
             <Space>
               <Checkbox checked={includeChildren}
                 onChange={(e) => setIncludeChildren(e.target.checked)}>含下级</Checkbox>
-              <Button size="small" type="primary" disabled={!selected} onClick={openAssign}>挂入用户</Button>
+              <Button size="small" type="primary" disabled={!selected || !canManage} onClick={openAssign}>挂入用户</Button>
             </Space>
           }>
           <Table<OrgUser> rowKey="id" dataSource={users} size="small" pagination={false}
@@ -182,7 +182,8 @@ export default function OrgAdminPage() {
               { title: '姓名', dataIndex: 'displayName' },
               {
                 title: '操作', width: 90,
-                render: (_, u) => <Button size="small" onClick={() => doUnassign(u)}>移出组织</Button>,
+                // 成员挂入/移出同属 org:manage（2026-11-29 五域审查：此前只有重命名/删除门控）
+                render: (_, u) => <Button size="small" disabled={!canManage} onClick={() => doUnassign(u)}>移出组织</Button>,
               },
             ]} />
         </Card>

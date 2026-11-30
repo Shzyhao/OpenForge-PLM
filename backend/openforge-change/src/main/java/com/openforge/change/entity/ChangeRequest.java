@@ -40,11 +40,14 @@ public class ChangeRequest {
     /** 类型化明细 JSON（含前后快照/影响清单） */
     private String payload;
 
-    /** 审批后执行状态：PENDING/APPLIED/FAILED（GENERIC 为 null） */
+    /** 审批后执行状态：PENDING/APPLIED/FAILED（GENERIC 为 null）；APPLYING 为重试执行期间的占位 */
     private String applyState;
 
     /** 执行结果 / 失败原因 */
     private String applyResult;
+
+    /** 最近一次执行认领时刻（V5）：APPLYING 超过阈值未落终态视为悬挂，可重新认领 */
+    private LocalDateTime applyStartedAt;
 
     private Long workflowInstanceId;
 

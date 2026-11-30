@@ -37,7 +37,9 @@ public class AiProviderController {
         return ApiResponse.ok(providerService.create(request, currentUserId(http)));
     }
 
+    /** 列表读门控（2026-11-29 五域审查：读接口普遍补门控时本控制器漏网）——AI 模型配置属管理面，同域无独立 view 码。 */
     @GetMapping
+    @RequirePermission("ai:manage")
     public ApiResponse<PageResponse<AiProviderResponse>> page(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize) {

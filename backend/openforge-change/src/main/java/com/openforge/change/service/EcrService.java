@@ -239,7 +239,10 @@ public class EcrService {
 
     /** FAILED/PENDING 变更单人工重试执行（change:retry-apply，默认审批人）。
      *  CAS 抢占（2026-11-28 审查实锤：原仅读态检查，双击并发双双通过检查 → executeApply 双执行；
-     *  先条件更新占位 APPLYING，抢不到即拒绝——executeApply 的终态回写覆盖 APPLYING）。 */
+     *  先条件更新占位 APPLYING，抢不到即拒绝——executeApply 的终态回写覆盖 APPLYING）。
+     *  悬挂恢复（2026-11-29 五域审查）：认领后进程重启或终态回写失败会使单据永久停在 APPLYING、
+     *  重试恒被拒——认领时刻超过 {@link #APPLYING_STALE_MINUTES} 仍未落终态的行允许重新认领
+     *  （远端调用均带超时，正常执行远小于该阈值；本修复前的悬挂行无认领时刻，直接视为悬挂）。 */
     public ChangeRequest retryApply(Long id) {
         ChangeRequest ecr = require(id);
         if (!"APPROVED".equals(ecr.getState())) {
@@ -251,18 +254,27 @@ public class EcrService {
         if ("APPLIED".equals(ecr.getApplyState())) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "变更已执行成功，无需重试");
         }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        java.time.LocalDateTime staleBefore = now.minusMinutes(APPLYING_STALE_MINUTES);
         int claimed = mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChangeRequest>()
                 .eq(ChangeRequest::getId, ecr.getId())
-                .and(w -> w.eq(ChangeRequest::getApplyState, "PENDING")
+                .and(w -> w.in(ChangeRequest::getApplyState, "PENDING", "FAILED")
                         .or().isNull(ChangeRequest::getApplyState)
-                        .or().eq(ChangeRequest::getApplyState, "FAILED"))
-                .set(ChangeRequest::getApplyState, "APPLYING"));
+                        .or(stale -> stale.eq(ChangeRequest::getApplyState, "APPLYING")
+                                .and(age -> age.lt(ChangeRequest::getApplyStartedAt, staleBefore)
+                                        .or().isNull(ChangeRequest::getApplyStartedAt))))
+                .set(ChangeRequest::getApplyState, "APPLYING")
+                .set(ChangeRequest::getApplyStartedAt, now));
         if (claimed == 0) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "变更正在执行中，请勿重复操作");
         }
+        ecr.setApplyStartedAt(now);
         executeApply(ecr);
         return require(id);
     }
+
+    /** APPLYING 占位超过该分钟数仍未落终态 → 视为悬挂可重新认领 */
+    public static final int APPLYING_STALE_MINUTES = 10;
 
     public PageResponse<ChangeRequest> page(long page, long pageSize, String title, String changeType) {
         LambdaQueryWrapper<ChangeRequest> wrapper = new LambdaQueryWrapper<ChangeRequest>()

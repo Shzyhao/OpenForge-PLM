@@ -19,7 +19,9 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          # pgvector 内置镜像（PG16 + vector 扩展，数据目录与 postgres:16 兼容）：knowledge 向量持久化用，
+          # 与 docker-compose.prod.yml 同款——原 postgres:16-alpine 无 vector 扩展，知识库只能落内存实现
+          image: pgvector/pgvector:pg16
           env:
             - name: POSTGRES_USER
               value: {{ $pg.user | quote }}

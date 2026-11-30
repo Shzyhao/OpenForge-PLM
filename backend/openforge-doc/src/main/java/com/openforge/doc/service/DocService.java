@@ -142,7 +142,15 @@ public class DocService {
         if (doc.getCheckedOutBy() != null) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "检出中的文档不可删除，请先检入");
         }
-        docInfoMapper.deleteById(id);
+        // 带状态条件的逻辑删除（2026-11-29 五域审查）：读到"草稿且未检出"之后被并发提交/检出的文档
+        // 不得被删——原 deleteById 无条件
+        int removed = docInfoMapper.delete(new LambdaQueryWrapper<DocInfo>()
+                .eq(DocInfo::getId, id)
+                .eq(DocInfo::getLifecycleState, "DRAFT")
+                .isNull(DocInfo::getCheckedOutBy));
+        if (removed == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "文档状态已被并发变更，请刷新后重试");
+        }
     }
 
     /** 软删文档列表（回收站）。 */
@@ -168,8 +176,10 @@ public class DocService {
     }
 
     /**
-     * 彻底删除（不可逆）：文件字节经 StorageClient.delete 逐个 GC（best-effort，失败仅告警不阻断
-     * 行删除——MinIO 接线后同接口承接，孤儿文件由存储侧生命周期策略兜底），行级 doc_file/doc_info GC。
+     * 彻底删除（不可逆）：行级 doc_file/doc_info GC；文件字节经 StorageClient.delete 逐个 GC
+     * （best-effort，失败仅告警不阻断——MinIO 接线后同接口承接，孤儿文件由存储侧生命周期策略兜底）。
+     * 文件 GC 推迟到事务提交之后（2026-11-29 五域审查实锤：原先删文件后删行——并发 restore 抢先
+     * 占住行时 purge 的条件删除落空、事务回滚，但物理文件已被不可逆删除，文档在册却没了文件）。
      */
     @Transactional
     public DocInfo purge(Long id) {
@@ -177,18 +187,20 @@ public class DocService {
         if (doc == null) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该文档");
         }
-        for (DocFile file : recycleMapper.filesOf(id)) {
-            try {
-                storageClient.delete(file.getStorageKey());
-            } catch (Exception e) {
-                org.slf4j.LoggerFactory.getLogger(DocService.class)
-                        .warn("文档文件 GC 失败（继续行删除）: key={} — {}", file.getStorageKey(), e.getMessage());
-            }
-        }
+        List<String> storageKeys = recycleMapper.filesOf(id).stream()
+                .map(DocFile::getStorageKey).toList();
         recycleMapper.deleteFilesByDoc(id);
         if (recycleMapper.purgeDoc(id) != 1) {
             throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "回收站中不存在该文档");
         }
+        com.openforge.common.event.AfterCommit.run(() -> storageKeys.forEach(key -> {
+            try {
+                storageClient.delete(key);
+            } catch (Exception e) {
+                org.slf4j.LoggerFactory.getLogger(DocService.class)
+                        .warn("文档文件 GC 失败（孤儿由周清扫对账）: key={} — {}", key, e.getMessage());
+            }
+        }));
         return doc;
     }
 
@@ -202,7 +214,16 @@ public class DocService {
     private static final long MAX_FILE_SIZE_BYTES = 100L * 1024 * 1024;
 
     public DocFile uploadFile(Long docId, String fileName, InputStream content) {
-        detail(docId);
+        return uploadFile(docId, fileName, content, null);
+    }
+
+    /** operatorId 为空时（内部调用）只做存在性校验，不做检出人校验。 */
+    public DocFile uploadFile(Long docId, String fileName, InputStream content, Long operatorId) {
+        DocInfo doc = detail(docId);
+        // 检出是独占编辑锁（2026-11-29 五域审查：此前上传不校验检出人——他人检出期间仍可向文档追加文件）
+        if (doc.getCheckedOutBy() != null && !doc.getCheckedOutBy().equals(operatorId)) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "文档已被其他用户检出，检入后才可上传文件");
+        }
         if (fileName == null || fileName.isBlank()) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件名不能为空");
         }
@@ -210,7 +231,8 @@ public class DocService {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件名过长（上限 255 字符）");
         }
         try {
-            byte[] bytes = content.readAllBytes();
+            // 有界读取：最多读到上限 +1 字节即可判定超限，不再把任意大的请求体整体读入堆后才拒绝
+            byte[] bytes = content.readNBytes((int) MAX_FILE_SIZE_BYTES + 1);
             if (bytes.length > MAX_FILE_SIZE_BYTES) {
                 throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件过大（上限 100MB）");
             }

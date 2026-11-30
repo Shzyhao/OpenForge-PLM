@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { Button, Card, Checkbox, Form, Input, List, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { PlusOutlined, ReloadOutlined, SafetyOutlined } from '@ant-design/icons'
 import { usePerm } from '../perm/PermContext'
 import {
-  addRoleMembers, createRole, deleteRole, fetchAllPermissions, fetchRoleMembers,
+  addRoleMembers, createRole, deleteRole, disableRole, enableRole, fetchAllPermissions, fetchRoleMembers,
   fetchRolePermissionIds, fetchRoles, removeRoleMember, saveRolePermissions, updateRole,
-  type PermNode, type Role,
+  type PermNode, type Role, type RoleMember,
 } from '../api/user'
+
+/** 无权限的写入口：置灰且不可点（后端同样按码位校验，前端门控只是不让人白点一次） */
+const GATED: CSSProperties = { color: '#bbb', pointerEvents: 'none' }
 
 /** 角色与权限管理页（方案 B/C 组：角色 CRUD + 成员 + 权限矩阵） */
 export default function RoleAdminPage() {
-  const { hasPerm } = usePerm()
+  const { hasPerm, user } = usePerm()
   const canCreate = hasPerm('role:create')
   const canAssign = hasPerm('role:assign')
   const canPerm = hasPerm('perm:manage')
@@ -22,7 +26,7 @@ export default function RoleAdminPage() {
 
   // 成员/矩阵弹窗状态
   const [memberRole, setMemberRole] = useState<Role | null>(null)
-  const [members, setMembers] = useState<{ id: number; username: string; displayName: string | null }[]>([])
+  const [members, setMembers] = useState<RoleMember[]>([])
   const [allUsers, setAllUsers] = useState<{ id: number; username: string }[]>([])
   const [permRole, setPermRole] = useState<Role | null>(null)
   const [perms, setPerms] = useState<PermNode[]>([])
@@ -90,23 +94,61 @@ export default function RoleAdminPage() {
     } finally { setSaving(false) }
   }
 
+  const canEditRole = (r: Role) => canCreate && (r.tenantId !== 0 || user?.userType === 'SUPER')
+  // 管理员组是次级管理员的引导角色：后端仅固定 admin 可停用，前端同步不展示入口
+  const canToggleRole = (r: Role) => canEditRole(r) && (r.roleCode !== 'ADMINS' || user?.userType === 'SUPER')
+
+  const toggleRole = async (r: Role) => {
+    const enable = r.enabled === 0
+    const run = async () => {
+      try {
+        if (enable) await enableRole(r.id); else await disableRole(r.id)
+        message.success(enable ? `已启用 ${r.roleName}` : `已停用 ${r.roleName}（成员绑定保留）`)
+        load()
+      } catch (e) { message.error(e instanceof Error ? e.message : '操作失败') }
+    }
+    if (enable) { await run(); return }
+    Modal.confirm({
+      title: `确认停用角色 ${r.roleName}？`,
+      content: '停用后该角色的全部成员立即失去其权限点，绑定关系保留，可随时重新启用。',
+      okText: '确认停用', okButtonProps: { danger: true },
+      onOk: run,
+    })
+  }
+
   const columns: ColumnsType<Role> = [
     { title: '编码', dataIndex: 'roleCode', width: 130 },
-    { title: '名称', dataIndex: 'roleName', width: 130 },
+    {
+      title: '名称', dataIndex: 'roleName', width: 130,
+      render: (name: string, r) => (
+        <Space size={4}>
+          <span>{name}</span>
+          {r.enabled === 0 && <Tag color="default">已停用</Tag>}
+        </Space>
+      ),
+    },
     { title: '描述', dataIndex: 'description' },
     { title: '内置', dataIndex: 'builtin', width: 70, render: (b: number) => b === 1 ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag> },
     {
-      title: '操作', width: 280,
+      title: '操作', width: 320,
       render: (_, r) => (
         <Space size="small">
-          <a onClick={() => openMembers(r)}>成员</a>
-          <a onClick={() => canPerm && openPerms(r)} style={canPerm ? undefined : { color: '#bbb', pointerEvents: 'none' }}><SafetyOutlined /> 权限配置</a>
-          <a onClick={() => {
+          {/* 写按钮按后端码位门控（2026-11-29 五域审查：此前只靠菜单遮挡） */}
+          <a style={canAssign ? undefined : GATED} onClick={() => { if (canAssign) void openMembers(r) }}>成员</a>
+          {/* 权限矩阵保存对平台共享角色（tenant 0）仅平台管理员可改——入口同步按租户范围门控，
+              避免非平台租户管理员打开矩阵编辑后被保存拒绝（2026-11-30 子代理审查） */}
+          <a onClick={() => canPerm && canEditRole(r) && openPerms(r)} style={canPerm && canEditRole(r) ? undefined : GATED}><SafetyOutlined /> 权限配置</a>
+          <a style={canEditRole(r) ? undefined : GATED} onClick={() => {
+            if (!canEditRole(r)) return
             form.setFieldsValue({ id: r.id, roleName: r.roleName, description: r.description })
             setCreateOpen(true)
           }}>编辑</a>
+          {canToggleRole(r) && (
+            <a style={{ color: r.enabled === 0 ? '#52c41a' : '#faad14' }} onClick={() => void toggleRole(r)}>{r.enabled === 0 ? '启用' : '停用'}</a>
+          )}
           {r.builtin !== 1 && (
-            <a style={{ color: '#ff4d4f' }} onClick={async () => {
+            <a style={canEditRole(r) ? { color: '#ff4d4f' } : GATED} onClick={async () => {
+              if (!canEditRole(r)) return
               try { await deleteRole(r.id); message.success('已删除'); load() }
               catch (e) { message.error(e instanceof Error ? e.message : '删除失败') }
             }}>删除</a>

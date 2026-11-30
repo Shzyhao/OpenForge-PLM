@@ -56,6 +56,8 @@ public class ModuleRegistryService {
         SysModule existing = moduleMapper.selectOne(
                 new LambdaQueryWrapper<SysModule>().eq(SysModule::getModuleKey, moduleKey));
         boolean created = existing == null;
+        // 先留存旧版本再改写（module 与 existing 是同一对象，赋值后再比较永远相等）
+        String previousVersion = created ? null : existing.getVersion();
         SysModule module = existing != null ? existing : new SysModule();
         module.setModuleKey(moduleKey);
         module.setModuleType(moduleType);
@@ -90,8 +92,14 @@ public class ModuleRegistryService {
                     .set(SysModule::getOwnerRef, module.getOwnerRef())
                     .set(SysModule::getHeartbeatAt, module.getHeartbeatAt()));
         }
-        securityLogService.audit(null, created ? "MODULE_REGISTER" : "MODULE_HEARTBEAT",
-                "MODULE", moduleKey, version);
+        // 心跳不写审计（2026-11-29 五域审查实锤：原每次心跳落一行 MODULE_HEARTBEAT，
+        // 每模块每天 1440 行淹没审计日志）；仅首次注册与版本变更（重新部署）留痕
+        if (created) {
+            securityLogService.audit(null, "MODULE_REGISTER", "MODULE", moduleKey, version);
+        } else if (!java.util.Objects.equals(previousVersion, version)) {
+            securityLogService.audit(null, "MODULE_REGISTER", "MODULE", moduleKey,
+                    (previousVersion == null ? "-" : previousVersion) + " → " + version);
+        }
         evaluateDependencies();
         return module;
     }
@@ -107,18 +115,24 @@ public class ModuleRegistryService {
             throw new BizException(ErrorCode.MODULE_HAS_DEPENDENTS,
                     "存在启用中的依赖方，先停用它们: " + String.join(", ", dependents));
         }
-        module.setStatus("DISABLED");
-        moduleMapper.updateById(module);
+        updateStatus(module, "DISABLED");
         securityLogService.audit(null, "MODULE_DISABLE", "MODULE", moduleKey, null);
         evaluateDependencies();
     }
 
     public void enable(String moduleKey) {
         SysModule module = requireModule(moduleKey);
-        module.setStatus("ENABLED");
-        moduleMapper.updateById(module);
+        updateStatus(module, "ENABLED");
         securityLogService.audit(null, "MODULE_ENABLE", "MODULE", moduleKey, null);
         evaluateDependencies();
+    }
+
+    /** 启停只改 status（定点更新）：整行回写会用读时快照覆盖并发心跳刚写入的
+     *  heartbeat_at/serviceUri/version（评审实锤，最多一个周期误摘路由）。 */
+    private void updateStatus(SysModule module, String status) {
+        moduleMapper.update(null, new LambdaUpdateWrapper<SysModule>()
+                .eq(SysModule::getId, module.getId())
+                .set(SysModule::getStatus, status));
     }
 
     /**

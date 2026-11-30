@@ -189,25 +189,37 @@ public class ChainExecutor {
     }
 
     /**
-     * 步骤入参 = 步骤静态 params（低优先）被调用入参（高优先）覆盖，再渲染上下文占位符；
+     * 步骤入参 = 步骤静态 params（设计态模板）被调用入参（高优先）覆盖。
+     * 模板求值只作用于步骤静态 params（作者=连接器管理者）；调用入参一律原样使用、不做求值——
+     * 2026-11-29 五域审查实锤：原 putAll(params) 后一并渲染，调用方可写 {{steps.x.body.*}} 绕过
+     * "链只向调用方返回末步结果"的边界，把中间步骤的响应送往后步上游。渲染器为单遍替换，
+     * 调用方传入的占位符文本即使被静态模板引用也不会被二次求值。
      * 并以 steps/params 键注入执行参数——步骤 spec 内 {{steps.x.y}} 占位符在 connector
      * 内部渲染（renderUrl/renderTemplate）时经同一点路径下钻取值（设计态豁免声明）。
      */
     private Map<String, Object> mergeAndRender(ChainSpecs.StepDef step, Map<String, Object> params,
                                                Map<String, Object> stepsView) {
-        Map<String, Object> merged = new HashMap<>();
-        merged.putAll(step.params());
-        if (params != null) {
-            merged.putAll(params);
-        }
-        Map<String, Object> renderContext = new HashMap<>(merged);
+        Map<String, Object> staticParams = step.params() == null ? Map.of() : step.params();
+        Map<String, Object> caller = params == null ? Map.of() : params;
+        Map<String, Object> renderContext = new HashMap<>(staticParams);
         renderContext.put("steps", stepsView);
-        renderContext.put("params", params == null ? Map.of() : params);
-        Map<String, Object> stepParams = TemplateRenderer.renderTemplate(merged, renderContext)
-                instanceof Map<?, ?> rendered ? cast(rendered) : merged;
-        // 上下文注入（豁免键）：供步骤 spec 内占位符在 connector 内部渲染时下钻
+        renderContext.put("params", caller);
+        Map<String, Object> stepParams = new HashMap<>();
+        for (Map.Entry<String, Object> entry : staticParams.entrySet()) {
+            // 被调用入参覆盖的键取调用方原值；其余静态值按设计态模板求值
+            stepParams.put(entry.getKey(), caller.containsKey(entry.getKey())
+                    ? caller.get(entry.getKey())
+                    : TemplateRenderer.renderTemplate(entry.getValue(), renderContext));
+        }
+        for (Map.Entry<String, Object> entry : caller.entrySet()) {
+            // 静态 params 未声明的入参：原样透传
+            if (!staticParams.containsKey(entry.getKey())) {
+                stepParams.put(entry.getKey(), entry.getValue());
+            }
+        }
+        // 上下文注入（豁免键，最后写入故不可被调用方覆盖）：供步骤 spec 内占位符在 connector 内部渲染时下钻
         stepParams.put("steps", stepsView);
-        stepParams.put("params", params == null ? Map.of() : params);
+        stepParams.put("params", caller);
         return stepParams;
     }
 
@@ -232,11 +244,6 @@ public class ChainExecutor {
         view.put("body", body);
         view.put("error", result.error());
         return view;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> cast(Object o) {
-        return (Map<String, Object>) o;
     }
 
     private Map<String, Object> jsonToMap(String json) {

@@ -2,7 +2,8 @@
 # Docker 资产盘点与清理（工程约定 #10 工具化，十二轮实测 12.7GB→1.8GB 的制度化沉淀）
 # 用法：
 #   ./scripts/docker-audit.sh          # 分析模式：全量盘点 + 判定报告（不删任何东西）
-#   ./scripts/docker-audit.sh clean    # 清理模式：执行零引用资产清理（先打印再删）
+#   ./scripts/docker-audit.sh clean    # 清理模式：执行零引用资产清理（先打印再删；孤儿卷需逐次确认，
+#                                       #   确认无数据需留存后 YES=1 ./scripts/docker-audit.sh clean 跳过确认）
 # 执行时机：每次大版本测试或版本更新收尾后（约定 #10）。
 #
 # 判定锚点（保留 vs 清理的边界）：
@@ -78,7 +79,24 @@ if [ -n "$CLEAN_IMGS" ]; then
   # 失败不再静默（第 13 轮实纱：整批 rmi 静默失败，残留 2.355GB——clean 后务必核对 [清理后状态] 的 RECLAIMABLE）
   echo "$CLEAN_IMGS" | cut -d'|' -f2 | xargs -r docker rmi || true
 fi
-[ -n "$ORPHAN_VOLS" ] && echo "$ORPHAN_VOLS" | xargs -r docker volume rm >/dev/null 2>&1
+# 孤儿卷删除不可恢复（卷里可能留有历史数据库/文件数据）：clean 前必须过目清单并逐次确认。
+# YES=1 跳过确认（自动化场景）；非交互或回答否 → 本轮不删卷，其余清理照常
+# （2026-11-29 五域审查：原 clean 无确认直接删除全部无挂载卷）
+if [ -n "$ORPHAN_VOLS" ]; then
+  CONFIRM="n"
+  if [ "${YES:-0}" = "1" ]; then
+    CONFIRM="y"
+  elif [ -t 0 ]; then
+    printf '确认删除以上 %s 个孤儿卷？删除不可恢复 [y/N] ' "$(echo "$ORPHAN_VOLS" | wc -l)"
+    read -r CONFIRM
+  else
+    echo "  非交互环境未获确认：跳过孤儿卷删除（确认无数据需留存后用 YES=1 ./scripts/docker-audit.sh clean）"
+  fi
+  case "$CONFIRM" in
+    y|Y|yes|YES) echo "$ORPHAN_VOLS" | xargs -r docker volume rm ;;
+    *) echo "  已跳过孤儿卷删除" ;;
+  esac
+fi
 docker builder prune -af >/dev/null 2>&1
 # 清理后再删一次悬空（删 tag 可能新产生）
 docker images -f dangling=true -q | xargs -r docker rmi >/dev/null 2>&1

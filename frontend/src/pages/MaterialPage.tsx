@@ -17,6 +17,10 @@ export default function MaterialPage() {
   const navigate = useNavigate()
   const { hasPerm } = usePerm()
   const canCreate = hasPerm('part:create')
+  // 行内流转对齐后端码位：提交/发布/驳回 = part:update；禁用/启用变更跳转变更单 = change:manage
+  // （2026-11-29 五域审查：行内写按钮此前未门控，只靠菜单遮挡）
+  const canUpdate = hasPerm('part:update')
+  const canChange = hasPerm('change:manage')
   const [data, setData] = useState<Part[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -71,22 +75,22 @@ export default function MaterialPage() {
         <Space size="small">
           <Button size="small" onClick={() => openDetail(part)}>详情</Button>
           {part.lifecycleState === 'DRAFT' && (
-            <Button size="small" type="primary" ghost onClick={() => act(part.id, 'submit')}>提交</Button>
+            <Button size="small" type="primary" ghost disabled={!canUpdate} onClick={() => act(part.id, 'submit')}>提交</Button>
           )}
           {part.lifecycleState === 'REVIEWING' && (
             <>
-              <Button size="small" type="primary" onClick={() => act(part.id, 'approve')}>发布</Button>
-              <Button size="small" onClick={() => act(part.id, 'reject')}>驳回</Button>
+              <Button size="small" type="primary" disabled={!canUpdate} onClick={() => act(part.id, 'approve')}>发布</Button>
+              <Button size="small" disabled={!canUpdate} onClick={() => act(part.id, 'reject')}>驳回</Button>
             </>
           )}
           {part.lifecycleState === 'RELEASED' && (
-            <Button size="small" danger ghost
+            <Button size="small" danger ghost disabled={!canChange}
               onClick={() => navigate(`/change?action=part-state&partId=${part.id}&target=FROZEN`)}>
               禁用变更
             </Button>
           )}
           {part.lifecycleState === 'FROZEN' && (
-            <Button size="small" type="primary" ghost
+            <Button size="small" type="primary" ghost disabled={!canChange}
               onClick={() => navigate(`/change?action=part-state&partId=${part.id}&target=RELEASED`)}>
               启用变更
             </Button>

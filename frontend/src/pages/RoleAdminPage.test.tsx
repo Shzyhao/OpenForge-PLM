@@ -16,6 +16,8 @@ vi.mock('../api/user', () => ({
   createRole: vi.fn(async () => ({ id: 9 })),
   deleteRole: vi.fn(async () => undefined),
   updateRole: vi.fn(async () => undefined),
+  disableRole: vi.fn(async () => undefined),
+  enableRole: vi.fn(async () => undefined),
 }))
 
 const ROLE = { id: 1, roleCode: 'ADMINS', roleName: '管理员', description: null, builtin: 1 }
@@ -61,5 +63,33 @@ describe('RoleAdminPage', () => {
       expect(fetchUsers).toHaveBeenCalled()
     })
     expect(await screen.findByText(/爱丽丝/)).toBeInTheDocument()
+  })
+
+  // 2026-11-29 五域审查：角色页写入口按后端码位门控 + 角色启停（enabled 列半建成收口）
+  it('无 role:assign / role:create 时成员与编辑入口置灰、不展示启停入口', { timeout: 15000 }, async () => {
+    const { fetchRoles } = await import('../api/user')
+    vi.mocked(fetchRoles).mockResolvedValueOnce([{ ...ROLE, builtin: 0, enabled: 1, tenantId: 0 }] as never)
+    const denied: PermContextValue = { user: null, hasPerm: () => false, hasMenu: () => true }
+    render(<PermContext.Provider value={denied}><RoleAdminPage /></PermContext.Provider>)
+    const members = await screen.findByText('成员')
+    expect(members).toHaveStyle({ pointerEvents: 'none' })
+    expect(screen.getByText('编辑')).toHaveStyle({ pointerEvents: 'none' })
+    expect(screen.queryByText('停用')).toBeNull()
+  })
+
+  it('停用角色：二次确认后调用 disableRole；已停用角色显示标记与启用入口', { timeout: 15000 }, async () => {
+    const { fetchRoles, disableRole } = await import('../api/user')
+    // 本租户角色（tenantId=2）：平台共享角色（tenant 0）的定义仅固定 admin 可改
+    const custom = { ...ROLE, id: 5, roleCode: 'QA', roleName: '质量', builtin: 0, enabled: 1, tenantId: 2 }
+    vi.mocked(fetchRoles).mockResolvedValueOnce([custom] as never)
+    render(<PermContext.Provider value={permOf()}><RoleAdminPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('停用'))
+    fireEvent.click(await screen.findByRole('button', { name: '确认停用' }))
+    await waitFor(() => expect(disableRole).toHaveBeenCalledWith(5))
+
+    vi.mocked(fetchRoles).mockResolvedValueOnce([{ ...custom, enabled: 0 }] as never)
+    render(<PermContext.Provider value={permOf()}><RoleAdminPage /></PermContext.Provider>)
+    expect(await screen.findByText('已停用')).toBeInTheDocument()
+    expect(screen.getByText('启用')).toBeInTheDocument()
   })
 })

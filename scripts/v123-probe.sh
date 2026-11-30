@@ -66,9 +66,14 @@ c=$(resp DELETE /api/v1/workflow/delegates/$DID "$AG" | jcode)
 
 echo "=== [3/7] 流程任务经委托进入代办待办并办理（delegated_from 追溯） ==="
 # definition 须为 JSON 字符串：bash 拼 wrapper，内层 JSON 无中文无双引号歧义，直接组装
-DEFINNER="{\"nodes\":[{\"id\":\"start\",\"type\":\"START\"},{\"id\":\"a1\",\"type\":\"APPROVAL\",\"name\":\"PROBE-NODE\",\"assignee\":{\"type\":\"USER\",\"value\":\"$ADMINID\"}},{\"id\":\"end\",\"type\":\"END\"}],\"edges\":[{\"from\":\"start\",\"to\":\"a1\"},{\"from\":\"a1\",\"to\":\"end\"}]}"
+# 节点名带运行序号（2026-11-29 五域审查：原为常量 PROBE-NODE——通知留档不清理，第二轮起恒命中旧行）
+RUN="$(date +%s)"
+PROBE_NODE="PROBE-NODE-$RUN"
+DEFINNER="{\"nodes\":[{\"id\":\"start\",\"type\":\"START\"},{\"id\":\"a1\",\"type\":\"APPROVAL\",\"name\":\"$PROBE_NODE\",\"assignee\":{\"type\":\"USER\",\"value\":\"$ADMINID\"}},{\"id\":\"end\",\"type\":\"END\"}],\"edges\":[{\"from\":\"start\",\"to\":\"a1\"},{\"from\":\"a1\",\"to\":\"end\"}]}"
 echo "{\"defKey\":\"v123-probe-flow\",\"name\":\"v123-probe\",\"definition\":\"$(echo "$DEFINNER" | sed 's/"/\\"/g')\"}" > .v123probe.def.json
 resp POST /api/v1/workflow/defs "$AT" --data-binary @.v123probe.def.json >/dev/null
+# 未读基线：启动前先取（原断言 count>=1——admin 收件箱里有历史未读时恒为真）
+BASE_CNT=$(resp GET /api/v1/notifications/unread-count "$AT" | jget count)
 IID=$(resp POST /api/v1/workflow/instances "$AT" -d "{\"defKey\":\"v123-probe-flow\",\"bizType\":\"PROBE\",\"bizId\":1}" | jget id)
 [ -n "$IID" ] && ok "启动探针流程实例 id=$IID" || bad "启动探针流程失败"
 TASKID=$(resp GET /api/v1/workflow/tasks/my "$AG" | python -c "
@@ -93,15 +98,16 @@ c=$(resp DELETE /api/v1/workflow/delegates/$DID "$AT" | jcode)
 [ "$c" = "0" ] && ok "委托人撤销规则" || bad "委托人撤销失败($c)"
 
 echo "=== [4/7] 站内通知（task.created→收件箱；EVENT_BUS=1 时验证 MQ 消费证据） ==="
+# 断言"未读数高于启动前基线"（基线非数值则按失败处理，不得空值相等判通过）
 FOUND=0
 for i in $(seq 1 15); do
   CNT=$(resp GET /api/v1/notifications/unread-count "$AT" | jget count)
-  [ -n "$CNT" ] && [ "$CNT" -ge 1 ] 2>/dev/null && { FOUND=1; break; }
+  [ -n "$CNT" ] && [ -n "$BASE_CNT" ] && [ "$CNT" -gt "$BASE_CNT" ] 2>/dev/null && { FOUND=1; break; }
   sleep 2
 done
-[ "$FOUND" = "1" ] && ok "admin 未读通知出现（count=$CNT）" || bad "task.created 未产生通知"
+[ "$FOUND" = "1" ] && ok "admin 未读通知出现（$BASE_CNT→$CNT）" || bad "task.created 未产生新未读（基线=$BASE_CNT 当前=$CNT）"
 LIST=$(resp GET "/api/v1/notifications?page=1&size=10" "$AT")
-[ "$(echo "$LIST" | jhas 'PROBE-NODE')" = "YES" ] && ok "通知标题含审批节点名" || bad "通知列表未见 PROBE-NODE"
+[ "$(echo "$LIST" | jhas "$PROBE_NODE")" = "YES" ] && ok "通知标题含审批节点名" || bad "通知列表未见 $PROBE_NODE"
 NID=$(echo "$LIST" | python -c "
 import sys,json
 try:
@@ -173,14 +179,16 @@ c=$(resp POST /api/v1/docs/$DD/restore "$AT" | jcode)
 
 # 订阅通知：admin 订阅 doc.released → 检入发布 → 通知到达（EVENT_BUS=1 走 MQ / 否则 HTTP 回退）
 resp POST /api/v1/notifications/subscriptions/doc.released "$AT" >/dev/null
-DD2=$(resp POST /api/v1/docs "$AT" -d "{\"title\":\"PROBE-V124-SUB\",\"docType\":\"GENERAL\"}" | jget id)
+# 文档标题带运行序号（原常量 PROBE-V124-SUB：历史通知留档，第二轮起恒命中旧行）
+PROBE_SUB="PROBE-V124-SUB-$RUN"
+DD2=$(resp POST /api/v1/docs "$AT" -d "{\"title\":\"$PROBE_SUB\",\"docType\":\"GENERAL\"}" | jget id)
 if [ -n "$DD2" ]; then
   resp POST /api/v1/docs/$DD2/check-out "$AT" >/dev/null
   resp POST /api/v1/docs/$DD2/check-in "$AT" >/dev/null
   SUBFOUND=0
   for i in $(seq 1 15); do
     LIST2=$(resp GET "/api/v1/notifications?page=1&size=10" "$AT")
-    [ "$(echo "$LIST2" | jhas 'PROBE-V124-SUB')" = "YES" ] && { SUBFOUND=1; break; }
+    [ "$(echo "$LIST2" | jhas "$PROBE_SUB")" = "YES" ] && { SUBFOUND=1; break; }
     sleep 2
   done
   [ "$SUBFOUND" = "1" ] && ok "doc.released 订阅通知到达" || bad "doc.released 订阅通知未到达"

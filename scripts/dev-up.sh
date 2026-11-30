@@ -46,6 +46,11 @@ else
   export NACOS_CONFIG_IMPORT=""
 fi
 
+# 知识库向量存储（2026-11-29 五域审查）：dev 栈与生产同形态落 pgvector——dev PG 镜像（pgvector/pgvector:pg16）
+# 内置 vector 扩展。此前两种形态都落默认的内存实现，重启后存量条目语义检索失效。
+# 数据库无 vector 扩展时显式 KNOWLEDGE_VECTOR_STORE=memory 启动。
+export KNOWLEDGE_VECTOR_STORE="${KNOWLEDGE_VECTOR_STORE:-pgvector}"
+
 # v1.23 事件总线可选开关：EVENT_BUS=1 启动 RocketMQ 并开启事件总线
 # （站内通知走 MQ 消费组通道——B2 预留的 notify 组；同时 drawing→change 联动切事件驱动）。
 # 默认关闭：通知走 auth HTTP 回退通道全功能可用，省内存。发版验证（R20）须跑一轮 EVENT_BUS=1。

@@ -37,6 +37,12 @@ public interface BomRecycleMapper {
     @Select("SELECT COUNT(*) FROM bom_line_substitute WHERE substitute_part_id = #{partId}")
     int substituteRefCount(@Param("partId") Long partId);
 
+    /** 物料作为 BOM 父件的 BOM 数（含软删行——回收站中的 BOM 仍可恢复，父件不得先行删除）。
+     *  2026-11-29 五域审查：物料删除/彻底删除此前只数子件与替代引用，漏了父件引用——
+     *  删掉父件后 BOM 成孤儿，其展开/反查抛 4001 且彻底删除后永久悬空。 */
+    @Select("SELECT COUNT(*) FROM bom WHERE parent_part_id = #{partId}")
+    int bomParentRefCount(@Param("partId") Long partId);
+
     @Delete("DELETE FROM bom_line_substitute WHERE bom_line_id IN (SELECT id FROM bom_line WHERE bom_id = #{bomId})")
     int deleteSubstitutesByBom(@Param("bomId") Long bomId);
 

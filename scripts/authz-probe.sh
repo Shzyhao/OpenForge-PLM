@@ -38,7 +38,7 @@ $PSQL -c "INSERT INTO sys_user (username,password_hash,display_name,user_type,st
           WHERE username='admin' AND NOT EXISTS (SELECT 1 FROM sys_user WHERE username='probe_victim');" >/dev/null
 T2SUID=$($PSQL -c "SELECT id FROM sys_user WHERE username='probe_t2s'")
 VUID=$($PSQL -c "SELECT id FROM sys_user WHERE username='probe_victim'")
-[ "$T2SUID" = "5" ] || true  # 历史 uid 无关紧要，取实时值
+# uid 取实时值（历史的「等于 5」断言已无意义，2026-11-29 清理空操作语句）
 
 echo "=== [2/7] 登录 ==="
 login() { curl -s -m 5 -X POST "$GW/api/v1/auth/login" -H "Content-Type: application/json" \
