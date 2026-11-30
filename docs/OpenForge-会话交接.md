@@ -1,14 +1,14 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-11-30（v1.39 候选 1 提交在 dev 待发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-11-30（v1.39.0 已发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.38.0**（tag + GitHub Release；三批审查修复——清扫批/读接口门控 V36+33 端点/五域子代理审查 30+ 项 + README 对齐补齐 v1.34~v1.38 五版）。**⚠ 已知 P0**：本版 835e358 引入网关启动失败回归（module-routes 端点 duplicate operation），dev b15d54f 已修复——生产部署请用 dev 后续版本，勿用 v1.38.0 镜像 |
-| dev 最新 | **在途 1 提交待发版**：b15d54f 五域审查遗留清单全量修复（约 60 项，见下方小节）——含 v1.38.0 P0 回归修复；基线=与 main 同步（v1.38.0 回灌+docs 收口 d42f253） |
-| main vs dev | v1.38.0 合入后同步（PR #136 merge 8eda526）；**v1.39 候选 1 提交待 PR**（含 docs 后 2 提交） |
+| 最新发布版 | **v1.39.0**（tag + GitHub Release；审查遗留全量修复约 60 项 + 独立审查收口 + **v1.38.0 P0 回归修复**——v1.38.0 含网关启动失败回归，生产请用 v1.39.0+，勿用 v1.38.0 镜像） |
+| dev 最新 | 与 main 同步（v1.39.0 回灌 9339dc3）；**无在途提交** |
+| main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
 
@@ -30,7 +30,7 @@
 
 ## 问题清单清扫批（2026-11-28，已发版 v1.38.0 · PR #136）：登记在案的中小缺陷
 
-## 五域审查遗留清单全量修复 + 独立审查收口（2026-11-29/30，dev b15d54f 待发版）：v1.39 候选
+## 五域审查遗留清单全量修复 + 独立审查收口（2026-11-29/30，已发版 v1.39.0 · PR #137）
 
 > 五域子代理审查（v1.38 会话）的 P1×4/P2×20 已随 v1.38.0 发版，本批为**其余全部登记项**（P2 余项+P3 全量+前端/脚本遗留）逐项核对后修复，约 60 项。**起栈验证时抓出 v1.38.0 已发版 P0 回归**（835e358 改 module-routes 注解时新增 status() 未删 refresh() 注解 → duplicate operation → 网关所有形态起不来；CI/verify 不起栈未抓到——约定 #8"动网关必跑冒烟"当时未执行，本批补齐并修复）。分域摘要：
 
@@ -77,6 +77,7 @@
 
 | PR | 内容 | 版本 |
 |----|------|------|
+| #137 | **v1.39.0 发布**（审查遗留全量修复约 60 项 + 独立审查收口 + v1.38.0 P0 回归修复，3 笔提交含 README）：①**P0 修复**——module-routes 端点 duplicate operation 致网关所有形态启动失败（v1.38.0 所含 835e358 引入；CI/verify 不起栈未抓到，本版起栈冒烟即爆——教训：动网关的批次合并门必须起栈）；合并单方法+状态端点只读化（GET 不再触发路由重写）+ActuatorEndpointAuthFilter（**actuator 由网关自身端点直接服务、不经过 GlobalFilter 认证链**——module-routes 此前匿名可读内部拓扑，现无令牌 401/带令牌 200/health 匿名）+auth 抖动 503 语义不登出。②**认证会话**——停用账号/停用租户/改密后旧 JWT 即时失效（网关 UserAccessClient 10s 缓存+单飞+auth `/internal/users/{id}/access`+改密吊销/本人换发令牌）；XFF 最后一跳+截断；内部写接口参数校验生效。③**权限租户**——TenantGuard（RBAC/Org 跨租户按不存在应答、平台共享角色定义仅平台可改）；角色启停落地（enabled 半建成收口）；成员简表+读门控；凭据/AI 列表读门控；前端九页写入口门控。④**数据一致性**——图纸全流转 CAS+审计操作人；ECR APPLYING 悬挂恢复（change V5 迁移 apply_started_at）；三域 purge 先删行+事务提交后文件/向量 GC；物料删 BOM 父件护栏；consumed 表清理修复（v1.32 起从未生效）；编号长分类码硬拒绝（原静默重号）+固定条带锁+落号必须命中；文档删除条件化+上传检出人校验/有界读取。⑤**集成**——链调用方模板注入防护；DLQ 认领式条件更新重放（仅 PENDING/不新增死信/悬挂兜底）+丢弃互斥；jdbcUrl 保原大小写；JDBC 连接固定到校验地址（sslmode 参数级豁免）；AI 改 baseUrl 须换钥；EXTENSION uri 取 MODULE_SERVICE_URI；mono 补触发主题（缺 openforge-notify）；头/主题单行化。⑥**知识库**——**pgvector 部署接线**（compose/helm/dev-up；此前生产落内存实现、重启丢全部向量；helm PG 镜像同步换 pgvector）+悬空引用补嵌；回收站列表门控补齐；令牌键漂移修复。⑦**前端/脚本**——下载统一收口；画布保存带回触发/ACL；角色启停 UI+成员简表类型；PasswordModal 换发令牌；smoke/v123 断言改本轮唯一标记（原常量恒绿）；robustness 空值假绿；docker-audit 孤儿卷确认。⑧独立审查（debug-coder）中 4/低 9 全处置。验证：verify 18 模块（+43 例钉子）+vitest 82+冒烟 35/35+真栈断言（停用账号 401/简表无邮箱/启停端点/AI 改址 1000/长分类码 1000/module-routes 三态/pgvector 落库）+docker-audit 净。迁移 change V5（apply_started_at 加列）。登记判停：BomLine.attrs 死功能/跨 BOM 并发加行/已发布 BOM 父件物料不可删（数据完整优先） | v1.39.0 |
 | #136 | **v1.38.0 发布**（三批审查修复，5 笔提交）：①**问题清单清扫批**（bb0ad27）——图纸检入判本人（批二漏改侧）· 连接器模板预填 stale-closure 修复（**教训：异步加载后立刻引用 state 的回调要把新值作参数传入**）· 四探针登录体改 python json.dumps · docker-audit rmi 去静默 · **UserAdminService/AuthService 七处整行回写改 LambdaUpdateWrapper 定点更新**（并发回写窗口消除）。②**读接口权限门控**（2b457a8）——V36 种子（drawing:view/meta:view 绑三角色，V15 只读基线不变）+ 八控制器 33 读端点 @RequirePermission + 回收站/动态对象写 gate manage（internal 与个人邮箱语义端点明确不加）。③**五域子代理审查修复**（835e358，P1×4+P2×20+）——workflow rejectTo 轮次挂死（轮次分隔=最后 REJECT id）· 触发器跨租户广播 · knowledge 鉴权回归（改注解前先 grep 全文件既有注解）· JDBC 白名单收紧（注释/引号/逗号多表）· assignRoles ADMINS 守卫 · ECO mono url · DrawingPage 搜索闭包 · 定点化补齐（Org/Tenant）· PermissionQueryClient fail-closed · ACCOUNT_LOCKED 映射 · changeMyPassword 前置 · SMTP 缓存键含密码摘要 · AI 链单点 · KeyRotation CAS · DAILY 粒度 · ExecLog 租户 · actuator WriteOperation→Read · 网关白名单剥信任头 · 读门控漏网（doc/knowledge/PATCH/recycle）· Home allSettled · AppLayout 401 分流 · 链保存字段 · propertyPanels 草稿 · 脚本假绿/docker-audit **read 四变量真根因**（format 三列 read 四变量→rmi 必败）/dev-up yml 检测。④README 对齐 v1.34~v1.38（前四次发版未跟进清欠）。验证：verify 绿（17 模块）+vitest 73+各批真栈断言。实纱：mono 事务内回环死锁窗口再现（drawing submit→startReview 30s 超时→事务回滚，强一致正确；判停风险待观察）。含 V36 权限种子迁移（无表结构变更） | v1.38.0 |
 | #61 | v1.3.0 README 版本引用回灌 dev | — |
 | #62 | 性能调优（SerialGC/Hikari/Tomcat/缓存上界/查询下推/分包）+ 画像文档 + 自检清单 | — |
