@@ -31,3 +31,11 @@ scrape_configs:
     static_configs: [{ targets: ['project:8087'] }]
   - job_name: openforge-metadata
     static_configs: [{ targets: ['metadata:8088'] }]
+  # 2026-11-30 同步点检查抓出的盲区：v1.20 补的是服务侧 exposure，采集 job 一直缺
+  # （scale-out 形态 connector/drawing 指标从未被抓取；mono 形态 mono:8090 未抓取）
+  - job_name: openforge-connector
+    static_configs: [{ targets: ['connector:8094'] }]
+  - job_name: openforge-drawing
+    static_configs: [{ targets: ['drawing:8095'] }]
+  - job_name: openforge-mono
+    static_configs: [{ targets: ['mono:8090'] }]
