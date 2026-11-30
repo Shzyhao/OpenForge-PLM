@@ -1,0 +1,87 @@
+# OpenForge 开发约定
+
+> 本文是开发层面的硬纪律汇编，每条背后都有真实实纱背书（来源标注在括号里）。流程/发版制度见
+> [CONTRIBUTING.md](../CONTRIBUTING.md)；多轮测试方案见 `docs/OpenForge-多轮测试方案-*.md`。
+> 配套工具：`scripts/verify-all.sh`（统一验证入口）、`scripts/check-syncpoints.sh`（同步点交叉检查）、
+> `scripts/release.sh`（发版脚本化）、`scripts/handoff-snapshot.sh`（交接事实段）。
+
+## 一、架构形态与分层
+
+- 三语言：`backend/` Java Spring（17 业务/基建模块 + `openforge-mono` 单体聚合）、`frontend/` React+TS、
+  `ai/` Python；网关（WebFlux）动态路由。
+- **mono 与 scale-out 双形态并存是红线**：任何改动都要在两种形态下成立。
+  - 同名 bean 必须 `{Domain}{Name}` 显式命名（AuthAuditClient、PartRecycleMapper 两次冲突实锤）。
+  - mono 的 `application.yml` 必须补齐各域配置键（workflow/drawing base-url 漏过、
+    `server.servlet.multipart` 写错前缀实为 1MB 上限实锤）。
+- 横切基建在 `openforge-common`/`starter-*`：出站调用统一 `InternalRestClientFactory`
+  （connect 3s/read 10s，禁裸建 RestClient）；内部调用三基类
+  `InternalNumberClient/InternalNotifyClient/InternalAuditClient`；`AfterCommit` 事件模板；EventOutbox。
+
+## 二、模块内布局与后端写法
+
+每域固定六包：`controller / dto / entity / mapper / service / client`。
+
+- **数据库变更一律 Flyway 迁移**：`db/migration/<域>/V{n}__xxx.sql` 递增；种子（权限码/角色绑定/流程模板）
+  也走迁移。种子绑定的角色名要跟改名链走（ADMIN→ADMINS 漏迁移致 ECR 审批无人可办）。
+- **权限三层对齐**：`@RequirePermission` + 码位种子（写 `part:create`、读 `*:view`）+ 前端 `hasPerm` 门控；
+  平台级资源（租户/编号规则/流程定义）加平台租户(0)守卫。
+  - 改权限注解前先 grep 全文件既有注解（knowledge 重复插入后误删全部实纱）。
+  - 新增权限码必须同步测试的 `PermissionQueryClient` stub 权限列表。
+- **写路径并发纪律**：状态机变更一律 CAS 条件更新或 `FOR UPDATE` 行锁；整行回写改
+  `LambdaUpdateWrapper` 定点更新；事务内禁 HTTP 回环——通知/事件用 `AfterCommit` 移出事务，
+  跨服务命令走 outbox。
+- **事件面**：RocketMQ 由 `EVENT_BUS=1` 开关、总线关闭回退 HTTP；消费端 at-least-once + consumed 表
+  幂等 + DLQ 认领式重放。**扩事件映射必同步查 consumer 的 subscribe() 清单**（doc.released 静默丢失实锤）。
+- **错误返回**：统一 ErrorCode body（code/message），HTTP 映射集中在异常处理器
+  （2004→403；MockMvc 断言用 `isForbidden()`）。
+
+## 三、同步点清单（改一处动五处）
+
+| 改动 | 必须同步的点 | 漏配症状 |
+|---|---|---|
+| 新权限码 | V 迁移种子 → 注解 → 前端门控 → 测试 stub | 上线即 2004 |
+| 新连接器类型 | SUPPORTED_TYPES / parseSpec / validateSpec / credential 提取 | 四处报同一句「不支持的连接器类型」 |
+| 新事件 | emit → consumer 订阅面 → ingest 映射 | 事件静默丢失 |
+| 新服务 | repackage execution → module-routes → dev-up SERVICES → prometheus exposure | 路由 500 / 监控盲区 |
+| 生产方法签名变更 | grep 全仓调用方 + 测试 stub 面 | 编译错/NPE（assignRoles 三轮实锤） |
+
+以上第 1/2/4 类已由 `scripts/check-syncpoints.sh` 机器检查（PR 前跑，CI 可挂 `--strict`）。
+
+## 四、前端约定
+
+- 所有请求走 `src/api/client.ts`：401 按 body.code 分流（输错密码不被登出）、GET 15s/写 30s
+  AbortSignal 超时、上传统一收口、非 JSON 体兜底提示。**禁止页面裸 fetch**。
+- 每页配同名 `.test.tsx`（vitest+RTL；jsdom 需 matchMedia/ResizeObserver polyfill）；
+  写按钮一律 `hasPerm` 门控对齐后端码位；测试注入权限上下文。
+- **stale-closure 规**：异步加载完成后引用 state 的回调，新值必须作参数显式传入
+  （连接器预填/图纸搜索/Home 三连实锤）。
+
+## 五、测试编写约定
+
+- Mockito stub 与生产调用面同步；varargs 位置单个 `any()` 吞整个数组——matcher 全用精确 `eq`。
+- 测试 H2 同名库跨类共享，新增权限/数据语义测试必须 `@AfterEach` 自清理。
+- 真容器集成测试用 `*IT` 命名避开 surefire，环境变量门控（`OPENFORGE_MINIO_IT=1`）；
+  本机连不上 Docker 只认 CI。
+- 断言失败先看 surefire 报告实值再改断言——多次「失败」其实是测试构造错，不是实现问题。
+- 验证一律全仓 reactor：单模块 `-pl` 会吃 .m2 旧 common jar（须 `-am`，两次实锤）。
+
+## 六、环境与构建纪律
+
+- **构建与服务绝不并行**：栈运行中禁 `mvn package`（jar 替换会击落在跑服务，内存争用 OOM）。
+  `dev-up` 已内置护栏，`verify-all.sh` 默认拒绝在栈运行时构建（`FORCE=1` 跳过）。
+- 容器内 Maven 构建在 WSL2 2GB 限制下必闪退——构建走宿主机，运行时验证用参数化 Dockerfile。
+- `dev-down` 后可能残留旧 java 进程占端口：**重启后必须核对新进程日志特征行**（如消费者 topics= 清单），
+  不能只信健康扫描（健康扫描可能打在旧进程上）。
+- Git Bash 环境坑：curl 响应含中文时 GBK 解析失败≠功能故障（先看原始响应再定性）；JSON 体一律
+  python 写 UTF-8 文件 + `--data-binary`；`-F` multipart 的复合参数用 `cygpath -w` 转换。
+- Docker Desktop 闪退：杀进程 + `wsl --shutdown` + 重启（或 Start-Process 拉起自愈）。
+
+## 七、验证与收尾
+
+- 发版前验证基线：全仓 `mvn verify`（18 模块）+ vitest + build + `smoke.sh` 35 断言 ×
+  （所需形态）+ `authz-probe.sh` 21 断言；**动网关的批次合并门必须起栈冒烟**
+  （v1.38.0 P0 回归教训——CI 现已固化 stack-smoke job）。
+- 验证命令一律**重定向文件 + 独立 `echo EXIT=$?`**（管道后 `$?` 是 tail 的，假绿两轮实锤）——
+  用 `scripts/verify-all.sh` 免记忆。
+- 发版收尾四件套：smoke + 日志 ERROR=0 扫描、RSS 画像、`docker-audit.sh` 盘点（clean 后必复查
+  `docker system df`）、README 徽章/路线表/版本历史对齐（`release.sh preflight` 内置检查）。
