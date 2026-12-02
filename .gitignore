@@ -65,3 +65,5 @@ backups/
 # 验证日志（verify-all.sh）
 logs/
 .release-merge-sha
+frontend/test-results/
+frontend/playwright-report/
