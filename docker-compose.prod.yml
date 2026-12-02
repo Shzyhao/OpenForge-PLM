@@ -30,8 +30,16 @@ x-java-env: &java-env
   OPENFORGE_EVENT_ENABLED: ${OPENFORGE_EVENT_ENABLED:-false}
   OPENFORGE_EVENT_NAMESRV_ADDR: ${OPENFORGE_EVENT_NAMESRV_ADDR:-rocketmq-namesrv:9876}
   # 文件存储切换（v1.25 §5）：默认容器本地盘；minio 时启用 extras profile 的 minio 服务
+  # （minio-init 自动建桶 openforge-doc/openforge-drawing；下方 MINIO 连接参数必须同步配置——
+  #   @Value 无默认值，storage=minio 而连接缺失时服务启动失败 fail-fast；endpoint 指容器网内 minio:9000）
   OPENFORGE_DOC_STORAGE: ${OPENFORGE_DOC_STORAGE:-local}
   OPENFORGE_DRAWING_STORAGE: ${OPENFORGE_DRAWING_STORAGE:-local}
+  OPENFORGE_DOC_MINIO_ENDPOINT: ${OPENFORGE_DOC_MINIO_ENDPOINT:-}
+  OPENFORGE_DOC_MINIO_ACCESS_KEY: ${OPENFORGE_DOC_MINIO_ACCESS_KEY:-}
+  OPENFORGE_DOC_MINIO_SECRET_KEY: ${OPENFORGE_DOC_MINIO_SECRET_KEY:-}
+  OPENFORGE_DRAWING_MINIO_ENDPOINT: ${OPENFORGE_DRAWING_MINIO_ENDPOINT:-}
+  OPENFORGE_DRAWING_MINIO_ACCESS_KEY: ${OPENFORGE_DRAWING_MINIO_ACCESS_KEY:-}
+  OPENFORGE_DRAWING_MINIO_SECRET_KEY: ${OPENFORGE_DRAWING_MINIO_SECRET_KEY:-}
   # 知识库向量存储（2026-11-29 五域审查）：PG 镜像早已是 pgvector，但此前从未接线——生产落默认的
   # 内存实现，容器重启后存量条目的向量全部丢失、语义检索检索不到。默认 pgvector（存量条目由周清扫补嵌）；
   # 仅 H2/无 vector 扩展的环境才需显式设为 memory
@@ -86,11 +94,16 @@ services:
     depends_on:
       minio:
         condition: service_healthy
+    # 凭据经环境注入（v1.42 修复既有缺陷：原 entrypoint 引用未定义变量且 mc mb 用裸 URL 无凭据——
+    # 生产 extras 的"桶自动初始化"从未能工作；alias 后一律用别名建桶）
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-openforge}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请在 .env 设置 MINIO_ROOT_PASSWORD}
     entrypoint: >
       /bin/sh -c "
       mc alias set of http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
-      mc mb --ignore-existing http://minio:9000/openforge-doc &&
-      mc mb --ignore-existing http://minio:9000/openforge-drawing &&
+      mc mb --ignore-existing of/openforge-doc &&
+      mc mb --ignore-existing of/openforge-drawing &&
       echo 'buckets ready'
       "
     restart: "no"

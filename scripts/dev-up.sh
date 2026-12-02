@@ -25,13 +25,31 @@ export HIKARI_MAX_POOL="${HIKARI_MAX_POOL:-2}" HIKARI_MIN_IDLE="${HIKARI_MIN_IDL
 
 echo "=== [1/4] 基础依赖 (PostgreSQL；Redis/MinIO 为 extras 可选) ==="
 docker compose -f "$ROOT/docker-compose.yml" up -d
-# EXTRAS=1 附加 Redis/MinIO（当前零代码使用）；NACOS=1 见下
+# EXTRAS=1 附加 MinIO（对象存储灰度：OPENFORGE_*_STORAGE=minio 切换用；Redis 仍为零代码预留位）
 # 等 PG 真正就绪再继续（省掉服务首个 60s 健康等待窗的浪费）
 for i in $(seq 1 30); do
   docker exec openforge-pg pg_isready -U openforge >/dev/null 2>&1 && break
   [ "$i" = 30 ] && echo "  警告: PostgreSQL 60s 未就绪，服务启动可能失败"
   sleep 2
 done
+if [ "${EXTRAS:-0}" = "1" ]; then
+  echo "=== [extras] 启动 MinIO + 桶初始化（openforge-doc/openforge-drawing） ==="
+  docker compose -f "$ROOT/docker-compose.yml" --profile extras up -d minio minio-init
+  for i in $(seq 1 30); do
+    docker exec openforge-minio sh -c 'command -v mc >/dev/null && mc ready local >/dev/null 2>&1' 2>/dev/null && break
+    curl -sf -m 2 http://localhost:9000/minio/health/live >/dev/null 2>&1 && break
+    [ "$i" = 30 ] && echo "  警告: MinIO 60s 未就绪"
+    sleep 2
+  done
+fi
+# MinIO 对象存储连接参数（storage=minio 切换用；默认本机 extras MinIO + dev 凭据，
+# 与 docker-compose.yml minio 服务一致；生产走 .env 见 docker-compose.prod.yml x-java-env）
+export OPENFORGE_DOC_MINIO_ENDPOINT="${OPENFORGE_DOC_MINIO_ENDPOINT:-http://localhost:9000}"
+export OPENFORGE_DOC_MINIO_ACCESS_KEY="${OPENFORGE_DOC_MINIO_ACCESS_KEY:-openforge}"
+export OPENFORGE_DOC_MINIO_SECRET_KEY="${OPENFORGE_DOC_MINIO_SECRET_KEY:-openforge123}"
+export OPENFORGE_DRAWING_MINIO_ENDPOINT="${OPENFORGE_DRAWING_MINIO_ENDPOINT:-http://localhost:9000}"
+export OPENFORGE_DRAWING_MINIO_ACCESS_KEY="${OPENFORGE_DRAWING_MINIO_ACCESS_KEY:-openforge}"
+export OPENFORGE_DRAWING_MINIO_SECRET_KEY="${OPENFORGE_DRAWING_MINIO_SECRET_KEY:-openforge123}"
 
 # F1 尾：Nacos 服务发现（可选，NACOS=1 启用）——A4 模块注册表的演进实现，
 # 开启后服务注册到 Nacos（模块路由/启停语义仍由 sys_module 注册表承载）
