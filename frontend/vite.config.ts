@@ -21,7 +21,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        // 默认本地网关(8080)；e2e 侧端口栈用 VITE_API_PROXY 覆盖（playwright.config 注入）
+        target: process.env.VITE_API_PROXY || 'http://localhost:8080',
         changeOrigin: true,
       },
     },

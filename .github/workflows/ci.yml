@@ -90,6 +90,9 @@ jobs:
           PROFILE: mono
           CDS: '0'            # 跳过 AppCDS 训练跑（省一次全量 JVM 启动；本地性能优化与 CI 无关）
           START_PARALLEL: '1' # 2 核 runner 串行启动更稳（mono→gateway 本就只有两步）
+          # dev 默认 2 连接是单人开发画像；CI 单 mono 扛 smoke+authz+e2e 全链路，
+          # 池耗尽会放大「事务内回环 startInstance」的 30s 超时窗口（判停观察 #138）→ 8 连接
+          HIKARI_MAX_POOL: '8'
       - name: Wait for gateway (健康等待兜底；dev-up 的 90s 单服务等待在冷 runner 可能不够)
         run: |
           for i in $(seq 1 60); do
@@ -101,6 +104,35 @@ jobs:
         run: ./scripts/smoke.sh
       - name: Authz probe (21 断言：越权/租户隔离/伪头剥除)
         run: ./scripts/authz-probe.sh
+      - name: Seed e2e fixtures（admin 免首登强改密 + E2E 分类；issue #144）
+        run: |
+          docker exec openforge-pg psql -U openforge -d openforge -v ON_ERROR_STOP=1 \
+            -c "UPDATE sys_user SET first_login_change=0 WHERE username='admin';" \
+            -c "INSERT INTO part_category (category_code,category_name,path,tenant_id,sort_order)
+                VALUES ('E2E-CAT','E2E分类','/e2e/',0,-999)
+                ON CONFLICT (category_code) DO NOTHING;"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend deps + Playwright chromium
+        working-directory: frontend
+        run: |
+          npm ci || npm install
+          npx playwright install --with-deps chromium
+      - name: Contract e2e (4 骨架路径：登录/物料取号/ECR 审批闭环/回收站往返)
+        working-directory: frontend
+        run: npx playwright test
+      - name: Upload e2e artifacts (截图/trace/报告)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
       - name: Dump service logs
         if: failure()
         run: |
