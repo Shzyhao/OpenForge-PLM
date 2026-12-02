@@ -72,7 +72,9 @@ test('骨架3：发起 ECR → 我的待办审批 → 闭环', async ({ page }) 
   const submitResp = page.waitForResponse(
     (r) => r.url().includes('/changes/requests') && r.request().method() === 'POST')
   await page.getByRole('button', { name: '提交评审' }).click()
-  await submitResp
+  const created = await submitResp
+  // 非 2xx 时（如 mono 池耗尽致事务内回环 30s 超时回滚）在此给出明确失败点而非 Modal 未关
+  expect(created.status(), `ECR 创建应成功: ${await created.text()}`).toBe(200)
   await expect(page.getByLabel('变更标题')).toBeHidden({ timeout: 30_000 })   // 弹窗关闭=提交流程收尾
   // 创建即启动审批流——先 API 轮询到新任务，再进待办页（页面仅挂载时 load 一次）
   let newTaskId = 0

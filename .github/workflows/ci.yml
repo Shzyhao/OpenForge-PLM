@@ -90,6 +90,9 @@ jobs:
           PROFILE: mono
           CDS: '0'            # 跳过 AppCDS 训练跑（省一次全量 JVM 启动；本地性能优化与 CI 无关）
           START_PARALLEL: '1' # 2 核 runner 串行启动更稳（mono→gateway 本就只有两步）
+          # dev 默认 2 连接是单人开发画像；CI 单 mono 扛 smoke+authz+e2e 全链路，
+          # 池耗尽会放大「事务内回环 startInstance」的 30s 超时窗口（判停观察 #138）→ 8 连接
+          HIKARI_MAX_POOL: '8'
       - name: Wait for gateway (健康等待兜底；dev-up 的 90s 单服务等待在冷 runner 可能不够)
         run: |
           for i in $(seq 1 60); do
