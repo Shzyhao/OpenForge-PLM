@@ -64,6 +64,19 @@
   本机连不上 Docker 只认 CI。
 - 断言失败先看 surefire 报告实值再改断言——多次「失败」其实是测试构造错，不是实现问题。
 - 验证一律全仓 reactor：单模块 `-pl` 会吃 .m2 旧 common jar（须 `-am`，两次实锤）。
+- **Playwright e2e（frontend/e2e/，CI stack-smoke 回归）**：
+  - antd Select 用 `dispatchEvent('mousedown')` 开下拉、点
+    `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option`
+    （`getByRole('option')` 命中的是屏外 aria 隐藏列表；虚拟滚动只渲染中段，种子数据用
+    `sort_order=-999` 保首位可见）；Select 元素 actionability 判定不稳定，禁用裸 click。
+  - 图标按钮的 accessible name 带 icon 前缀（"undo 恢复"/"check 通过"）——正则只锚尾部；
+    两字按钮插空格（登 录/确 定）；antd `Modal.info` 确认按钮默认「知道了」非「确定」。
+  - 时序：click 后立即 `goto` 会中止在途请求——用 `waitForResponse(method+url)` 等落库再导航；
+    任务类断言按「提交前基线 + 新 id」锚定（retries 重试会残留旧数据，不能按位置定位）。
+  - ECR 审批闭环的列表状态走**详情惰性回流**（判停 #139）——审批后列表停在「评审中」是正常
+    语义，断言必须先打开行内标题链接触发回流。
+  - 全新库类缺陷（"陈库绿新库挂"）九成是种子链缺口——两批四连实纱（sys_tenant/等）；
+    本地用侧端口 + `PG_DB` 指新库仿真，分钟级定位。
 
 ## 六、环境与构建纪律
 

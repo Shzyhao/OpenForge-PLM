@@ -8,12 +8,23 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.40.0**（流程工具化，零生产代码变更：CI 起栈冒烟门 stack-smoke + verify-all/release/check-syncpoints/handoff-snapshot 四脚本 + 开发约定入册 + issues #138~#146；PR #147 merge e15da1b，tag+Release+回灌全链走 `scripts/release.sh`——**本版起发版走脚本六步**） |
-| dev 最新 | 与 main 同步（v1.40.0 回灌 e15da1b）；**无在途提交** |
+| dev 最新 | **领先 main 一个 e2e 批**（9d98a34→77e233e→池修复，CI 全绿待发版）：Playwright 契约层四骨架路径进 CI stack-smoke（登录/物料取号/ECR 审批闭环/回收站往返，CI 实跑 17.3s，失败 artifact 落盘）；**附带真 P1 修复 V37**——V2 种子从未绑 admin→ADMINS，新装审批人看不到待办（ SUPER 短路掩盖+陈库手工绑定掩盖）；CI 起栈 HIKARI_MAX_POOL=8（池耗尽放大 #138 事务内回环超时窗口）。**#144 已关闭** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
 
-## 2026-11-30 流程工具化批（dev 待发版 · CI 全绿 b3b13f7）
+## 2026-12-02 契约层 e2e 批（dev 待发版 · CI 全绿；#144 已关闭）
+
+Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往返）进 CI stack-smoke job，补"前端拼装层"机器回归（2026-11-24 审查 10 项高严重度契约缺陷的盲区类型）。细节与实纱：frontend/e2e/skeleton.e2e.ts、`docs/OpenForge-开发约定.md`。
+
+1. **附带真 P1 修复 V37__admin_role_binding.sql**：V2 种子只建角色未绑 admin，新装 admin roles()=[] → myTasks 候选匹配落空 → 审批人看不到待办（审批流对新装不可用）；SUPER 短路掩盖管理面、陈库手工绑定行掩盖缺陷。幂等迁移，存量库零影响，顺带补齐三处同族空角色消费缺口。
+2. **CI 池参数**：stack-smoke 起栈 HIKARI_MAX_POOL=8——dev 默认 2（单人画像）在 CI 单 mono 扛 smoke+authz+e2e 时放大事务内回环 30s 超时窗口（#138 观察项的首个真实触发记录；根修仍是 outbox 化命令，维持判停）。
+3. **本地仿真法**：侧端口（mono:8091/gateway:18080）+ PG_DB 指新库 + 环境变量种子——全新库类缺陷分钟级定位，比 CI 迭代快 20 倍。
+4. debug-coder 审查 P1×2/P2×2/P3×1 全处置。
+
+发版提醒：本批含 V37 产品修复（非纯工具批），建议随下一功能批或单独 v1.41.0 发版（release.sh 六步）。
+
+## 2026-11-30 流程工具化批（已随 v1.40.0 发版 · PR #147）
 
 用户批准的流程优化全量落地（细节与实纱见 docs/OpenForge-开发约定.md 与仓库 Issues）：
 
