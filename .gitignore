@@ -61,3 +61,7 @@ data/
 
 # 备份产物（backup.sh）
 backups/
+
+# 验证日志（verify-all.sh）
+logs/
+.release-merge-sha

@@ -64,3 +64,47 @@ jobs:
         run: pip install -r requirements-dev.txt   # 含测试依赖（生产镜像只装 requirements.txt）
       - name: Test
         run: python -m pytest -q
+
+  # 起栈冒烟合并门（工程约定 #8 工具化，v1.38.0 P0 回归教训：编译/单测不起栈，
+  # module-routes duplicate operation 致网关所有形态起不来 CI 全绿照合）。
+  # 形态：dev-up PROFILE=mono（mono:8090 + gateway:8080 两个宿主 JVM + dev compose PG）——
+  # 与本地发版验证同形态（smoke/authz-probe 的 localhost:8080 与 docker exec openforge-pg 前提均成立）。
+  stack-smoke:
+    name: Stack Smoke (mono)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Ensure python alias (smoke/probe 脚本用 python)
+        run: |
+          command -v python >/dev/null || sudo ln -sf "$(command -v python3)" /usr/local/bin/python
+          python --version
+      - name: Start stack (dev mono form)
+        run: ./scripts/dev-up.sh
+        env:
+          PROFILE: mono
+          CDS: '0'            # 跳过 AppCDS 训练跑（省一次全量 JVM 启动；本地性能优化与 CI 无关）
+          START_PARALLEL: '1' # 2 核 runner 串行启动更稳（mono→gateway 本就只有两步）
+      - name: Wait for gateway (健康等待兜底；dev-up 的 90s 单服务等待在冷 runner 可能不够)
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf -m 3 http://localhost:8080/actuator/health 2>/dev/null | grep -q '"UP"' && { echo "gateway UP (${i})"; exit 0; }
+            sleep 3
+          done
+          echo "gateway 180s 未就绪"; tail -n 120 /tmp/openforge-gateway.log /tmp/openforge-mono.log || true; exit 1
+      - name: Smoke (35 断言：网关链路 + 10 业务域 + 编排器/触发/死信/链/审计 + 图纸)
+        run: ./scripts/smoke.sh
+      - name: Authz probe (21 断言：越权/租户隔离/伪头剥除)
+        run: ./scripts/authz-probe.sh
+      - name: Dump service logs
+        if: failure()
+        run: |
+          for f in /tmp/openforge-*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f (tail 200) ====="; tail -n 200 "$f"
+          done

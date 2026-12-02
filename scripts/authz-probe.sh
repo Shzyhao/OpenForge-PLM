@@ -27,6 +27,12 @@ resp() { local m=$1 p=$2 t=$3; shift 3
   curl -s -m 8 -X "$m" "$GW$p" -H "Authorization: Bearer $t" -H "Content-Type: application/json" "$@" 2>/dev/null; }
 
 echo "=== [1/7] 探针用户就绪（租户1 SUPER/无角色 + 租户0 活靶标）==="
+# 租户 1 主档自造（2026-11-30 CI 全新库实纱：V22 只建表无种子，v1.35 登录租户校验
+# 对 sys_tenant 无行的租户恒拒——admin 是平台租户 0 不校验，smoke 全绿而探针租户 1 登录全挂）
+$PSQL -c "INSERT INTO sys_tenant (id,tenant_code,tenant_name,enabled)
+          SELECT 1,'probe-t1','探针租户1',1
+          WHERE NOT EXISTS (SELECT 1 FROM sys_tenant WHERE id=1 OR tenant_code='probe-t1');" >/dev/null
+$PSQL -c "UPDATE sys_tenant SET enabled=1 WHERE id=1;" >/dev/null
 $PSQL -c "INSERT INTO sys_user (username,password_hash,display_name,user_type,status,tenant_id,first_login_change)
           SELECT 'probe_t2s',password_hash,'probe','SUPER','ACTIVE',1,0 FROM sys_user
           WHERE username='admin' AND NOT EXISTS (SELECT 1 FROM sys_user WHERE username='probe_t2s');" >/dev/null
@@ -48,7 +54,13 @@ AT=$(login admin); T2S=$(login probe_t2s); T2P=$(login probe_t2p)
 [ -n "$AT" ] && [ -n "$T2S" ] && [ -n "$T2P" ] && echo "  三令牌就绪" || { echo "  登录失败，退出"; exit 1; }
 
 echo "=== [3/7] 靶标制造（租户0）==="
-CATID=$($PSQL -c "SELECT id FROM part_category ORDER BY id LIMIT 1"); [ -z "$CATID" ] && CATID=1
+# 分类靶标自造（2026-11-30 CI 全新库第二实纱：material 迁移零种子，part_category 空表——
+# 原取 LIMIT 1 回退 1 必败；本地陈库有历史分类从未暴露。编号规则出厂种子在 auth V5/V8/V9/V11/V13/V29，无此缺口）
+CATID=$($PSQL -c "INSERT INTO part_category (category_code,category_name,path,tenant_id)
+                  VALUES ('PROBE-CAT','探针分类','/probe/',0)
+                  ON CONFLICT (category_code) DO UPDATE SET category_name=EXCLUDED.category_name
+                  RETURNING id;" | grep -oE '^[0-9]+' | head -1)   # psql 会追加 INSERT 0 1 命令标签行，只取纯数字行
+[ -n "$CATID" ] || { echo "  分类靶标制造失败"; exit 1; }
 VID=$(resp POST /api/v1/parts "$AT" -d "{\"name\":\"PROBE-VICTIM-$(date +%s)\",\"type\":\"RAW\",\"categoryId\":$CATID}" \
   | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null)
 VDW=$(resp POST /api/v1/drawings "$AT" -d "{\"title\":\"PROBE-VICTIM-DWG-$(date +%s)\"}" \
@@ -96,8 +108,13 @@ else
   bad "通知靶标植入失败"
 fi
 # 内部摄取接口：网关不路由（ingress 剥内部令牌后不可达）；直连 auth 错误令牌 401
+# 直连地址自动探测（2026-11-30 审查：mono 形态 8081 无监听 → curl 静默空响应 → NOCODE 恒"通过"，21 断言暗中变 20）
 iso "内部通知接口网关不暴露" "$(resp POST /api/v1/internal/notifications "$AT" -d '{"eventType":"task.created","payload":{}}')"
-R=$(curl -s -m 5 -X POST "${DIRECT_AUTH:-http://localhost:8081}/api/v1/internal/notifications"   -H "Content-Type: application/json" -H "X-Internal-Token: wrong-probe-token"   -d '{"eventType":"task.created","payload":{}}' 2>/dev/null)
+if [ -z "${DIRECT_AUTH:-}" ]; then
+  DIRECT_AUTH=http://localhost:8081
+  curl -s -m 1 http://localhost:8081/actuator/health 2>/dev/null | grep -q UP || DIRECT_AUTH=http://localhost:8090   # mono 形态 internal 面在 8090
+fi
+R=$(curl -s -m 5 -X POST "$DIRECT_AUTH/api/v1/internal/notifications"   -H "Content-Type: application/json" -H "X-Internal-Token: wrong-probe-token"   -d '{"eventType":"task.created","payload":{}}' 2>/dev/null)
 c=$(echo "$R" | codeof); [ "$c" != "0" ] && ok "内部接口错误令牌被拒($c)" || bad "内部接口错误令牌放行（P0）"
 
 echo "=== [7/7] v1.23 回收站越权 ===="
@@ -119,6 +136,10 @@ echo "=== 收尾：清理探针数据 ==="
 [ -n "$VDW" ] && resp DELETE /api/v1/drawings/$VDW "$AT" >/dev/null
 $PSQL -c "DELETE FROM notify_message WHERE user_id=$VUID OR title='PROBE-NOTIFY';" >/dev/null
 $PSQL -c "DELETE FROM sys_user WHERE username IN ('probe_t2s','probe_t2p','probe_victim');" >/dev/null && echo "  探针用户已清（靶标 part/drawing 软删、通知靶标硬删）"
+# 分类靶标回收：先硬删探针 part 行（API 删除是软删，行仍持外键；RP 只软删未 purge 同理），再删分类
+[ -n "$VID" ] && $PSQL -c "DELETE FROM part WHERE id=$VID;" >/dev/null
+[ -n "$RP" ] && $PSQL -c "DELETE FROM part WHERE id=$RP;" >/dev/null
+$PSQL -c "DELETE FROM part_category WHERE category_code='PROBE-CAT';" >/dev/null
 
 echo ""
 echo "=== 探针结果: PASS=$PASS SUSPECT=$SUSPECT ==="

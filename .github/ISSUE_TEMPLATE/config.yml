@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 贡献指南
+    url: https://github.com/Shzyhao/OpenForge/blob/main/CONTRIBUTING.md
+    about: 分支模型 / PR 验收标准 / 提交信息规范
