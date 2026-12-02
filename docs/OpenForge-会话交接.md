@@ -1,14 +1,14 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-01（v1.39.0 已发版；dev 领先 main 一个工具批待发版）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-02（v1.40.0 已发版 · PR #147）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.39.0**（tag + GitHub Release；审查遗留全量修复约 60 项 + 独立审查收口 + **v1.38.0 P0 回归修复**——v1.38.0 含网关启动失败回归，生产请用 v1.39.0+，勿用 v1.38.0 镜像） |
-| dev 最新 | **领先 main 一个流程工具批**（568b20e→b3b13f7 五提交，CI 全绿待发版）：CI 起栈冒烟门 stack-smoke（dev-up mono 形态跑 smoke 35+authz 21）、verify-all/release/check-syncpoints/handoff-snapshot 四脚本、开发约定入册、判停/观察项 issue 化（#138~#146）；起栈门首跑连抓三个全新库探针假设缺陷（sys_tenant 无种子/part_category 零种子/psql RETURNING 标签行）已修 |
+| 最新发布版 | **v1.40.0**（流程工具化，零生产代码变更：CI 起栈冒烟门 stack-smoke + verify-all/release/check-syncpoints/handoff-snapshot 四脚本 + 开发约定入册 + issues #138~#146；PR #147 merge e15da1b，tag+Release+回灌全链走 `scripts/release.sh`——**本版起发版走脚本六步**） |
+| dev 最新 | 与 main 同步（v1.40.0 回灌 e15da1b）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
