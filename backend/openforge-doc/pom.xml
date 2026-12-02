@@ -65,22 +65,8 @@
             <artifactId>minio</artifactId>
             <version>8.5.7</version>
         </dependency>
-        <!-- MinIO 真实容器集成测试（CI；本机无 Docker 自动跳过） -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-testcontainers</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>minio</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
+        <!-- MinIO 真实容器集成测试（v1.42 起外部端点直连模式：直连 extras 的 MinIO，无需 Testcontainers；
+             门控 OPENFORGE_MINIO_IT=1 + 端点健康可达，本机无 MinIO 自动跳过） -->
     </dependencies>
 
     <build>

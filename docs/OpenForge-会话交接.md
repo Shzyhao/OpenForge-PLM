@@ -1,19 +1,19 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-02（v1.40.0 已发版 · PR #147）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-02（v1.41.0 已发版 · PR #148）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.40.0**（流程工具化，零生产代码变更：CI 起栈冒烟门 stack-smoke + verify-all/release/check-syncpoints/handoff-snapshot 四脚本 + 开发约定入册 + issues #138~#146；PR #147 merge e15da1b，tag+Release+回灌全链走 `scripts/release.sh`——**本版起发版走脚本六步**） |
-| dev 最新 | **领先 main 一个 e2e 批**（9d98a34→77e233e→池修复，CI 全绿待发版）：Playwright 契约层四骨架路径进 CI stack-smoke（登录/物料取号/ECR 审批闭环/回收站往返，CI 实跑 17.3s，失败 artifact 落盘）；**附带真 P1 修复 V37**——V2 种子从未绑 admin→ADMINS，新装审批人看不到待办（ SUPER 短路掩盖+陈库手工绑定掩盖）；CI 起栈 HIKARI_MAX_POOL=8（池耗尽放大 #138 事务内回环超时窗口）。**#144 已关闭** |
+| 最新发布版 | **v1.41.0**（契约层 e2e + 审批修复：Playwright 四骨架路径进 CI stack-smoke（登录/物料取号/ECR 审批闭环/回收站往返，CI 实跑 17.3s，失败 artifact 落盘）；**⚠ V37 修复重要产品缺陷**——V2 种子从未绑定 admin→ADMINS，全新安装审批人看不到任何待办（SUPER 短路+陈库手工绑定双掩盖），幂等迁移存量库零影响；CI 起栈 HIKARI_MAX_POOL=8（#138 首个真实触发记录已入 issue）。PR #148 merge b10acd4，release.sh 六步发版） |
+| dev 最新 | 与 main 同步（v1.41.0 回灌 b10acd4）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
 
-## 2026-12-02 契约层 e2e 批（dev 待发版 · CI 全绿；#144 已关闭）
+## 2026-12-02 契约层 e2e 批（已随 v1.41.0 发版 · PR #148；#144 已关闭）
 
 Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往返）进 CI stack-smoke job，补"前端拼装层"机器回归（2026-11-24 审查 10 项高严重度契约缺陷的盲区类型）。细节与实纱：frontend/e2e/skeleton.e2e.ts、`docs/OpenForge-开发约定.md`。
 
@@ -22,7 +22,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 3. **本地仿真法**：侧端口（mono:8091/gateway:18080）+ PG_DB 指新库 + 环境变量种子——全新库类缺陷分钟级定位，比 CI 迭代快 20 倍。
 4. debug-coder 审查 P1×2/P2×2/P3×1 全处置。
 
-发版提醒：本批含 V37 产品修复（非纯工具批），建议随下一功能批或单独 v1.41.0 发版（release.sh 六步）。
+发版提醒：本批已随 **v1.41.0** 发版（PR #148，merge b10acd4）。
 
 ## 2026-11-30 流程工具化批（已随 v1.40.0 发版 · PR #147）
 
@@ -191,12 +191,22 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 5. **性能知识制度化**：画像文档 §5 自检清单（设计期四问/实现期/合并门）→ PR 模板强制勾选 → MAS 验证器 V2+ → CONTRIBUTING 合并门
 6. **流程可视化设计器**：自研 SVG 画布（零依赖）——bpmn-js 评估后否决（引擎为自有 JSON 非 BPMN 2.0，XML 双向映射层是纯开销 + bpmn.io 水印条款）；条件出口由 rules[].to 渲染（expr 标注），edges 仅存 START/APPROVAL 顺序流，部署前规范化剥离死边；节点 x/y 随定义 JSON 原样存储（引擎忽略未知字段，集成测试钉住契约）
 
-## 下一步（按优先级）
+## 下一步（按优先级，2026-12-02 重建——旧清单中已交付/已判停项全部清出，划出项备查见文末）
 
-1. **v1.25.0 已发版**（PR #122 → main + tag + Release + 回灌）。v1.24 后待办 12 项一次清完：flaky 回路修复、outbox P3 重启（消费组≥3 触发，EVENT_SCHEMA_VERSION 轻量）、通知渠道分发（notify.created→连接器订阅即站外渠道）、回收站三域（knowledge/change/project，metadata 判停）、图纸审签接流程（flag 门控拉模型）、AI 多模型分流、链单步重放（断点续跑判停）、MinIO 切换就绪（真实容器测试 OPENFORGE_MINIO_IT=1 门控——CI 匿名拉镜像限流）、vitest 10→14。近期候选：metadata 动态表回收站（需独立设计）、MinIO 生产灰度（extras profile 接线演练）、通知渠道连接器模板预置、断点续跑（若链规模超 5 步重启）、CADConverter、新内置连接器类型（需场景输入）上批候选六项全交付：回收站彻底删除（StorageClient.delete 文件 GC，MinIO 同签名承接）+BOM/文档域接入、订阅通知（notify_subscription 五发布事件）、保留期清理（NotifyRetentionJob 90d 只清已读）、前端 vitest 基线 10 用例入 CI、prod compose rocketmq profile。**发版窗口遭遇 CI 环境漂移三连**（距上发版近两月）：temurin 21.0.13 attach 收紧（Mockito byte-buddy 自附加被拒→surefire -XX:+EnableDynamicAgentLoading）、jsdom 30 需 Node 22+（降 25）、surefire 类序 Linux/Windows 不同（通知测试跨类污染→@AfterEach 自清理+增量断言）。近期候选：MinIO 切换（文件 GC 已留接口）、R14 全页面四态逐批补 vitest、通知渠道扩展（邮件/webhook 复用通知类连接器）、断点续跑/单步重放、审签接流程引擎、CADConverter 转换预览、新内置连接器类型、多模型分流、规模化基建随规模信号
-2. **单进程 mono 模式**：**刀 1（骨架）已实施并全栈实测（PROFILE=mono）**——mono 224MB + gateway 181MB = **405MB RSS（-78%）**、网关链路冒烟 8/8 域等价，方案与数据见 docs/OpenForge-mono单进程设计.md；**刀 2 评估完成不实施**（回环均有缓存/低频，直调化收益≈零、侵入风险不成比例，见 PR 表与 mono 设计 §3.2）；H2 文件库 dev 模式维持 §8.3 备选不动
-3. **连接器与行业模板包**：需外部场景输入
-4. **Milvus/Neo4j/ES**：架构文档路线项，随规模引入
+**信号驱动组（未触发不开工，判据见对应 issue/部署约束 §2/§4）**：
+1. **MinIO 真容器端到端验证**——接线与双域 IT 已就绪（v1.42：compose 全量透传 MINIO 连接 env、IT 改外部端点直连模式），**阻塞于当前网络 Docker Hub 系镜像拉取全面 denied**；镜像可用后在 `backend/` 目录按部署约束 §2 一键补验（`EXTRAS=1` + `OPENFORGE_MINIO_IT=1 mvn -pl openforge-doc,openforge-drawing -am test -Dtest='*MinioStorageTest' -Dsurefire.failIfNoSpecifiedTests=false`）
+2. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
+3. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
+4. **#138 mono 事务内回环根修（命令消息 outbox 化）**——Hikari pending 告警或流程启动超时工单触发；CI 侧已以 `HIKARI_MAX_POOL=8` 缓解（v1.41 首个真实触发记录见 issue）
+5. **规模化议题**——多租户数据量增长后的分区/归档、多消费组扩容（随规模信号）
+
+**可自主开工的工程候选（按价值排序）**：
+- Playwright e2e 扩面：四骨架 → 审批委托/通知中心/集成编排器等高频页（每批 +1~2 路径，#144 模式复制）
+- 契约层回归扩面：页面 vitest 的 mock 响应形状 → 与真栈响应对齐校验（契约缺陷第二道防线）
+
+**已完结（从旧清单划出）**：mono 刀 2 评估完成不实施（回环均有缓存/低频，直调化收益≈零，见 mono 设计 §3.2）· 连接器与行业模板包 = #145 门控（需外部场景输入）· Milvus/Neo4j/ES = 随规模引入
+
+**近期已完成（旧清单划出备查）**：站内通知/审批委托/回收站（v1.23）· 订阅通知/保留期/vitest 基线/rocketmq profile（v1.24）· 动态对象回收站/渠道模板预置/健壮性专项（v1.26）· 通知渠道全家桶 SMTP/钉钉/飞书/WEBHOOK（v1.22）· 审签接流程/多模型分流（v1.25）· R14 全页 vitest（v1.29）· MinIO 灰度就绪件（v1.26）· 流程工具化四脚本+起栈冒烟门（v1.40）· 契约层 e2e 四骨架（v1.41）
 
 ### v1.11.0 冒烟证据快照（2026-09-05）
 
