@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"list": [{"id": 1, "tenantId": 0, "userId": 1, "eventType": "task.created", "bizType": "ECR", "bizId": 1, "title": "待办审批：变更评审", "content": "流程实例 #1（ECR#1） 等待审批", "readFlag": 0, "createdAt": "2026-12-03T18:16:24.490092"}], "total": 1, "page": 1, "pageSize": 5}}

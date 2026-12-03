@@ -104,13 +104,20 @@ jobs:
         run: ./scripts/smoke.sh
       - name: Authz probe (21 断言：越权/租户隔离/伪头剥除)
         run: ./scripts/authz-probe.sh
-      - name: Seed e2e fixtures（admin 免首登强改密 + E2E 分类；issue #144）
+      - name: Seed e2e fixtures（admin 免首登强改密 + E2E 分类 + 委托代理用户；issue #144/#150）
         run: |
           docker exec openforge-pg psql -U openforge -d openforge -v ON_ERROR_STOP=1 \
             -c "UPDATE sys_user SET first_login_change=0 WHERE username='admin';" \
             -c "INSERT INTO part_category (category_code,category_name,path,tenant_id,sort_order)
                 VALUES ('E2E-CAT','E2E分类','/e2e/',0,-999)
-                ON CONFLICT (category_code) DO NOTHING;"
+                ON CONFLICT (category_code) DO NOTHING;" \
+            -c "INSERT INTO sys_user (username,password_hash,password_updated_at,display_name,user_type,status,tenant_id,first_login_change)
+                SELECT 'e2e-agent',password_hash,password_updated_at,'E2E代理','NORMAL','ACTIVE',0,0 FROM sys_user
+                WHERE username='admin' AND NOT EXISTS (SELECT 1 FROM sys_user WHERE username='e2e-agent');" \
+            -c "INSERT INTO sys_user_role (user_id,role_id)
+                SELECT u.id,r.id FROM sys_user u,sys_role r
+                WHERE u.username='e2e-agent' AND r.role_code='ENGINEER'
+                  AND NOT EXISTS (SELECT 1 FROM sys_user_role x WHERE x.user_id=u.id AND x.role_id=r.id);"
       - uses: actions/setup-node@v4
         with:
           node-version: '20'

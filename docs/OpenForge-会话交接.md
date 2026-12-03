@@ -1,17 +1,26 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-02（v1.41.0 已发版 · PR #148）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-03（v1.42.0 已发版 · PR #149）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.41.0**（契约层 e2e + 审批修复：Playwright 四骨架路径进 CI stack-smoke（登录/物料取号/ECR 审批闭环/回收站往返，CI 实跑 17.3s，失败 artifact 落盘）；**⚠ V37 修复重要产品缺陷**——V2 种子从未绑定 admin→ADMINS，全新安装审批人看不到任何待办（SUPER 短路+陈库手工绑定双掩盖），幂等迁移存量库零影响；CI 起栈 HIKARI_MAX_POOL=8（#138 首个真实触发记录已入 issue）。PR #148 merge b10acd4，release.sh 六步发版） |
-| dev 最新 | 与 main 同步（v1.41.0 回灌 b10acd4）；**无在途提交** |
+| 最新发布版 | **v1.42.0**（MinIO 文件存储接线补齐：此前 compose/yml 全量缺 `OPENFORGE_*_MINIO_*` 连接参数、storage=minio 切了就起不来——本版全量透传（缺连接=启动 fail-fast）+ .env.example 样例 + dev-up `EXTRAS=1` 一键起 MinIO；**修复 prod minio-init 既有缺陷**（凭据未注入+裸 URL，生产自动建桶从未能工作）；双域 IT 改外部端点直连模式（补 drawing 域缺口）；真容器端到端验证**阻塞登记**——镜像拉取 denied，镜像可用后按部署约束 §2 一键补验。PR #149 merge 72836ec，release.sh 六步发版） |
+| dev 最新 | 与 main 同步（v1.42.0 回灌 72836ec）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-12-03 MinIO 接线补齐批（已随 v1.42.0 发版 · PR #149）
+
+「下一步」清单里唯一可自主推进项的落地。探底发现"灰度就绪"实为不可用（连接参数全缺）+ prod minio-init 既有缺陷（自动建桶从未能工作）。
+
+1. **接线补齐**：prod compose 透传六连接键（fail-fast 语义）+ .env.example 样例 + dev-up `EXTRAS=1` 实现（此前只有注释没有代码）。
+2. **双域 IT 外部端点直连**：`*MinioStorageTest` 改制（开关先短路→健康探测→自建桶回收），补 drawing 域缺口；Testcontainers 新版 Docker Desktop npipe 400 伪装层实纱绕行；doc pom Testcontainers 三件套退役。
+3. **阻塞登记**：真容器端到端验证待镜像恢复（部署约束 §2 一键补验命令已修正为可执行形态）。
+4. debug-coder 审查 P1×1/P2×3 + 顺带 prod minio-init 缺陷全处置。验证：全仓 verify 绿 + CI 四 job 全绿（rerun 过 Central 429 漂移）。
 
 ## 2026-12-02 契约层 e2e 批（已随 v1.41.0 发版 · PR #148；#144 已关闭）
 
