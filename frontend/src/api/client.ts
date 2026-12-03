@@ -73,7 +73,12 @@ async function safePayload<T>(res: Response): Promise<ApiResponse<T> | null> {
   let raw: string | null = null
   try {
     raw = await res.text()
-  } catch {
+  } catch (e) {
+    // 仅「读取超时/中止」上抛（调用方 .catch 转超时文案）；其余（非 JSON 体/异常响应对象）走 json 兜底
+    const name = (e as { name?: string })?.name
+    if (name === 'AbortError' || name === 'TimeoutError') {
+      throw e
+    }
     raw = null
   }
   if (raw == null && typeof res.json === 'function') {
@@ -128,8 +133,16 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   if (res.status === 401) {
     return rejectWith401<T>(res)
   }
-  const payload = await safePayload<T>(res)
+  // 响应体读取阶段超时（fetch 已 200，body 迟迟不回）——显式超时文案，勿落「服务异常（HTTP 200）」（审查 P3）
+  const payload = await safePayload<T>(res).catch((e: unknown) => {
+    const name = (e as { name?: string })?.name
+    if (name === 'AbortError' || name === 'TimeoutError') {
+      throw new ApiError(-1, '响应读取超时，请稍后重试')
+    }
+    throw e
+  })
   if (!payload) {
+    // body 读取异常上抛后经 .catch 转超时文案；纯非 JSON 体走原 STATUS_HINTS
     throw new ApiError(-1, STATUS_HINTS[res.status] ?? `服务异常（HTTP ${res.status}），请稍后重试`)
   }
   if (payload.code !== 0) {
