@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": [{"id": 1, "instanceId": 1, "nodeId": "review", "nodeName": "变更评审", "assigneeId": null, "candidateRole": "ADMINS", "action": null, "comment": null, "actedAt": null, "createdAt": "2026-12-03T18:16:24.448249", "delegatedFrom": null, "viaDelegation": null, "open": true}]}

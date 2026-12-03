@@ -67,3 +67,4 @@ logs/
 .release-merge-sha
 frontend/test-results/
 frontend/playwright-report/
+.contract-tmp/
