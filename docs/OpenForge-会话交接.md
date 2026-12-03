@@ -1,17 +1,26 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-03（v1.42.0 已发版 · PR #149）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-03（v1.43.0 已发版 · PR #150）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.42.0**（MinIO 文件存储接线补齐：此前 compose/yml 全量缺 `OPENFORGE_*_MINIO_*` 连接参数、storage=minio 切了就起不来——本版全量透传（缺连接=启动 fail-fast）+ .env.example 样例 + dev-up `EXTRAS=1` 一键起 MinIO；**修复 prod minio-init 既有缺陷**（凭据未注入+裸 URL，生产自动建桶从未能工作）；双域 IT 改外部端点直连模式（补 drawing 域缺口）；真容器端到端验证**阻塞登记**——镜像拉取 denied，镜像可用后按部署约束 §2 一键补验。PR #149 merge 72836ec，release.sh 六步发版） |
-| dev 最新 | 与 main 同步（v1.42.0 回灌 72836ec）；**无在途提交** |
+| 最新发布版 | **v1.43.0**（协作 e2e 扩面 + 契约层回归扩面：审批通知闭环与审批委托 CRUD 两条协作路径进 CI stack-smoke（CI 实跑 6/6=29.6s）；contract-snapshot.sh 真栈抓 6 端点响应样本入库 fixtures + contract.test.ts 断言页面关键字段 ⊆ 真栈形状——页面 mock 形状漂移防线。PR #150 merge e5d51a1，release.sh 六步发版） |
+| dev 最新 | 与 main 同步（v1.43.0 回灌 e5d51a1）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-12-03 协作 e2e + 契约快照批（已随 v1.43.0 发版 · PR #150）
+
+「下一步」工程候选两项落地：
+
+1. **e2e 扩面**（frontend/e2e/collaboration.e2e.ts）：骨架5 审批通知闭环（task.created 待办通知→办理→task.completed 进展通知→已读，通知行锚=流程实例 #id 防历史同名掩盖）；骨架6 审批委托 CRUD+跨用户语义钉住（**现状语义：candidate 任务不进委托收件箱，委托仅覆盖已领取任务**——对照任务+agent my-tasks API 空数组断言钉住，语义变更即翻红）。Seed 扩展 e2e-agent 用户（绑 ENGINEER、密码哈希含 password_updated_at）。
+2. **契约层回归扩面**：scripts/contract-snapshot.sh 真栈抓 6 端点响应入库 frontend/src/test/contract/*.json + contract.test.ts 断言页面关键字段 ⊆ 真栈形状（"页面 mock 自造形状 vs 真实形状"漂移防线；fixtures 形状变化先红→刷新快照→适配页面→入库）。
+3. debug-coder 审查 P1×1（委托语义断言恒真→对照任务重写）/P2×3/P3×5 全处置（撤销循环精确递减、agent 密码 EXPIRED 态修复、通知锚定、快照原子写+traceId 剥离、脚本执行位）。
+4. 验证：全仓 verify 绿 + CI 四 job 全绿（e2e 6/6=29.6s）+ 本地 openfresh 全新库仿真多轮。
 
 ## 2026-12-03 MinIO 接线补齐批（已随 v1.42.0 发版 · PR #149）
 
