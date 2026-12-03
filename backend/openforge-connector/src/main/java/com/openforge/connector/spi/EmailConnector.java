@@ -44,7 +44,9 @@ public class EmailConnector implements ConnectorSpi {
         }
         String secret = execution.credential() == null ? null : execution.credential().secret();
         try {
-            // 双保险：Runtime 已做 checkHost，此处保持独立防御（SPI 可被直接调用）
+            // 双保险：Runtime 已做 checkHost，此处保持独立防御（SPI 可被直接调用）。
+            // 注：JavaMail 无 DNS 解析注入扩展点（HTTP 的自定 resolver 不可复制）——解析到连接之间
+            // 存在 TOFU 窗口，属已知接受项（SMTP 非只读出站高危面，审查 P3 登记性质）
             egressGuard.checkHost(spec.host(), spec.port());
             JavaMailSenderImpl sender = senderOf(spec, secret);
             Map<String, Object> params = execution.params() == null ? Map.of() : execution.params();

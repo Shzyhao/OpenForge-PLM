@@ -81,9 +81,11 @@ public final class TriggerSpecs {
             if (cron.isEmpty()) {
                 throw new BizException(ErrorCode.CONN_SPEC_INVALID, "CRON 触发缺少 cron 表达式");
             }
-            if (cron.split("\\s+")[0].equals("*")) {
+            String secondsField = cron.split("\\s+")[0];
+            // 秒位实际命中数 = 60 即每秒风暴（覆盖 */1、*/01、0/1、0-59、0-59/1 等全部等价写法——审查 P3）
+            if (secondsHitCount(secondsField) >= 60) {
                 throw new BizException(ErrorCode.CONN_SPEC_INVALID,
-                        "CRON 秒位不允许裸 *（防每秒触发风暴），至少 */n 或固定秒: " + cron);
+                        "CRON 秒位命中 60 秒（每秒触发风暴），至少 */n（n≥2）或固定秒: " + cron);
             }
             try {
                 org.springframework.scheduling.support.CronExpression.parse(cron);
@@ -114,6 +116,40 @@ public final class TriggerSpecs {
         } catch (Exception e) {
             return TriggerConfig.none();
         }
+    }
+
+    /** 计算秒位字段的实际命中秒数（逗号分段支持区间步长、星号斜杠步长、单值；非法字段返回 -1 交由上层统一拒绝） */
+    private static int secondsHitCount(String field) {
+        java.util.Set<Integer> hits = new java.util.HashSet<>();
+        try {
+            for (String part : field.split(",")) {
+                int step = 1;
+                String range = part.trim();
+                int slash = range.indexOf('/');
+                if (slash >= 0) {
+                    step = Integer.parseInt(range.substring(slash + 1));
+                    range = range.substring(0, slash);
+                }
+                int lo = 0;
+                int hi = 59;
+                int dash = range.indexOf('-');
+                if (dash >= 0) {
+                    lo = Integer.parseInt(range.substring(0, dash));
+                    hi = Integer.parseInt(range.substring(dash + 1));
+                } else if (!range.equals("*")) {
+                    lo = hi = Integer.parseInt(range);
+                }
+                if (step <= 0 || lo < 0 || hi > 59 || lo > hi) {
+                    return -1;   // 非法秒位：交由 CronExpression.parse 统一按 BizException 拒绝
+                }
+                for (int v = lo; v <= hi; v += step) {
+                    hits.add(v);
+                }
+            }
+        } catch (NumberFormatException badNumber) {
+            return -1;   // 非数字秒位：同上统一拒绝
+        }
+        return hits.size();
     }
 
     @SuppressWarnings("unchecked")

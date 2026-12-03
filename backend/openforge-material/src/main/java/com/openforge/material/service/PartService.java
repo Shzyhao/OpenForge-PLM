@@ -196,17 +196,24 @@ public class PartService {
         StateMachine.requireTransition(StateMachine.PART, part.getLifecycleState(), target);
         // 流转前置状态条件更新（v1.31 P0-6）：并发流转/编辑只有一人成功——原整行 updateById
         // 带读时旧字段，可互相覆盖对方已提交的状态
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
         int moved = partMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Part>()
                 .eq(Part::getId, id)
                 .eq(Part::getLifecycleState, part.getLifecycleState())
                 .set(Part::getLifecycleState, target)
-                .set(Part::getUpdatedBy, operatorId));
+                .set(Part::getUpdatedAt, now)
+                // internal 变更执行路径 operatorId=null：条件 set 保留原操作者，不置空（审查 P3）
+                .set(operatorId != null, Part::getUpdatedBy, operatorId));
         if (moved == 0) {
             throw new BizException(ErrorCode.INVALID_STATE_TRANSITION,
                     "状态已并发变更，请刷新后重试: id=" + id);
         }
+        // 返回对象与库对齐（审查 P3：updated_at 旧值随 approve 快照序列化入库不一致）
         part.setLifecycleState(target);
-        part.setUpdatedBy(operatorId);
+        part.setUpdatedAt(now);
+        if (operatorId != null) {
+            part.setUpdatedBy(operatorId);
+        }
         if ("RELEASED".equals(target)) {
             publishReleased(part);
         }

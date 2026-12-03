@@ -139,7 +139,7 @@ public class ConnectorDefinitionService {
     }
 
     public PageResponse<ConnSummaryResponse> page(long page, long pageSize) {
-        Page<ConnDefinition> result = definitionMapper.selectPage(new Page<>(page, pageSize),
+        Page<ConnDefinition> result = definitionMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
                 new LambdaQueryWrapper<ConnDefinition>().orderByDesc(ConnDefinition::getId));
         return PageResponse.from(result, ConnSummaryResponse::from);
     }
@@ -257,7 +257,7 @@ public class ConnectorDefinitionService {
     /** 执行日志分页（已脱敏；日志表带 tenant_id，租户行级过滤自动生效）。 */
     public PageResponse<com.openforge.connector.dto.ExecLogResponse> execLogs(Long connId, long page, long pageSize) {
         requireDefinition(connId);
-        var result = execLogMapper.selectPage(new Page<>(page, pageSize),
+        var result = execLogMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
                 new LambdaQueryWrapper<com.openforge.connector.entity.ConnExecLog>()
                         .eq(com.openforge.connector.entity.ConnExecLog::getConnId, connId)
                         .orderByDesc(com.openforge.connector.entity.ConnExecLog::getId));
