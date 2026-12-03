@@ -10,7 +10,10 @@ import { fetchOrgTree, type OrgNode } from '../api/org'
 import { usePerm } from '../perm/PermContext'
 
 function randomPassword(): string {
-  return 'Of@' + Math.random().toString(36).slice(2, 10) + Math.floor(Math.random() * 90 + 10)
+  // crypto 安全随机（审查 P3：Math.random 可预测，初始密码属敏感凭据）
+  const bytes = new Uint32Array(4)
+  crypto.getRandomValues(bytes)
+  return 'Of@' + Array.from(bytes).map((n) => n.toString(36)).join('').slice(0, 12) + Math.floor((bytes[0] % 90) + 10)
 }
 
 function flattenOrgs(nodes: OrgNode[], depth = 0): { value: number; label: string }[] {

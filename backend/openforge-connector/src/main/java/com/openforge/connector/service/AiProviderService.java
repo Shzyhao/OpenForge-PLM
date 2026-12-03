@@ -107,7 +107,7 @@ public class AiProviderService {
     }
 
     public PageResponse<AiProviderResponse> page(long page, long pageSize) {
-        Page<AiProvider> result = providerMapper.selectPage(new Page<>(page, pageSize),
+        Page<AiProvider> result = providerMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
                 new LambdaQueryWrapper<AiProvider>()
                         .orderByAsc(AiProvider::getPriority)
                         .orderByAsc(AiProvider::getId));

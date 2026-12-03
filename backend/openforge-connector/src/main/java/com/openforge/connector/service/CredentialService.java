@@ -92,7 +92,7 @@ public class CredentialService {
     }
 
     public PageResponse<CredentialResponse> page(long page, long pageSize) {
-        Page<ConnCredential> result = credentialMapper.selectPage(new Page<>(page, pageSize),
+        Page<ConnCredential> result = credentialMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
                 new LambdaQueryWrapper<ConnCredential>().orderByDesc(ConnCredential::getId));
         return PageResponse.from(result, CredentialResponse::from);
     }
