@@ -16,4 +16,10 @@ public interface AiProviderMapper extends BaseMapper<AiProvider> {
             + "enabled, priority, tenant_id FROM ai_provider WHERE deleted = 0 AND id > #{cursor} "
             + "ORDER BY id LIMIT #{limit}")
     List<AiProvider> selectBatchForRotation(@Param("cursor") Long cursor, @Param("limit") int limit);
+
+    /** 同码软删行物理清理（#157：UNIQUE 不含 deleted，软删行挡住同码重建；凭据软删行含密文，物理删除合理） */
+    @org.apache.ibatis.annotations.Delete(
+            "DELETE FROM ai_provider WHERE tenant_id = #{tenantId} AND provider_code = #{code} AND deleted = 1")
+    int purgeDeletedByCode(@org.apache.ibatis.annotations.Param("tenantId") Long tenantId,
+                           @org.apache.ibatis.annotations.Param("code") String code);
 }

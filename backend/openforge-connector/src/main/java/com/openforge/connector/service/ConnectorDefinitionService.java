@@ -94,6 +94,11 @@ public class ConnectorDefinitionService {
         if (existed > 0) {
             throw new BizException(ErrorCode.CONN_CODE_EXISTS);
         }
+        // 同码软删行物理清理（#157：UNIQUE 不含 deleted，软删行挡住同码重建；该域无回收站恢复面）
+        int purged = definitionMapper.purgeDeletedByCode(TenantContext.getTenantId(), request.getConnCode());
+        if (purged > 0) {
+            log.info("已清理同码软删连接器 {} 条，允许同码重建: {}", purged, request.getConnCode());
+        }
         ConnDefinition def = new ConnDefinition();
         def.setConnCode(request.getConnCode());
         def.setConnName(request.getConnName());

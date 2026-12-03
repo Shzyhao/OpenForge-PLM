@@ -64,7 +64,10 @@ public class WorkflowController {
     }
 
     @GetMapping("/tasks/my")
-    @RequirePermission("workflow:view")
+    // 本人数据语义端点，不加权限注解（与通知/委托/act/feedback 同族先例）：返回引擎按
+    // currentUserId 过滤的待办（assignee/candidate/委托三通道），无越权读取面。
+    // v1.38 批量读门控曾误加 workflow:view——无角色代理人被 2004 挡在委托收件箱外，
+    // 委托闭环自 v1.38 起断链（v123-probe 实锤，#153）；本注解移除即修复（方案 a）。
     public ApiResponse<List<WorkflowTask>> myTasks(HttpServletRequest request) {
         return ApiResponse.ok(engine.myTasks(currentUserId(request)));
     }

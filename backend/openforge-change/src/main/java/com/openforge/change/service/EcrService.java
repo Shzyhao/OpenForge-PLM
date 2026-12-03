@@ -205,28 +205,51 @@ public class EcrService {
             if ("SUBMITTED".equals(ecr.getState())) {
                 boolean flowCompleted = "COMPLETED".equals(instance.state());
                 if (flowCompleted || "REJECTED".equals(instance.state())) {
-                    // CAS 抢占（v1.31 P0-5）：值不变条件更新，affected=0 说明并发回流者已在处理——
-                    // 本侧只读返回，防双 executeApply（第二次因物料已 FROZEN 报错后 FAILED 覆盖 APPLIED）。
-                    // 占位不改状态故幂等：抢占者中途失败后状态仍 SUBMITTED，下次 detail 可再回流。
+                    // 回流认领（#154 并发双执行修复，认领形状对齐 retryApply）：占位改真实执行态
+                    // applyState=APPLYING 且 WHERE 含 apply_state 条件——原值不变占位（set state=SUBMITTED）
+                    // 提交即释放行锁，并发双方 claimed 均 1，第二次 executeApply 因物料已 FROZEN 报错后
+                    // FAILED 覆盖 APPLIED 且 retryApply 恒失败。抢占者中断后走 APPLYING 悬挂恢复
+                    // （apply_started_at 超阈值可重新认领，与 retryApply 同阈值），下次 detail/retry 可再回流。
+                    java.time.LocalDateTime claimAt = java.time.LocalDateTime.now();
+                    java.time.LocalDateTime staleBefore = claimAt.minusMinutes(APPLYING_STALE_MINUTES);
+                    // 布尔压平为单层四或（等价：非执行中 / 执行中但已悬挂可重认领）——
+                    // 四层嵌套 lambda 会让 javac 泛型推断爆炸（「无法取消引用 int」实纱）
                     int claimed = mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChangeRequest>()
                             .eq(ChangeRequest::getId, ecr.getId())
                             .eq(ChangeRequest::getState, "SUBMITTED")
-                            .set(ChangeRequest::getState, "SUBMITTED"));
+                            .and(w -> w.isNull(ChangeRequest::getApplyState)
+                                    .or().ne(ChangeRequest::getApplyState, "APPLYING")
+                                    .or().isNull(ChangeRequest::getApplyStartedAt)
+                                    .or().lt(ChangeRequest::getApplyStartedAt, staleBefore))
+                            .set(ChangeRequest::getApplyState, "APPLYING")
+                            .set(ChangeRequest::getApplyStartedAt, claimAt));
                     if (claimed == 0) {
-                        return resp;
+                        return resp;   // 并发回流者已认领，本侧只读返回（防双 executeApply）
                     }
                 }
                 if (flowCompleted) {
                     ecr.setState("APPROVED");
                     if (!TYPE_GENERIC.equals(ecr.getChangeType())) {
-                        executeApply(ecr); // 审批回流即执行（D6 同步应用；含 updateById）
+                        executeApply(ecr); // 审批回流即执行（D6 同步应用；含 updateById，applyState 终态覆盖占位）
                     } else {
-                        mapper.updateById(ecr);
+                        // GENERIC 无执行体：终态与占位清理合并为一个精确更新（updateById 会把内存旧值写回）
+                        ecr.setState("APPROVED");
+                        mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChangeRequest>()
+                                .eq(ChangeRequest::getId, ecr.getId())
+                                .set(ChangeRequest::getState, "APPROVED")
+                                .set(ChangeRequest::getApplyState, null)
+                                .set(ChangeRequest::getApplyResult, null)
+                                .set(ChangeRequest::getApplyStartedAt, null));
                     }
                     emitClosed(ecr);
                 } else if ("REJECTED".equals(instance.state())) {
                     ecr.setState("REJECTED");
-                    mapper.updateById(ecr);
+                    mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChangeRequest>()
+                            .eq(ChangeRequest::getId, ecr.getId())
+                            .set(ChangeRequest::getState, "REJECTED")
+                            .set(ChangeRequest::getApplyState, null)
+                            .set(ChangeRequest::getApplyResult, null)
+                            .set(ChangeRequest::getApplyStartedAt, null));
                     emitClosed(ecr);
                 }
                 resp.setState(ecr.getState());

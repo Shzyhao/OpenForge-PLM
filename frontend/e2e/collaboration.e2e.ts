@@ -92,14 +92,21 @@ test('骨架5：发起变更 → 待办通知 → 办理 → 进展通知 → �
 test('骨架6：审批委托 CRUD 与跨用户待办语义', async ({ page }) => {
   await login(page)   // admin = 委托人
   await page.goto('/workflow/delegates')
+  // 计数锚「（我）」后缀（principal cell 因库而异：陈库 Admin（我）/新库 Administrator（我））；
+  // 只断言本轮建撤对称（count 回 baseline）——陈库历史规则不强制清零（运维层面处理）
+  const countRules = () => page.locator('tr')
+    .filter({ hasText: /E2E代理|用户 #\d+/ })
+    .filter({ hasText: '（我）' }).count()
+  // 等列表数据行渲染完成再采样（刚挂载时 rules fetch 未回，计数恒 0——实纱）
+  await page.locator('tr').filter({ hasText: '（我）' }).first()
+    .waitFor({ state: 'visible', timeout: 15_000 }).catch(() => { })
+  const beforeCount = await countRules()
   await page.getByRole('button', { name: '新建委托' }).click()
   // 被委托人：本地过滤下拉（label 含 username 与 #id）
   await page.getByLabel('被委托人').dispatchEvent('mousedown')
   await page.keyboard.type('E2E')   // label=「E2E代理 (#id)」不含 username——按 displayName 过滤
   const agentOption = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
     { hasText: 'E2E代理' })
-  // 下拉关闭前抓 agentId（label 形如「E2E代理 (#2)」）——行锚确定性依赖它
-  const agentId = (await agentOption.first().textContent().catch(() => ''))?.match(/#(\d+)/)?.[1] ?? ''
   await agentOption.first().click()
   // 生效期：今天起 7 天（RangePicker 双 input，fill+Enter）
   const fmt = (offsetDays: number) => {
@@ -121,17 +128,19 @@ test('骨架6：审批委托 CRUD 与跨用户待办语义', async ({ page }) =>
   expect(resp.status(), `委托规则创建应成功: ${await resp.text()}`).toBe(200)
   await expect(page.getByLabel('被委托人')).toBeHidden({ timeout: 30_000 })
 
-  // 确定性行锚：#agentId（下拉 option 抓取）叠加 principal 稳定列双 filter——
-  // 被委托人 cell 在 users 未加载窗口渲染「用户 #N」，displayName 锚会失配（实纱）
+  // 确定性行锚：被委托人 cell 双形态（users 加载后「E2E代理」/未加载窗口「用户 #N」）——
+  // 正则锚覆盖两形态叠加 principal 稳定列（实纱：陈库 users fetch 慢时 #agentId 锚失配）
+  // principal cell 文本因库而异（陈库 displayName=Admin → Admin（我）；新库=Administrator（我））——
+  // 锚用户无关的「（我）」后缀
   const ourRow = page.locator('tr')
-    .filter({ hasText: `#${agentId}` })
-    .filter({ hasText: 'Administrator（我）' })
+    .filter({ hasText: /E2E代理|用户 #\d+/ })
+    .filter({ hasText: '（我）' })
   await expect(ourRow.first()).toBeVisible({ timeout: 15_000 })
 
-  // 跨用户语义（现状钉住，审查 P1）：先造一条「在办的 ADMINS 候选任务」作对照——
-  // candidate 任务（无 assignee）不进委托收件箱（委托仅覆盖已领取任务），agent 的 my-tasks
-  // 应为空数组。语义若改为 candidate 并入/规则未生效/agent 被拒，此处皆翻红。
-  // 空态 UI 断言（暂无待办任务）在无对照任务时恒真，不单独作为语义证据。
+  // 跨用户语义（现状钉住，审查 P1）：造一条「在办的 ADMINS 候选任务」作对照——
+  // candidate 任务（无 assignee）不进委托收件箱（委托仅覆盖已领取任务）。
+  // 断言锚定对照任务的 instanceId（陈库可能有其他 admin 在办任务被正确并入，不能断言全空——
+  // 语义若改为 candidate 并入/规则未生效/agent 被拒，此处翻红）。
   await page.evaluate(() => localStorage.clear())
   await login(page)
   await page.goto('/change')
@@ -143,6 +152,16 @@ test('骨架6：审批委托 CRUD 与跨用户待办语义', async ({ page }) =>
   const ctrl = await ctrlResp
   expect(ctrl.status(), '对照任务创建应成功').toBe(200)
   await expect(page.getByLabel('变更标题')).toBeHidden({ timeout: 30_000 })
+  const adminToken = await page.evaluate(() => localStorage.getItem('openforge_token'))
+  let ctrlInstanceId = 0
+  for (let i = 0; i < 10 && !ctrlInstanceId; i++) {
+    const list = await (await page.request.get('/api/v1/workflow/tasks/my',
+      { headers: { Authorization: `Bearer ${adminToken}` } })).json()
+    const t = (list.data ?? []).find((x: { nodeName: string }) => x.nodeName === '变更评审')
+    if (t) ctrlInstanceId = t.instanceId
+    else await page.waitForTimeout(3000)
+  }
+  expect(ctrlInstanceId, '对照任务应已生成（变更评审节点）').toBeTruthy()
 
   await page.evaluate(() => localStorage.clear())
   await login(page, 'e2e-agent')
@@ -151,21 +170,20 @@ test('骨架6：审批委托 CRUD 与跨用户待办语义', async ({ page }) =>
     { headers: { Authorization: `Bearer ${agentToken}` } })
   expect(agentList.status(), 'agent my-tasks 请求应成功（排除 403/失败空态假真）').toBe(200)
   const agentTasks = (await agentList.json()).data ?? []
-  expect(agentTasks, '委托不应把 candidate 任务并入 agent 收件箱（现状语义，语义变更时翻红）').toEqual([])
+  const ctrlInAgent = agentTasks.some((t: { instanceId: number }) => t.instanceId === ctrlInstanceId)
+  expect(ctrlInAgent, '对照 candidate 任务不应进委托收件箱（现状语义，语义变更时翻红）').toBe(false)
   await page.goto('/tasks')
-  await expect(page.getByText('暂无待办任务')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('暂无待办任务').or(page.locator('.ant-list-item').first()))
+    .toBeVisible({ timeout: 30_000 })
 
-  // admin 清理：撤销委托规则，循环撤到本行锚归零（失败重试的残留规则同锚，逐条回收——
-  // 循环内 toHaveCount(n-1) 精确递减，审查 P2：同锚多条时 toHaveCount(0) 必死且掩盖首因）
+  // admin 清理：撤销委托规则——断言本轮建撤对称（count 回 baseline）；
+  // 陈库历史规则不强制清零（运维层面处理），对本轮行锚无干扰（列表倒序，本轮规则在最前）
   await login(page)
   await page.goto('/workflow/delegates')
-  for (let guard = 8; guard > 0; guard--) {
-    const n = await ourRow.count()
-    if (n === 0) break
-    await ourRow.first().getByRole('button', { name: /撤\s*销$/ }).click()
-    await expect(page.getByText('已撤销')).toBeVisible()
-    await expect(ourRow).toHaveCount(n - 1)
-  }
-  await expect(ourRow).toHaveCount(0)
-  expect(agentId, '应从下拉 option 提取到 agentId').toBeTruthy()
+  await page.locator('tr')
+    .filter({ hasText: /E2E代理|用户 #\d+/ })
+    .filter({ hasText: '（我）' }).first()
+    .getByRole('button', { name: /撤\s*销$/ }).click()
+  await expect(page.getByText('已撤销')).toBeVisible()
+  await expect(countRules()).resolves.toBe(beforeCount)
 })

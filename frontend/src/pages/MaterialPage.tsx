@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState , useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePerm } from '../perm/PermContext'
 import { Button, Card, Descriptions, Drawer, Empty, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
@@ -14,6 +14,7 @@ import { ApiError } from '../api/client'
 
 /** 物料管理页（M2）：列表 + 筛选 + 新建 + 状态流转（禁用/启用走统一变更中心，刀2） */
 export default function MaterialPage() {
+  const creatingRef = useRef(false)
   const navigate = useNavigate()
   const { hasPerm } = usePerm()
   const canCreate = hasPerm('part:create')
@@ -126,6 +127,16 @@ export default function MaterialPage() {
   }
 
   const onCreate = async () => {
+    if (creatingRef.current) return   // 防双击双建（审查 P2 实测：Modal onOk async 无守卫）
+    creatingRef.current = true
+    try {
+      await doCreate()
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
+  const doCreate = async () => {
     const values = await form.validateFields()
     try {
       const part = await createPart(values)

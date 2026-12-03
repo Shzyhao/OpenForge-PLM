@@ -187,6 +187,7 @@ run_one() {
     fi
   fi
   nohup java $JVM_OPTS "${share[@]}" -jar "$run_jar" > "/tmp/openforge-$svc.log" 2>&1 &
+  echo $! > "/tmp/openforge-$svc.pid"   # dev-down 按 pid 停（跨平台；ps 列位在 Linux/macOS/Git Bash 不一致实纱）
 }
 
 wait_health() {

@@ -61,6 +61,7 @@ public class AiProviderService {
         if (existed > 0) {
             throw new BizException(ErrorCode.CONN_CODE_EXISTS, "供应商编码已存在: " + request.getProviderCode());
         }
+        providerMapper.purgeDeletedByCode(TenantContext.getTenantId(), request.getProviderCode());
         if (!cipher.available()) {
             throw new BizException(ErrorCode.CONN_MASTER_KEY_MISSING);
         }

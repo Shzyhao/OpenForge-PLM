@@ -23,7 +23,7 @@ services:
     container_name: openforge-grafana
     profiles: [monitoring]
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: openforge
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-openforge}   # 生产叠加部署须在环境显式覆盖（审查 P2：随 prod 叠加端口发布 0.0.0.0）
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
