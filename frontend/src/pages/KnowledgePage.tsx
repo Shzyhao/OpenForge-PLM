@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Form, Input, List, Modal, Rate, Space, Tag, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { usePerm } from '../perm/PermContext'
@@ -19,6 +19,26 @@ export default function KnowledgePage() {
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const creatingRef = useRef(false)   // 防双击双建（审查 P2：五页新建弹窗双击双建实纱）
+  const doCreateKnowledge = async () => {
+    if (creatingRef.current) return
+    creatingRef.current = true
+    try {
+const values = await form.validateFields()
+try {
+  await createKnowledge(values)
+  message.success('已入库并建立向量索引')
+  setCreateOpen(false)
+  form.resetFields()
+  load()
+} catch (e) {
+  message.error(e instanceof Error ? e.message : '创建失败')
+}
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
   const [form] = Form.useForm()
 
   const load = useCallback(async () => {
@@ -116,18 +136,7 @@ export default function KnowledgePage() {
 
       <Modal
         title="新增知识条目" open={createOpen} destroyOnClose
-        onOk={async () => {
-          const values = await form.validateFields()
-          try {
-            await createKnowledge(values)
-            message.success('已入库并建立向量索引')
-            setCreateOpen(false)
-            form.resetFields()
-            load()
-          } catch (e) {
-            message.error(e instanceof Error ? e.message : '创建失败')
-          }
-        }}
+        onOk={doCreateKnowledge}
         onCancel={() => setCreateOpen(false)}
       >
         <Form form={form} layout="vertical">

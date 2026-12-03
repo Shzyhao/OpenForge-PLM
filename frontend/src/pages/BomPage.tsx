@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Tree,
   Typography, message,
@@ -89,6 +89,7 @@ export default function BomPage() {
   const [tree, setTree] = useState<AntTreeNode[]>([])
 
   const [addLineOpen, setAddLineOpen] = useState(false)
+  const creatingRef = useRef(false)   // 防双击（审查 P2）
   const [lineForm] = Form.useForm()
   const [subForm] = Form.useForm()
   const [subEditing, setSubEditing] = useState<{ lineId: number; sub: BomSubstituteView } | null>(null)
@@ -127,6 +128,16 @@ export default function BomPage() {
   }
 
   const submitAddLine = async () => {
+    if (!bom || creatingRef.current) return
+    creatingRef.current = true
+    try {
+      await doAddLine()
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
+  const doAddLine = async () => {
     if (!bom) return
     const values = await lineForm.validateFields()
     try {
@@ -176,6 +187,16 @@ export default function BomPage() {
   }
 
   const submitSubEdit = async () => {
+    if (!bom || !subEditing || creatingRef.current) return
+    creatingRef.current = true
+    try {
+      await doSubEdit()
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
+  const doSubEdit = async () => {
     if (!bom || !subEditing) return
     const values = await subForm.validateFields()
     try {

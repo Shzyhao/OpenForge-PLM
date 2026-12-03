@@ -52,6 +52,7 @@ x-java-build: &java-build
 services:
 
   postgres:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     # pgvector 内置镜像（PG16 + vector 扩展）：knowledge 向量检索用；数据目录与 postgres:16 兼容
     image: pgvector/pgvector:pg16
     environment:
@@ -67,11 +68,13 @@ services:
       retries: 12
 
   redis:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["extras"]   # 零代码使用，按需启用
     image: redis:7-alpine
     volumes: [redis_data:/data]
 
   minio:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["extras"]   # 文档存储现为容器本地盘（已挂数据卷）；MinIO 接线时启用
     image: minio/minio:latest
     command: server /data --console-address ":9001"
@@ -109,6 +112,7 @@ services:
     restart: "no"
 
   mono:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     # 单进程聚合 10 模块（auth+7 业务+connector+drawing；PROFILE=mono 等价性已全栈实测，PR #98）
     profiles: ["mono"]
     image: openforge-mono:latest
@@ -129,6 +133,7 @@ services:
       postgres: { condition: service_healthy }
 
   auth:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-auth, PORT: "8081" } }
     environment:
@@ -138,6 +143,7 @@ services:
       postgres: { condition: service_healthy }
 
   material:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-material, PORT: "8082" } }
     environment:
@@ -146,6 +152,7 @@ services:
     depends_on: [auth]
 
   doc:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-doc, PORT: "8083" } }
     environment:
@@ -156,6 +163,7 @@ services:
     depends_on: [auth]
 
   workflow:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-workflow, PORT: "8084" } }
     environment:
@@ -164,6 +172,7 @@ services:
     depends_on: [auth]
 
   change:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-change, PORT: "8085" } }
     environment:
@@ -172,6 +181,7 @@ services:
     depends_on: [auth, workflow]
 
   knowledge:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-knowledge, PORT: "8086" } }
     environment:
@@ -180,6 +190,7 @@ services:
     depends_on: [auth]
 
   project:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-project, PORT: "8087" } }
     environment:
@@ -188,6 +199,7 @@ services:
     depends_on: [auth]
 
   metadata:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-metadata, PORT: "8088" } }
     environment:
@@ -196,6 +208,7 @@ services:
     depends_on: [auth]
 
   connector:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-connector, PORT: "8094" } }
     environment:
@@ -207,6 +220,7 @@ services:
     depends_on: [auth]
 
   drawing:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     profiles: ["scale-out"]
     build: { <<: *java-build, args: { MODULE: openforge-drawing, PORT: "8095" } }
     environment:
@@ -253,6 +267,7 @@ services:
     restart: unless-stopped
 
   gateway:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     image: openforge-gateway:latest
     build: { <<: *java-build, args: { MODULE: openforge-gateway, PORT: "8080" } }
     environment:
@@ -262,6 +277,7 @@ services:
     depends_on: [postgres]
 
   ai-gateway:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     build: { context: ., dockerfile: ai/Dockerfile }
     environment:
       OPENFORGE_AUTH_BASE_URL: ${AUTH_SERVICE_URI:?请在 .env 设置 AUTH_SERVICE_URI}
@@ -273,6 +289,7 @@ services:
     depends_on: [postgres]
 
   frontend:
+    restart: unless-stopped   # 宿主重启自起（审查 P2：原仅 rocketmq 有）
     build: { context: ., dockerfile: frontend/Dockerfile }
     ports: ["80:80"]
     depends_on: [gateway]

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography, Upload, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { DownloadOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
@@ -28,12 +28,34 @@ export default function DocPage() {
   const { user, hasPerm } = usePerm()
   // 检出/检入/上传走 doc:write（2026-11-29 五域审查：整页写入口此前只靠菜单遮挡）
   const canWrite = hasPerm('doc:write')
+
+  const canCreate = hasPerm('doc:create')
   const [data, setData] = useState<DocInfo[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
   const [titleFilter, setTitleFilter] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const creatingRef = useRef(false)   // 防双击双建（审查 P2：五页新建弹窗双击双建实纱）
+  const doCreateDoc = async () => {
+    if (creatingRef.current) return
+    creatingRef.current = true
+    try {
+const values = await form.validateFields()
+try {
+  const doc = await createDoc(values.title, values.docType)
+  message.success(`创建成功：${doc.docNumber}`)
+  setCreateOpen(false)
+  form.resetFields()
+  load()
+} catch (e) {
+  message.error(e instanceof Error ? e.message : '创建失败')
+}
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
   const [form] = Form.useForm()
 
   const [filesDoc, setFilesDoc] = useState<DocInfo | null>(null)
@@ -180,7 +202,9 @@ export default function DocPage() {
             onSearch={(v) => { setPage(1); setTitleFilter(v) }}
           />
           <Button icon={<ReloadOutlined />} onClick={load} />
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>新建文档</Button>
+          {canCreate && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>新建文档</Button>
+          )}
         </Space>
       }
     >
@@ -190,18 +214,7 @@ export default function DocPage() {
       />
       <Modal
         title="新建文档" open={createOpen} destroyOnClose
-        onOk={async () => {
-          const values = await form.validateFields()
-          try {
-            const doc = await createDoc(values.title, values.docType)
-            message.success(`创建成功：${doc.docNumber}`)
-            setCreateOpen(false)
-            form.resetFields()
-            load()
-          } catch (e) {
-            message.error(e instanceof Error ? e.message : '创建失败')
-          }
-        }}
+        onOk={doCreateDoc}
         onCancel={() => setCreateOpen(false)}
       >
         <Form form={form} layout="vertical" initialValues={{ docType: 'GENERAL' }}>

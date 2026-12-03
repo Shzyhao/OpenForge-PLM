@@ -688,7 +688,7 @@ export default function IntegrationPage() {
           children: (
             <Card title={<Typography.Text strong>AI 供应商（降级链按优先级升序；ai-gateway 30s 热加载）</Typography.Text>}
               extra={
-                <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManage}
+                <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManageAi}
                   onClick={() => setProvModalOpen(true)}>新建供应商</Button>
               } styles={{ body: { paddingInline: 0 } }}>
               <Table rowKey="id" size="small" dataSource={providers}
@@ -714,14 +714,14 @@ export default function IntegrationPage() {
                             void updateAiProvider(row.id, { enabled: row.enabled ? 0 : 1 })
                               .then(loadProviders)
                               .catch((e: unknown) => message.error(e instanceof Error ? e.message : '操作失败'))
-                          }} disabled={!canManage}>
-                          <Button size="small" disabled={!canManage}>{row.enabled ? '停用' : '启用'}</Button>
+                          }} disabled={!canManageAi}>
+                          <Button size="small" disabled={!canManageAi}>{row.enabled ? '停用' : '启用'}</Button>
                         </Popconfirm>
                         <Popconfirm title="删除该供应商？" onConfirm={() => {
                           void deleteAiProvider(row.id).then(loadProviders)
                             .catch((e: unknown) => message.error(e instanceof Error ? e.message : '删除失败'))
-                        }} disabled={!canManage}>
-                          <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManage} />
+                        }} disabled={!canManageAi}>
+                          <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManageAi} />
                         </Popconfirm>
                       </Space>
                     ),

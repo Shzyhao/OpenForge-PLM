@@ -347,7 +347,11 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
                 style={{ fontFamily: 'monospace' }} />
             </Form.Item>
           </>
-        ) : (
+        ) : connType === 'CHAIN' ? (
+          <Typography.Text type="secondary" style={{ display: 'block', margin: '16px 0 12px' }}>
+            链连接器通过流程画布（专用编排入口）建模步骤，本表单仅用于命名与凭据引用。
+          </Typography.Text>
+        ) : connType === 'JDBC_READONLY' ? (
           <>
             <Typography.Text type="secondary" style={{ display: 'block', margin: '16px 0 12px' }}>
               数据源（只读账号；仅 PostgreSQL / MySQL）
@@ -385,7 +389,7 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
               </Form.Item>
             </Space>
           </>
-        )}
+        ) : null}
       </Form>
     )
   },

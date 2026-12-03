@@ -16,7 +16,9 @@ interface Props {
 export default function PasswordModal({ open, mode, daysToExpiry, onSuccess, onCancel }: Props) {
   const [form] = Form.useForm()
   const [loading, setLoading] = useState(false)
-  const forced = mode === 'FORCE_CHANGE' || mode === 'EXPIRING_SOON'
+  const forced = mode === 'FORCE_CHANGE'
+  // EXPIRING_SOON 保持可取消（文案承诺「可稍后处理」——上一批误收口把临期用户锁死，审查 P1 回归）
+  const hardForced = forced
 
   const title = mode === 'FORCE_CHANGE'
     ? '密码已过期，请重置后继续使用'
@@ -55,8 +57,11 @@ export default function PasswordModal({ open, mode, daysToExpiry, onSuccess, onC
 
   return (
     <Modal
-      title={title} open={open} onOk={submit} onCancel={() => onCancel?.()}
-      closable={!forced} maskClosable={false} keyboard={!forced}
+      title={title} open={open} onOk={submit}
+      onCancel={hardForced ? undefined : () => onCancel?.()}
+      // 硬强制态（FORCE_CHANGE）收口：藏叉/遮罩/键盘/页脚取消键——否则首登用户点取消即全功能可用（#155）
+      closable={!hardForced} maskClosable={false} keyboard={!hardForced}
+      cancelButtonProps={hardForced ? { style: { display: 'none' } } : undefined}
       okText={mode === 'FORCE_CHANGE' ? '重置密码' : '确认修改'} confirmLoading={loading}
     >
       <Typography.Paragraph type={mode === 'FORCE_CHANGE' ? 'danger' : 'secondary'} style={{ fontSize: 13 }}>

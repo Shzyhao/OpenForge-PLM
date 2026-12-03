@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Form, Input, List, Modal, Space, Tag, Typography, message } from 'antd'
 import { CheckOutlined, PlusOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
 import {
@@ -23,6 +23,26 @@ export default function ProjectPage() {
   const [selected, setSelected] = useState<Project | null>(null)
   const [tasks, setTasks] = useState<ProjectTask[]>([])
   const [createOpen, setCreateOpen] = useState(false)
+  const creatingRef = useRef(false)   // 防双击双建（审查 P2：五页新建弹窗双击双建实纱）
+  const doCreateProject = async () => {
+    if (creatingRef.current) return
+    creatingRef.current = true
+    try {
+const values = await form.validateFields()
+try {
+  const project = await createProject(values)
+  message.success(`创建成功：${project.projectNumber}`)
+  setCreateOpen(false)
+  form.resetFields()
+  load()
+} catch (e) {
+  message.error(e instanceof Error ? e.message : '创建失败')
+}
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
   const [taskTitle, setTaskTitle] = useState('')
   const [form] = Form.useForm()
 
@@ -127,18 +147,7 @@ export default function ProjectPage() {
 
       <Modal
         title="新建项目" open={createOpen} destroyOnClose
-        onOk={async () => {
-          const values = await form.validateFields()
-          try {
-            const project = await createProject(values)
-            message.success(`创建成功：${project.projectNumber}`)
-            setCreateOpen(false)
-            form.resetFields()
-            load()
-          } catch (e) {
-            message.error(e instanceof Error ? e.message : '创建失败')
-          }
-        }}
+        onOk={doCreateProject}
         onCancel={() => setCreateOpen(false)}
       >
         <Form form={form} layout="vertical">
