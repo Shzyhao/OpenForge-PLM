@@ -1,17 +1,21 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-03（v1.43.0 已发版 · PR #150）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-04（v1.44.0 已发版 · PR #158）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.43.0**（协作 e2e 扩面 + 契约层回归扩面：审批通知闭环与审批委托 CRUD 两条协作路径进 CI stack-smoke（CI 实跑 6/6=29.6s）；contract-snapshot.sh 真栈抓 6 端点响应样本入库 fixtures + contract.test.ts 断言页面关键字段 ⊆ 真栈形状——页面 mock 形状漂移防线。PR #150 merge e5d51a1，release.sh 六步发版） |
-| dev 最新 | 与 main 同步（v1.43.0 回灌 e5d51a1）；**无在途提交** |
+| 最新发布版 | **v1.44.0**（全域审查修复批：四分域并行审查+运行时四探针实锤，P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复+二轮复审。**P0×2**：connector 死信跨租户越权（请求路径显式租户条件）+ JDBC 出站白名单 URL 查询参数绕过（pinnedUrl 剥离主机覆盖参数）；**委托闭环断链修复**（#153：v1.38 读门控误伤 myTasks，v123 探针 3 败回绿）；ECR 回流并发双执行/强制改密绕过/AI SQL 网关加固/SMTP 占位符/同码软删重建/dev-down 跨平台；P2 五页防双击等。PR #158 merge 7dff438） |
+| dev 最新 | 与 main 同步（v1.44.0 回灌 7dff438）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-12-04 全域审查修复批（已随 v1.44.0 发版 · PR #158；#151~#157 已关闭）
+
+运行时四探针实锤（smoke 35/0+authz 21/0+v123 29/33 委托链 3 败）+ 四分域并行代码审查（connector+gateway/material+change/ai+knowledge+metadata+project/frontend+scripts），P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复+debug-coder 二轮复审（P1×3/P2×1 全处置——认领条件补 apply_state/JDBC 剥离豁免残留与大写键/EXPIRING_SOON 拆态/凭据段门控回改）。运行时回归：全仓 verify 绿+CI 四 job（e2e 6/6）+四探针全绿（v123 委托链回绿 32/32；robustness 负载后首跑波动登记观察）。审查原始 findings 详见各 issue 正文；**委托权限语义修复=方案 a（本人数据端点豁免）**，语义变更需同步骨架6 断言。
 
 ## 2026-12-03 协作 e2e + 契约快照批（已随 v1.43.0 发版 · PR #150）
 
