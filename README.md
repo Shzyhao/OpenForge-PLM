@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.43.0-blue)]()
+[![Status](https://img.shields.io/badge/release-v1.44.0-blue)]()
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -191,7 +191,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## 🗺️ Roadmap
 
-**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.43.0 全部交付** ✅
+**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.44.0 全部交付** ✅
 
 | 阶段 | 交付内容 |
 |------|---------|
@@ -218,10 +218,12 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 | **v1.41 契约层 e2e + 审批修复** | **Playwright 四骨架路径进 CI stack-smoke**（登录/物料编号取号/ECR 审批闭环/回收站恢复，真实浏览器走页面→代理→网关→mono 全链，17.3s，失败截图/trace 入 artifact）· **修复 V2 种子从未绑定 admin→ADMINS 的真 P1**（全新安装 roles()=[] → 审批人看不到任何待办，SUPER 短路+陈库手工绑定行双掩盖；V37 幂等补绑迁移，存量库零影响）· CI 起栈 HIKARI_MAX_POOL=8（池耗尽放大事务内回环超时窗口）· debug-coder 审查 P1×2/P2×2/P3×1 全处置 |
 | **v1.42 MinIO 接线补齐** | **文件存储切 MinIO 的接线缺口全量补齐**（此前 storage=minio 切了就起不来）：compose 全量透传 `OPENFORGE_{DOC,DRAWING}_MINIO_*` 连接参数（缺连接=启动 fail-fast）+ .env.example 样例 + dev-up `EXTRAS=1` 一键起 MinIO 并导出连接默认值 · **双域 IT 改外部端点直连模式**（`OPENFORGE_MINIO_IT=1`+健康探测双门控，自建桶走完回收；补 drawing 域缺口含 listAllKeys/purge GC 断言）· **修复 prod minio-init 既有缺陷**（凭据未注入+mc mb 裸 URL——生产"自动建桶"从未能工作）· 真容器端到端验证阻塞登记（镜像拉取 denied，镜像可用后一键补验）· 交接「下一步」重建（信号驱动 5 项/工程候选 2 项）· debug-coder 审查 P1×1/P2×3+顺带项全处置 |
 | **v1.43 协作 e2e + 契约快照** | **e2e 扩面两条协作路径**（审批通知闭环：发起变更→待办通知→办理→进展通知→已读，行锚=流程实例 #id；审批委托 CRUD+跨用户语义钉住——candidate 任务不进委托收件箱=委托仅覆盖已领取任务，对照任务+agent API 空数组断言，语义变更即翻红）；CI 实跑 6/6=29.6s · **契约层回归扩面**：contract-snapshot.sh 从真栈抓 6 端点响应样本入库 fixtures，contract.test.ts 断言页面渲染关键字段 ⊆ 真栈形状（页面 mock 自造形状漂移防线）· debug-coder 审查 P1×1/P2×3/P3×5 全处置 |
+| **v1.44 全域审查修复** | **全域审查（四分域并行+运行时探针）P0×2/P1×8/P2×30+/P3×30+ 全量登记与修复**：#151 connector 死信跨租户越权（Mapper 豁免泄漏到请求路径→请求路径显式租户条件）· #152 JDBC 出站白名单 URL 查询参数绕过（pinnedUrl 剥离 host/port/hostaddr+PGHOST 大小写变体；sslmode 豁免分支同剥）· #153 **委托闭环断链修复**（v1.38 读门控误伤本人数据端点 myTasks——移除注解，v123 探针 3 败回绿）· #154 ECR 回流并发双执行（认领对齐 retryApply：applyState=APPLYING 真占位+stale 恢复）· #155 强制改密弹窗取消绕过（FORCE_CHANGE 硬收口拆态）· #156 AI SQL 网关写操作全树拒绝+降级链修复 · #157 SMTP 占位符三处一致化/同码软删重建三处/dev-down 跨平台 pid 文件/五页防双击/doc:create+ai:manage 门控/compose restart 策略 · debug-coder 二轮复审 P1×3/P2×1 全处置（认领条件补 apply_state/JDBC 剥离两残留/EXPIRING_SOON 拆态/凭据段门控回改） | **e2e 扩面两条协作路径**（审批通知闭环：发起变更→待办通知→办理→进展通知→已读，行锚=流程实例 #id；审批委托 CRUD+跨用户语义钉住——candidate 任务不进委托收件箱=委托仅覆盖已领取任务，对照任务+agent API 空数组断言，语义变更即翻红）；CI 实跑 6/6=29.6s · **契约层回归扩面**：contract-snapshot.sh 从真栈抓 6 端点响应样本入库 fixtures，contract.test.ts 断言页面渲染关键字段 ⊆ 真栈形状（页面 mock 自造形状漂移防线）· debug-coder 审查 P1×1/P2×3/P3×5 全处置 |
 
 <details>
-<summary><b>📜 完整版本历史（v1.1.0 → v1.43.0）</b></summary>
+<summary><b>📜 完整版本历史（v1.1.0 → v1.44.0）</b></summary>
 
+> v1.44.0（全域审查修复）：**四分域并行审查（connector+gateway/material+change/ai+knowledge+metadata+project/frontend+scripts）+ 运行时四探针实锤**，P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复。**P0×2**：connector 死信跨租户越权（Mapper 级租户豁免泄漏到请求路径——列表/重放/丢弃显式租户条件）；JDBC 出站白名单 URL 查询参数绕过（pgjdbc host/port 覆盖 authority——pinnedUrl 剥离主机覆盖参数含 PGHOST 大小写变体，sslmode verify-full 豁免分支同剥）。**P1**：委托闭环断链（v1.38 读门控误伤本人数据端点 myTasks——移除注解恢复 v1.23 委托设计，v123 探针 3 败回绿）；ECR 回流并发双执行（认领对齐 retryApply：applyState=APPLYING 真占位+started_at 盖章+stale 恢复，布尔压平避四层嵌套推断爆炸实纱）；强制改密弹窗取消绕过（FORCE_CHANGE 硬收口，EXPIRING_SOON 拆态保持可取消）；AI SQL 网关写操作全树拒绝+非字面量 LIMIT 截断+FOR UPDATE/SELECT INTO/schema 限定拒+UNION 放行（钉住用例×7）；SMTP 占位符三处一致化（预置模板可用）；同码软删重建三处；dev-down 跨平台 pid 文件。**P2**：五页新建防双击、AI 供应商段码位 ai:manage、doc:create 门控、CHAIN 表单显式化、compose 17 服务 restart、GF 密码 env 化、探针假绿三形态。**二轮复审** P1×3/P2×1 全处置（认领条件补 apply_state 条件/JDBC 剥离 sslmode 豁免残留+PGHOST 大写/EXPIRING_SOON 拆态/凭据段门控回改）。验证：全仓 verify 绿+CI 四 job（e2e 6/6+pytest 40+vitest 88）+四探针全绿（含陈库）。
 > v1.43.0（协作 e2e + 契约快照）：**e2e 扩面两条协作路径进 CI stack-smoke**——审批通知闭环（发起变更→「待办审批：+节点名」待办通知→办理→task.completed「审批进展…已通过」进展通知→已读，通知行锚=流程实例 #id 防历史同名掩盖）与审批委托 CRUD+跨用户语义钉住（candidate 任务不进委托收件箱=委托仅覆盖已领取任务，现状语义以对照任务+agent my-tasks API 空数组断言钉住，语义变更即翻红；Seed 扩展 e2e-agent 用户绑 ENGINEER、密码哈希含 password_updated_at 防 EXPIRED 强改密态）。**契约层回归扩面**：contract-snapshot.sh 从真栈抓 6 端点响应样本入库 fixtures，contract.test.ts 断言页面渲染关键字段（dataIndex/前端读取面）⊆ 真栈形状——"页面 mock 自造形状 vs 真实形状"漂移防线（2026-11-24 审查 ObjectDataPage createdAt/created_at 类缺陷防线）。CI 实跑 6/6=29.6s。debug-coder 审查 P1×1（语义断言恒真→对照任务重写）/P2×3（撤销循环精确递减/agent 密码 EXPIRED 态/通知锚定）/P3×5 全处置。
 > v1.42.0（MinIO 接线补齐）：**文件存储切 MinIO 的接线缺口全量修复**（此前 compose/yml 全量缺 `OPENFORGE_*_MINIO_*` 连接参数，storage=minio 切了服务直接起不来——"灰度就绪"实为不可用）：compose 全量透传连接 env（缺连接=启动 fail-fast）+ .env.example 样例 + dev-up `EXTRAS=1` 一键起 MinIO+导出连接默认值 · **双域 IT（`*MinioStorageTest`）改外部端点直连模式**（`OPENFORGE_MINIO_IT=1`+健康探测双门控、自建桶走完回收；补 drawing 域缺口含 listAllKeys/purge GC 断言；Testcontainers 在本机 Docker Desktop 新版 npipe 下 400 伪装层兼容失败实纱绕行）· **修复 prod minio-init 既有缺陷**（凭据未注入+mc mb 裸 URL——生产 extras"自动建桶"从未能工作过）· 真容器端到端验证**阻塞登记**（当前网络 Docker Hub 系镜像拉取全面 denied，镜像可用后一键补验，见部署约束 §2）· 交接「下一步」重建（信号驱动 5 项/工程候选 2 项，旧清单已交付/判停项清出）· debug-coder 审查 P1×1/P2×3+顺带项全处置。验证：全仓 verify 绿 + CI 四 job 全绿 + IT 跳过路径干净。
 > v1.41.0（契约层 e2e + 审批修复）：**Playwright 四骨架路径进 CI stack-smoke**（登录→首页 / 物料新建断言编号引擎真实取号 / 发起 ECR→我的待办审批→详情惰性回流闭环 / 图纸删除→回收站恢复往返——真实浏览器走页面→vite 代理→网关→mono 全链，补"页面测试 mock API、smoke 直打后端、单测 mock 客户端"三层都绕过的前端拼装面；CI 实跑 17.3s，失败截图/trace 入 artifact）· **修复 V2 种子从未绑定 admin→ADMINS 的真 P1**（全新安装 admin roles()=[] → myTasks 候选匹配落空 → 审批人看不到任何待办；SUPER 权限短路掩盖管理面、陈库手工绑定行掩盖缺陷，多轮真栈探针全绿未暴露；V37 幂等补绑，顺带补齐通知/连接器/用户三处同族空角色消费缺口，存量库零影响）· CI 起栈 HIKARI_MAX_POOL=8（池耗尽放大事务内回环 30s 超时窗口——#138 判停观察项的首个真实触发记录）· debug-coder 审查 P1×2（测试时序竞态 waitForResponse 防导航中止）/P2×2/P3×1 全处置。
