@@ -207,7 +207,9 @@ public class JdbcReadonlyConnector implements ConnectorSpi {
             return jdbcUrl;
         }
         if (hostnameVerifying(jdbcUrl)) {
-            return jdbcUrl;
+            // 驱动自带证书主机名校验：保持主机名连接，但主机覆盖类参数仍剥离
+            // （verify-full 校验的是解析后主机，host 参数覆盖后攻击者可用自有证书过验——#152）
+            return stripHostOverrideParams(jdbcUrl);
         }
         // 同名多地址时优先 IPv4（如 localhost 同时解析到 ::1 与 127.0.0.1，多数数据库默认只监听 IPv4）
         java.net.InetAddress pinned = validated[0];
@@ -229,7 +231,48 @@ public class JdbcReadonlyConnector implements ConnectorSpi {
         if (query >= 0) {
             hostEnd = Math.min(hostEnd, query);
         }
-        return jdbcUrl.substring(0, hostStart) + literal + ":" + target.port() + jdbcUrl.substring(hostEnd);
+        return jdbcUrl.substring(0, hostStart) + literal + ":" + target.port()
+                + stripHostOverrideParams(jdbcUrl.substring(hostEnd));
+    }
+
+    /**
+     * 剥离查询串中可覆盖连接主机/端口/套接字的参数（#152 绕过修复）：pgjdbc 把 `host`/`port`/
+     * `hostaddr` 译为 PGHOST/PGPORT/PGHOSTADDR **覆盖 authority**，MySQL Connector/J 的
+     * host/port 同理——白名单校验的是 authority 主机，保留这些参数即绕过校验与私网拒绝。
+     * 剥离按大小写不敏感键匹配，其余参数原样保留。
+     */
+    private static final java.util.Set<String> HOST_OVERRIDE_PARAMS = java.util.Set.of(
+            "host", "port", "hostaddr", "socket", "socketfactory",
+            // pgjdbc 42.7.4 按 "PGHOST"/"PGPORT"/"PGHOSTADDR" 原名取值（大小写敏感）——
+            // 键统一小写比对后需补其小写形式，否则 ?PGHOST=evil 绕过（审查 P1 实纱）
+            "pghost", "pgport", "pghostaddr");
+
+    static String stripHostOverrideParams(String queryOrTail) {
+        int query = queryOrTail.indexOf('?');
+        if (query < 0) {
+            return queryOrTail;   // 无查询串（含路径/尾部），原样
+        }
+        String head = queryOrTail.substring(0, query);
+        String queryPart = queryOrTail.substring(query + 1);
+        StringBuilder kept = new StringBuilder();
+        for (String pair : queryPart.split("&")) {
+            if (pair.isBlank()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String key = (eq >= 0 ? pair.substring(0, eq) : pair).trim().toLowerCase(java.util.Locale.ROOT);
+            if (HOST_OVERRIDE_PARAMS.contains(key)) {
+                continue;   // 主机覆盖类参数一律剥离
+            }
+            if (kept.length() > 0) {
+                kept.append('&');
+            }
+            kept.append(pair);
+        }
+        if (kept.length() == 0) {
+            return head;   // 全部参数被剥离时去掉空 ?
+        }
+        return head + "?" + kept;
     }
 
     /** 是否配置了驱动级证书主机名校验：解析 sslmode/sslMode（大小写不敏感）参数值判断。 */

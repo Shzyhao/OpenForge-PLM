@@ -92,11 +92,12 @@ def chat(req: ChatRequest):
 
 @app.post("/api/v1/ai/jobs/doc-parse")
 def doc_parse(req: DocParseRequest):
-    try:
-        return parse_document(req.text, req.schema_key)
-    except ValueError as e:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail=str(e))
+    with _LLM_SEMAPHORE:   # 与 chat 同池限流（审查 P2：裸跑可占满线程池拖死 /healthz）
+        try:
+            return parse_document(req.text, req.schema_key)
+        except ValueError as e:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/v1/ai/sql/validate")

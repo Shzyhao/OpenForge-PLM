@@ -50,6 +50,8 @@ public class CredentialService {
         if (existed > 0) {
             throw new BizException(ErrorCode.CONN_CRED_CODE_EXISTS);
         }
+        // 同码软删行物理清理（#157；软删凭据含加密密文，物理删除合理）
+        credentialMapper.purgeDeletedByCode(TenantContext.getTenantId(), request.getCredCode());
         ConnCredential credential = new ConnCredential();
         credential.setCredCode(request.getCredCode());
         credential.setCredName(request.getCredName());

@@ -150,7 +150,10 @@ public class TriggerDispatcher {
      *  原 JVM 锁 map 在等待者入队时被 finally 提前摘除，第三请求可新建锁与在途重放并发）。
      *  版本语义：使用连接器**当前发布版本**执行；实际执行版本以执行日志为准。 */
     public Map<String, Object> replay(Long dlqId) {
-        ConnTriggerDlq dlq = dlqMapper.selectById(dlqId);
+        // 请求路径显式带租户条件（Mapper 级豁免只服务调度/清理——#151 跨租户越权修复）
+        ConnTriggerDlq dlq = dlqMapper.selectOne(new LambdaQueryWrapper<ConnTriggerDlq>()
+                .eq(ConnTriggerDlq::getId, dlqId)
+                .eq(ConnTriggerDlq::getTenantId, com.openforge.common.tenant.TenantContext.getTenantId()));
         if (dlq == null) {
             throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "死信记录不存在: " + dlqId);
         }
@@ -178,6 +181,7 @@ public class TriggerDispatcher {
         LocalDateTime claimAt = LocalDateTime.now();
         int claimed = dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
                 .eq(ConnTriggerDlq::getId, dlqId)
+                .eq(ConnTriggerDlq::getTenantId, dlq.getTenantId())
                 .and(w -> w.eq(ConnTriggerDlq::getStatus, "PENDING")
                         .or(a -> a.eq(ConnTriggerDlq::getStatus, "APPLYING")
                                 .lt(ConnTriggerDlq::getReplayedAt, claimAt.minusSeconds(STALE_APPLYING_SECONDS))))
@@ -199,6 +203,7 @@ public class TriggerDispatcher {
         if (success) {
             dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
                     .eq(ConnTriggerDlq::getId, dlqId)
+                    .eq(ConnTriggerDlq::getTenantId, dlq.getTenantId())
                     .eq(ConnTriggerDlq::getStatus, "APPLYING")
                     .set(ConnTriggerDlq::getStatus, "RESOLVED")
                     .set(ConnTriggerDlq::getReplayedAt, LocalDateTime.now()));
@@ -206,6 +211,7 @@ public class TriggerDispatcher {
             // 回到 PENDING；重放失败原因以最新一次为准（执行日志另有完整记录）
             dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
                     .eq(ConnTriggerDlq::getId, dlqId)
+                    .eq(ConnTriggerDlq::getTenantId, dlq.getTenantId())
                     .eq(ConnTriggerDlq::getStatus, "APPLYING")
                     .set(ConnTriggerDlq::getStatus, "PENDING")
                     .set(ConnTriggerDlq::getRetryCount, (dlq.getRetryCount() == null ? 0 : dlq.getRetryCount()) + 1)
@@ -224,6 +230,7 @@ public class TriggerDispatcher {
     public com.openforge.connector.dto.PageResponse<com.openforge.connector.dto.DlqResponse> dlqPage(
             String status, long page, long pageSize) {
         LambdaQueryWrapper<ConnTriggerDlq> wrapper = new LambdaQueryWrapper<ConnTriggerDlq>()
+                .eq(ConnTriggerDlq::getTenantId, com.openforge.common.tenant.TenantContext.getTenantId())
                 .orderByDesc(ConnTriggerDlq::getId);
         if (status != null && !status.isBlank()) {
             wrapper.eq(ConnTriggerDlq::getStatus, status);
@@ -236,7 +243,10 @@ public class TriggerDispatcher {
 
     /** 人工丢弃（保留记录供追溯，status=DISCARDED）。仅 PENDING 可丢弃——已解决的记录不得被改写成丢弃。 */
     public void discard(Long dlqId) {
-        ConnTriggerDlq dlq = dlqMapper.selectById(dlqId);
+        LambdaQueryWrapper<ConnTriggerDlq> scope = new LambdaQueryWrapper<ConnTriggerDlq>()
+                .eq(ConnTriggerDlq::getId, dlqId)
+                .eq(ConnTriggerDlq::getTenantId, com.openforge.common.tenant.TenantContext.getTenantId());
+        ConnTriggerDlq dlq = dlqMapper.selectOne(scope);
         if (dlq == null) {
             throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "死信记录不存在: " + dlqId);
         }
@@ -244,9 +254,10 @@ public class TriggerDispatcher {
             throw new BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT,
                     "仅待处理（PENDING）的死信可丢弃，当前状态: " + dlq.getStatus());
         }
-        // 条件更新：与并发重放互斥（重放成功置 RESOLVED 后不得再被改成 DISCARDED）
+        // 条件更新：与并发重放互斥（重放成功置 RESOLVED 后不得再被改成 DISCARDED）；租户条件随行（#151）
         int updated = dlqMapper.update(null, new LambdaUpdateWrapper<ConnTriggerDlq>()
                 .eq(ConnTriggerDlq::getId, dlqId)
+                .eq(ConnTriggerDlq::getTenantId, com.openforge.common.tenant.TenantContext.getTenantId())
                 .eq(ConnTriggerDlq::getStatus, "PENDING")
                 .set(ConnTriggerDlq::getStatus, "DISCARDED")
                 .set(ConnTriggerDlq::getReplayedAt, LocalDateTime.now()));

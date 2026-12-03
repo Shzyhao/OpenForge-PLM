@@ -71,3 +71,46 @@ def test_subquery_table_also_checked():
         "SELECT * FROM part WHERE id IN (SELECT part_id FROM secret_table)", TABLES, LIMIT)
     assert not ok
     assert "secret_table" in reason
+
+
+def test_cte_write_bypass_rejected():
+    # #156 绕过实纱：CTE 名与白名单表同名时，体内写语句不得因顶层是 SELECT 而放行
+    ok, _, reason = validate_sql(
+        "WITH part AS (DELETE FROM part RETURNING *) SELECT * FROM part", TABLES, LIMIT)
+    assert not ok
+    assert "写操作" in reason
+
+
+def test_for_update_rejected():
+    ok, _, _ = validate_sql("SELECT * FROM part FOR UPDATE", TABLES, LIMIT)
+    assert not ok
+
+
+def test_nonliteral_limit_clamped():
+    # 非字面量 LIMIT 原放行——现一律截断到上限
+    ok, sql, reason = validate_sql("SELECT * FROM part LIMIT (SELECT 1000000)", TABLES, LIMIT)
+    assert ok, reason
+    assert "LIMIT 200" in sql.upper()
+
+
+def test_union_allowed_and_whitelisted():
+    ok, sql, reason = validate_sql(
+        "SELECT id FROM part UNION SELECT id FROM sys_user LIMIT 5", TABLES, LIMIT)
+    assert ok, reason
+
+
+def test_uppercase_table_allowed():
+    ok, _, reason = validate_sql("SELECT * FROM PART", TABLES, LIMIT)
+    assert ok, reason
+
+
+def test_schema_qualified_rejected():
+    ok, _, reason = validate_sql("SELECT * FROM other.part", TABLES, LIMIT)
+    assert not ok
+    assert "schema" in reason
+
+
+def test_dblink_exec_rejected():
+    ok, _, reason = validate_sql("SELECT dblink_exec('dbname=x', 'SELECT 1')", TABLES, LIMIT)
+    assert not ok
+    assert "dblink_exec" in reason

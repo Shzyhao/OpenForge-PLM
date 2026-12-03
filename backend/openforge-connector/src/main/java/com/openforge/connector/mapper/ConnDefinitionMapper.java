@@ -19,4 +19,10 @@ public interface ConnDefinitionMapper extends BaseMapper<ConnDefinition> {
             + "FROM conn_definition WHERE deleted = 0 AND status = 'PUBLISHED' "
             + "AND trigger_type = #{triggerType}")
     List<ConnDefinition> selectPublishedByTriggerType(@Param("triggerType") String triggerType);
+
+    /** 同码软删行物理清理（#157：UNIQUE 不含 deleted，软删行挡住同码重建；凭据软删行含密文，物理删除合理） */
+    @org.apache.ibatis.annotations.Delete(
+            "DELETE FROM conn_definition WHERE tenant_id = #{tenantId} AND conn_code = #{code} AND deleted = 1")
+    int purgeDeletedByCode(@org.apache.ibatis.annotations.Param("tenantId") Long tenantId,
+                           @org.apache.ibatis.annotations.Param("code") String code);
 }

@@ -63,7 +63,18 @@ class LLMClient:
                     log.warning("%s，剩余 %d 个供应商", last_error, len(chain) - chain.index(provider) - 1)
                     continue
                 resp.raise_for_status()
-                content = resp.json()["choices"][0]["message"]["content"]
+                try:
+                    content = resp.json()["choices"][0]["message"]["content"]
+                except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+                    # 响应体异常（content=null/choices=[]/形状漂移——审查 P1 实测）与网络错误同级，
+                    # 归入降级链尝试下一家，而非让 None 上抛炸掉调用方
+                    last_error = RuntimeError(f"{provider['model']} 响应体异常（{e.__class__.__name__}），降级下一个")
+                    log.warning("%s，剩余 %d 个供应商", last_error, len(chain) - chain.index(provider) - 1)
+                    continue
+                if not isinstance(content, str):
+                    last_error = RuntimeError(f"{provider['model']} 返回 content 非字符串，降级下一个")
+                    log.warning("%s，剩余 %d 个供应商", last_error, len(chain) - chain.index(provider) - 1)
+                    continue
                 self._last_model = provider["model"]
                 return content
             except httpx.HTTPError as e:

@@ -241,8 +241,14 @@ public final class ConnectorSpecs {
         }
         String to = strOf(root.get("to"), "to");
         for (String addr : to.split(",")) {
-            if (!isEmail(addr.trim())) {
-                throw new BizException(ErrorCode.CONN_SPEC_INVALID, "to 收件人邮箱格式非法: " + addr.trim());
+            String t = addr.trim();
+            // {{param}} 占位符放行 isEmail（运行时按触发参数渲染，下方声明校验兜底）——#157 修复：
+            // 原校验把占位符按字面拒为非法邮箱，预置模板 to={{email}} 三处不成立
+            if (t.matches("\\{\\{[^}]+}}")) {
+                continue;
+            }
+            if (!isEmail(t)) {
+                throw new BizException(ErrorCode.CONN_SPEC_INVALID, "to 收件人邮箱格式非法: " + t);
             }
         }
         String subject = strOf(root.get("subject"), "subject");

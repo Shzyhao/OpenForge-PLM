@@ -50,7 +50,10 @@ public class EmailConnector implements ConnectorSpi {
             Map<String, Object> params = execution.params() == null ? Map.of() : execution.params();
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(spec.from());
-            message.setTo(spec.to().split(","));
+            // to 渲染占位符后再拆分（#157 修复：原直接 split，{{email}} 原样发给 SMTP）
+            message.setTo(java.util.Arrays.stream(
+                    String.valueOf(TemplateRenderer.renderTemplate(spec.to(), params)).split(","))
+                    .map(String::trim).toArray(String[]::new));
             // 主题强制单行：邮件头不允许换行，参数带 CR/LF 时可注入额外邮件头（2026-11-29 五域审查）
             message.setSubject(TemplateRenderer.singleLine(
                     String.valueOf(TemplateRenderer.renderTemplate(spec.subject(), params))));
