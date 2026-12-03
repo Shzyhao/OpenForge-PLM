@@ -1,17 +1,21 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-04（v1.44.0 已发版 · PR #158）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-04（v1.45.0 已发版 · PR #159）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.44.0**（全域审查修复批：四分域并行审查+运行时四探针实锤，P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复+二轮复审。**P0×2**：connector 死信跨租户越权（请求路径显式租户条件）+ JDBC 出站白名单 URL 查询参数绕过（pinnedUrl 剥离主机覆盖参数）；**委托闭环断链修复**（#153：v1.38 读门控误伤 myTasks，v123 探针 3 败回绿）；ECR 回流并发双执行/强制改密绕过/AI SQL 网关加固/SMTP 占位符/同码软删重建/dev-down 跨平台；P2 五页防双击等。PR #158 merge 7dff438） |
-| dev 最新 | 与 main 同步（v1.44.0 回灌 7dff438）；**无在途提交** |
+| 最新发布版 | **v1.45.0**（P3 清扫：CRON 秒位按实际命中数拒绝（等价写法全覆盖）+ 分页 clamp×4 + 初始密码 crypto 随机 + client.ts 响应体超时文案 + ErrorBoundary 全站 + material transition 返回对齐 + Email TOFU 登记；PR #159 merge d9a8ba9。前版 v1.44.0=全域审查修复批 P0×2/P1×8（PR #158 merge 7dff438，#151~#157 关闭）） |
+| dev 最新 | 与 main 同步（v1.45.0 回灌 d9a8ba9）；**无在途提交** |
 | main vs dev | 同步（PR #137 merge 9339dc3） |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-12-04 P3 清扫批（已随 v1.45.0 发版 · PR #159）
+
+全域审查 P3 确定项清扫：CRON 秒位按实际命中数拒绝（覆盖 */1、*/01、0/1、0-59 等价写法；非法秒位统一交 CronExpression 拒绝）· 分页 clamp×4（pageSize 负数/超大值全表返回防线）· 初始密码 Math.random→crypto 随机×2 · client.ts 响应体读取超时显式文案（safePayload 区分读取异常与非 JSON 体——notification mock 缺 text 的 TypeError 仍走兜底，审查 P2 判定收窄）· **ErrorBoundary 全站**（propertyPanels 导入面白屏实纱兜底：非 Error throw 包装+重试渲染按钮）· material transition 返回对象与库对齐（updatedAt 刷新+internal 不再置空 updated_by）· Email TOFU 窗口登记。debug-coder 审查 P2×1/P3×3 全处置。验证：全仓 verify 绿+CI 四 job+四探针全绿。
 
 ## 2026-12-04 全域审查修复批（已随 v1.44.0 发版 · PR #158；#151~#157 已关闭）
 
