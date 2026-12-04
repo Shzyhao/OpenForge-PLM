@@ -1,19 +1,19 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-04（v1.45.0 已发版 · PR #159）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-04（v1.46.0 已发版 · PR #160）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.45.0**（P3 清扫：CRON 秒位按实际命中数拒绝（等价写法全覆盖）+ 分页 clamp×4 + 初始密码 crypto 随机 + client.ts 响应体超时文案 + ErrorBoundary 全站 + material transition 返回对齐 + Email TOFU 登记；PR #159 merge d9a8ba9。前版 v1.44.0=全域审查修复批 P0×2/P1×8（PR #158 merge 7dff438，#151~#157 关闭）） |
-| dev 最新 | 与 main 同步（v1.45.0 回灌 d9a8ba9）；**无在途提交** |
-| main vs dev | 同步（PR #159 merge d9a8ba9）；dev 另有 1 笔 docs 收口（ff0f8b6）随下一版发出 |
+| 最新发布版 | **v1.46.0**（契约层 e2e 扩面 6→8：文档全链 + 连接器「从模板新建」全链；**该路径首跑翻出并修复「从模板新建」链路五处缺陷**（改触发清空已填/预填不进表单/出站体多 body 包裹/内置模板过不了自身校验/订阅主题缺项，#161）；⚠ 行为变更：HTTP 连接器 POST 出站体不再多一层 `body` 包裹（存量排查 SQL 见设计文档 §4.1）；robustness 探针形态修正；dev-up mono 默认池 2→8；PR #160 merge 180a122。前版 v1.45.0=P3 清扫（PR #159 merge d9a8ba9）） |
+| dev 最新 | v1.46.0 回灌 180a122 + 1 笔 docs 收口（本文件快照对齐），随下一版发出；**无功能在途提交** |
+| main vs dev | main = PR #160 merge 180a122（v1.46.0 tag 所在）；dev 领先 1 笔 docs 收口（快照对齐）随下一版发出 |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
-| 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+| 全量测试 | CI 四 job 全绿（e2e 8 路径 + vitest 95）；全仓 verify 18 模块绿；connector 105（v1.46 +7）；真实栈 e2e 8/8（mono / scale-out 双形态）+ 四探针（smoke 35 / authz 21 / robustness 13 / v123 32）；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块**；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言） |
 
-## 2026-12-04 e2e 扩面批：文档/连接器模板流 + 「从模板新建」链路修复（随 v1.46.0 发版）
+## 2026-12-04 e2e 扩面批：文档/连接器模板流 + 「从模板新建」链路修复（已随 v1.46.0 发版 · PR #160；#161 已关闭）
 
 上轮遗留的 e2e 扩面两项落地（骨架7 文档域、骨架8 集成编排器「从模板新建」全链）。**骨架8 首跑即在 v1.45 构建上翻红出五处缺陷**——全部真栈/探针取证后修复（先核后修），各带回归钉子：
 
@@ -31,7 +31,9 @@
 - `robustness-probe.sh`：burst 段原硬编码 `localhost:8081`（mono 下必现 `delta=0`），重启段原不带 `PROFILE` 调 `dev-up`（把 mono 栈换成 full 11 服务）——**此前登记的「探针链负载后首跑波动」真因即此**，已更正；修后 mono 首跑 13/13。
 - `dev-up.sh`：mono 形态默认连接池 2→8（对齐 yml 默认值与 CI）。**#138 量化证据**：ECR 创建需 3 条连接同时在场（变更事务 → 回环启动流程 → 提交后通知回环），默认池 2 的 mono 栈上发起变更单 6/6 必现失败（10s 超时），且变更单回滚而流程实例已提交——留 RUNNING 孤儿实例与「变更评审」待办（与原登记「事务回滚、无脏数据」不符）。冒烟的变更域断言只打 `GET /changes/stats`，从未覆盖创建路径。根修维持判停，重启条件已满足，待拍板。
 
-**验证**：全仓 verify；vitest 95（原 88）；build；e2e 8 路径——mono 多轮 8/8、**scale-out（full 11 服务）8/8**、默认起栈 8/8；四探针全绿（smoke 35 / authz 21 / robustness 13 / v123 32）；`check-syncpoints` 五项全过。debug-coder 审查两轮（一轮 P2×2/P3×8 全处置）。
+**验证**：全仓 verify；vitest 95（原 88）；build；e2e 8 路径——mono 多轮 8/8、**scale-out（full 11 服务）8/8**、默认起栈 8/8、探针重启后 8/8；四探针全绿（smoke 35 / authz 21 / robustness 13 / v123 32）；`check-syncpoints` 五项全过；CI 四 job 全绿（dev 与 PR #160 各一轮）。debug-coder 审查两轮（一轮 P2×2/P3×8、二轮 P2×1/P3×5，全处置）。
+
+**发版与登记**：v1.46.0（PR #160 merge 180a122，tag 同 SHA，main 内容与 dev 验证头 bd2c5a6 树对象一致）；五处缺陷登记 #161 并随版关闭；#138 量化证据已评论至该 issue（根修未动，待拍板）；⚠ 行为变更已写入 Release 说明、PR 正文与设计文档 §4.1。
 
 ## 2026-12-04 P3 清扫批（已随 v1.45.0 发版 · PR #159）
 
@@ -241,7 +243,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 
 **信号驱动组（未触发不开工，判据见对应 issue/部署约束 §2/§4）**：
 1. **MinIO 真容器端到端验证**——接线与双域 IT 已就绪（v1.42：compose 全量透传 MINIO 连接 env、IT 改外部端点直连模式），**阻塞于当前网络 Docker Hub 系镜像拉取全面 denied**（2026-12-04 重试仍 denied）；镜像可用后在 `backend/` 目录按部署约束 §2 一键补验（`EXTRAS=1` + `OPENFORGE_MINIO_IT=1 mvn -pl openforge-doc,openforge-drawing -am test -Dtest='*MinioStorageTest' -Dsurefire.failIfNoSpecifiedTests=false`）
-2. **#138 mono 事务内回环根修——重启条件已满足，待拍板**（2026-12-04 量化见上方 e2e 扩面批：默认池 mono 栈发起变更单必现失败并留孤儿流程实例；已以 dev 默认池对齐 8 作配置缓解，生产形态走 yml 默认 8、负载下仍可触发）。候选：(a) 维持判停，接受负载下的孤儿待办；(b) 中间缓解——afterCommit 通知回环改为连接归还后异步执行（连接需求 3→2，窗口收窄但不消除）；(c) 根修——命令消息 outbox 化。CI 侧 `HIKARI_MAX_POOL=8` 缓解维持
+2. **#138 mono 事务内回环根修——重启条件已满足，待拍板**（2026-12-04 量化见上方 e2e 扩面批：默认池 mono 栈发起变更单必现失败并留孤儿流程实例；已以 dev 默认池对齐 8 作配置缓解，生产形态走 yml 默认 8、负载下仍可触发；量化证据已评论至 #138）。候选：(a) 维持判停，接受负载下的孤儿待办；(b) 中间缓解——afterCommit 通知回环改为连接归还后异步执行（连接需求 3→2，窗口收窄但不消除）；(c) 根修——命令消息 outbox 化。CI 侧 `HIKARI_MAX_POOL=8` 缓解维持
 3. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
 4. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
 5. **规模化议题**——多租户数据量增长后的分区/归档、多消费组扩容（随规模信号）
@@ -277,6 +279,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 9.5. **Git Bash curl 实纱**：`-F "file=@/tmp/x;filename=y"` 复合参数不做 MSYS 路径转换（Windows curl 读不到 POSIX 临时路径，静默空响应）；`--data-binary @/tmp/x` 纯路径形态可以。multipart 上传统一 `cygpath -w` 转换后传 Windows 路径（smoke.sh 图纸节先例）
 9. **前端交付合并门 = 浏览器级真实打开**（#94 教训：设计器只读预览自 #82 交付以来从未被真实打开——构建绿 + locator 断言测不出"节点全叠原点"这类视觉缺陷；自动化时 React 合成事件对 locator/CUA click 无响应，用 `evaluate` 程序化 `.click()`）；#101 扩展：**新页面交付走全页面巡检**（15 界面逐页，检查错误提示/表格渲染/空态一致性）——实锤了分页结构这类"构建绿但用户可见坏"的接口契约缺陷
 10. **大版本测试/更新收尾必做 Docker 资产盘点**：`./scripts/docker-audit.sh` 分析 + `clean` 清理（十二轮实测 12.7GB→1.8GB：失败构建缓存 6.3GB/判停路线 ES 2GB/废弃选型 rabbitmq/悬空层/孤儿卷）。判定锚点已脚本化——保留=运行中容器引用 + `openforge*` 自建产物，其余（含 compose 有定义但零运行的 extras 镜像）一律清掉，需要时重拉分钟级；**先分析后 clean，clean 前过目孤儿卷清单**
+11. **v1.46 实纱四条**：① vitest / Playwright 只转译不做类型检查——改 `src` 后必须 `npm run build`（`bodyTemplateOf` 的 `undefined` 类型错在 vitest 全绿下漏到 build 才翻红；e2e 目录不在 `tsc -b` include 内）；② 探针翻红先怀疑探针自身的环境假设（端口/栈形态/默认池）——「负载后首跑波动」误登记的真因是脚本硬编码 8081 与重启不带 PROFILE；③ `Map.of` 迭代序每个 JVM 实例随机，需要确定顺序的序列化用 `LinkedHashMap`；④ 发布文稿里的计数（审查条数/严重度/测试数）发前交叉核对——PR 正文、Release 说明、issue 草稿同源易漂移，公开后以 commit message 与 README 为准回查
 
 ## 已知技术债 / 遗留
 
