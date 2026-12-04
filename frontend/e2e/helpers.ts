@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type APIResponse, type Locator, type Page, type Response } from '@playwright/test'
 
 /**
  * 契约层 e2e 公共助手（frontend/e2e/，CI stack-smoke 回归）。
@@ -26,4 +26,67 @@ export async function login(page: Page, username = 'admin', password = 'smoke-te
   await page.waitForURL((u) => !u.pathname.includes('login'), { timeout: 30_000 })
   // antd Layout 嵌套（外层 sider + 内层 content），取首个即可
   await expect(page.locator('.ant-layout').first()).toBeVisible()
+}
+
+/** 登录后的 Bearer 请求头（page.request 直调 API 造数据/交叉核对用）。 */
+export async function authHeaders(page: Page): Promise<Record<string, string>> {
+  const token = (await page.evaluate(() => localStorage.getItem('openforge_token'))) ?? ''
+  expect(token, '登录后 localStorage 应有令牌').not.toBe('')
+  return { Authorization: `Bearer ${token}` }
+}
+
+type JsonResp = Response | APIResponse
+
+/**
+ * 断言 JSON 端点 HTTP 200 且业务码为 0，返回 data（非 0/非 2xx 在此给出明确失败点而非 Modal 未关）。
+ * 页面响应（waitForResponse）与 page.request 直调的响应都收。
+ */
+export async function okData(r: JsonResp, what: string): Promise<any> {
+  const text = await r.text()
+  expect(r.status(), `${what} HTTP 应 200: ${text}`).toBe(200)
+  const json = JSON.parse(text)
+  expect(json.code, `${what} 业务码应为 0: ${text}`).toBe(0)
+  return json.data
+}
+
+/** 带登录令牌直调 JSON 端点并断言成功，返回 data（前置数据与交叉核对）。 */
+export async function apiData(
+  page: Page, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, what: string,
+  headers: Record<string, string>, data?: unknown,
+): Promise<any> {
+  return okData(await page.request.fetch(path, { method, headers, data, timeout: 30_000 }), what)
+}
+
+/**
+ * 定位某 Select 本次打开的下拉：页面里别的 Select 的下拉可能还在收起动画中（选项文字相同时会误中），
+ * 用输入框的 aria-controls 认准这一个。rc-select 的 aria-controls 指向下拉里的无障碍列表节点
+ * （空的 role=listbox），真正的选项在它所在的 .ant-select-dropdown 容器下。
+ */
+async function dropdownOf(page: Page, selector: Locator): Promise<Locator> {
+  const listId = await selector.locator('input').getAttribute('aria-controls')
+  return listId
+    ? page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id="${listId}"]`) })
+    : page.locator('.ant-select-dropdown').last()
+}
+
+/** antd Select：mousedown 开下拉后点可见选项（actionability 不稳定；role=option 是屏外 aria 列表）。 */
+export async function pickOption(page: Page, selector: Locator, optionText: string | RegExp) {
+  await selector.locator('.ant-select-selector').dispatchEvent('mousedown')
+  const dropdown = await dropdownOf(page, selector)
+  await dropdown.locator('.ant-select-item-option', { hasText: optionText }).first().click()
+}
+
+/**
+ * 远程搜索型 Select（showSearch + filterOption=false，onSearch 拉选项）：开下拉 → 键入关键字 →
+ * 等这次搜索的响应落定（选项是异步到的，不等会点到空列表/上一轮结果）→ 点首个匹配选项。
+ * searchUrlPart 用于从并发请求里认出搜索请求（如 '/api/v1/parts?'）。
+ */
+export async function searchAndPick(page: Page, selector: Locator, keyword: string, searchUrlPart: string) {
+  await selector.locator('.ant-select-selector').dispatchEvent('mousedown')
+  const searched = page.waitForResponse((r) => r.request().method() === 'GET'
+    && r.url().includes(searchUrlPart) && decodeURIComponent(r.url()).includes(keyword))
+  await selector.locator('input').fill(keyword)
+  await searched
+  const dropdown = await dropdownOf(page, selector)
+  await dropdown.locator('.ant-select-item-option', { hasText: keyword }).first().click()
 }
