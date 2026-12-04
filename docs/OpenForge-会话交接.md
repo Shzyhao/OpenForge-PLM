@@ -9,9 +9,29 @@
 |------|-----|
 | 最新发布版 | **v1.45.0**（P3 清扫：CRON 秒位按实际命中数拒绝（等价写法全覆盖）+ 分页 clamp×4 + 初始密码 crypto 随机 + client.ts 响应体超时文案 + ErrorBoundary 全站 + material transition 返回对齐 + Email TOFU 登记；PR #159 merge d9a8ba9。前版 v1.44.0=全域审查修复批 P0×2/P1×8（PR #158 merge 7dff438，#151~#157 关闭）） |
 | dev 最新 | 与 main 同步（v1.45.0 回灌 d9a8ba9）；**无在途提交** |
-| main vs dev | 同步（PR #137 merge 9339dc3） |
+| main vs dev | 同步（PR #159 merge d9a8ba9）；dev 另有 1 笔 docs 收口（ff0f8b6）随下一版发出 |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+
+## 2026-12-04 e2e 扩面批：文档/连接器模板流 + 「从模板新建」链路修复（随 v1.46.0 发版）
+
+上轮遗留的 e2e 扩面两项落地（骨架7 文档域、骨架8 集成编排器「从模板新建」全链）。**骨架8 首跑即在 v1.45 构建上翻红出五处缺陷**——全部真栈/探针取证后修复（先核后修），各带回归钉子：
+
+| # | 缺陷 | 层 | 修复 | 钉子 |
+|---|---|---|---|---|
+| 1 | 新建连接器填完连接参数后，切换触发方式/输入触发参数，面板已填内容被**整体清空**（表单初始化按 `spec` 对象身份键控，新建态每次渲染传新 `{}`） | 前端 | `ConnectorConfigPanel` 按 spec 内容键控（编排画布步骤面板的同款隐患一并消除） | 面板单测 + 骨架8 |
+| 2 | 「从模板新建」预填从未进表单（v1.38 只修了 stale-closure，新建态面板 `spec` 恒 `{}`） | 前端 | 面板接收 `draft.spec`；无模板类型回落 `{}` | 页面单测×2 + 骨架8 |
+| 3 | HTTP 连接器 POST 出站体多一层 `body` 包裹（设计文档/页面写 `requestTemplate.body`，后端把整个 map 当模板；旧断言 `contains` 没钉住外层） | 前后端契约 | `HttpRestConnector.bodyTemplateOf`：`body` 为唯一键时取 body，其余扁平形态整体即模板 | 集成测试精确体断言×2 + 单测×3 + 骨架8 回显服务 |
+| 4 | 后端四个内置模板缺 `parameterSchema`，过不了自身的占位符闭包校验（保存即 6006） | 后端 | 模板补 `parameterSchema`；HTTP 模板改 body 包裹形状；SMTP 模板 587+STARTTLS（连接器无隐式 TLS）；模板键序确定（`Map.of` 迭代序每 JVM 实例随机） | `ConnectorSpecsTest` 模板合法性/形状/键序 |
+| 5 | 订阅主题下拉缺 `openforge-notify`（后端白名单 9 主题、前端 8 个）——站外渠道触发在 UI 选不到 | 前端 | `EVENT_TOPICS` 补齐；`check-syncpoints.sh` 新增第 5 项「触发主题白名单四处六份对齐」（任一来源解析不出清单即判失败，防假绿） | 骨架8（选 openforge-notify/notify.created）+ 脚本负向自检 |
+
+连带：面板 `requestTemplate` 回读兼容扁平形态、GET 不携带请求体模板；执行弹窗文案更正（试运行计日志 trigger=MANUAL）；e2e 公共 `login` 抽到 `e2e/helpers.ts`；设计文档 §4.1 的 HTTP 示例对齐实现（`endpoint` 包裹层从未实现）并补 `requestTemplate` 取值规则与**存量连接器出站体变更的排查 SQL**。
+
+**探针与脚本**：
+- `robustness-probe.sh`：burst 段原硬编码 `localhost:8081`（mono 下必现 `delta=0`），重启段原不带 `PROFILE` 调 `dev-up`（把 mono 栈换成 full 11 服务）——**此前登记的「探针链负载后首跑波动」真因即此**，已更正；修后 mono 首跑 13/13。
+- `dev-up.sh`：mono 形态默认连接池 2→8（对齐 yml 默认值与 CI）。**#138 量化证据**：ECR 创建需 3 条连接同时在场（变更事务 → 回环启动流程 → 提交后通知回环），默认池 2 的 mono 栈上发起变更单 6/6 必现失败（10s 超时），且变更单回滚而流程实例已提交——留 RUNNING 孤儿实例与「变更评审」待办（与原登记「事务回滚、无脏数据」不符）。冒烟的变更域断言只打 `GET /changes/stats`，从未覆盖创建路径。根修维持判停，重启条件已满足，待拍板。
+
+**验证**：全仓 verify；vitest 95（原 88）；build；e2e 8 路径——mono 多轮 8/8、**scale-out（full 11 服务）8/8**、默认起栈 8/8；四探针全绿（smoke 35 / authz 21 / robustness 13 / v123 32）；`check-syncpoints` 五项全过。debug-coder 审查两轮（一轮 P2×2/P3×8 全处置）。
 
 ## 2026-12-04 P3 清扫批（已随 v1.45.0 发版 · PR #159）
 
@@ -19,7 +39,7 @@
 
 ## 2026-12-04 全域审查修复批（已随 v1.44.0 发版 · PR #158；#151~#157 已关闭）
 
-运行时四探针实锤（smoke 35/0+authz 21/0+v123 29/33 委托链 3 败）+ 四分域并行代码审查（connector+gateway/material+change/ai+knowledge+metadata+project/frontend+scripts），P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复+debug-coder 二轮复审（P1×3/P2×1 全处置——认领条件补 apply_state/JDBC 剥离豁免残留与大写键/EXPIRING_SOON 拆态/凭据段门控回改）。运行时回归：全仓 verify 绿+CI 四 job（e2e 6/6）+四探针全绿（v123 委托链回绿 32/32；robustness 负载后首跑波动登记观察）。审查原始 findings 详见各 issue 正文；**委托权限语义修复=方案 a（本人数据端点豁免）**，语义变更需同步骨架6 断言。
+运行时四探针实锤（smoke 35/0+authz 21/0+v123 29/33 委托链 3 败）+ 四分域并行代码审查（connector+gateway/material+change/ai+knowledge+metadata+project/frontend+scripts），P0×2/P1×8/P2×30+/P3×30+ 全量登记（#151~#157）与三批修复+debug-coder 二轮复审（P1×3/P2×1 全处置——认领条件补 apply_state/JDBC 剥离豁免残留与大写键/EXPIRING_SOON 拆态/凭据段门控回改）。运行时回归：全仓 verify 绿+CI 四 job（e2e 6/6）+四探针全绿（v123 委托链回绿 32/32；robustness 负载后首跑波动登记观察——**2026-12-04 更正：真因是探针自身缺陷，见上节 e2e 扩面批**）。审查原始 findings 详见各 issue 正文；**委托权限语义修复=方案 a（本人数据端点豁免）**，语义变更需同步骨架6 断言。
 
 ## 2026-12-03 协作 e2e + 契约快照批（已随 v1.43.0 发版 · PR #150）
 
@@ -217,22 +237,24 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 5. **性能知识制度化**：画像文档 §5 自检清单（设计期四问/实现期/合并门）→ PR 模板强制勾选 → MAS 验证器 V2+ → CONTRIBUTING 合并门
 6. **流程可视化设计器**：自研 SVG 画布（零依赖）——bpmn-js 评估后否决（引擎为自有 JSON 非 BPMN 2.0，XML 双向映射层是纯开销 + bpmn.io 水印条款）；条件出口由 rules[].to 渲染（expr 标注），edges 仅存 START/APPROVAL 顺序流，部署前规范化剥离死边；节点 x/y 随定义 JSON 原样存储（引擎忽略未知字段，集成测试钉住契约）
 
-## 下一步（按优先级，2026-12-02 重建——旧清单中已交付/已判停项全部清出，划出项备查见文末）
+## 下一步（按优先级，2026-12-04 重建——旧清单中已交付/已判停项全部清出，划出项备查见文末）
 
 **信号驱动组（未触发不开工，判据见对应 issue/部署约束 §2/§4）**：
-1. **MinIO 真容器端到端验证**——接线与双域 IT 已就绪（v1.42：compose 全量透传 MINIO 连接 env、IT 改外部端点直连模式），**阻塞于当前网络 Docker Hub 系镜像拉取全面 denied**；镜像可用后在 `backend/` 目录按部署约束 §2 一键补验（`EXTRAS=1` + `OPENFORGE_MINIO_IT=1 mvn -pl openforge-doc,openforge-drawing -am test -Dtest='*MinioStorageTest' -Dsurefire.failIfNoSpecifiedTests=false`）
-2. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
-3. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
-4. **#138 mono 事务内回环根修（命令消息 outbox 化）**——Hikari pending 告警或流程启动超时工单触发；CI 侧已以 `HIKARI_MAX_POOL=8` 缓解（v1.41 首个真实触发记录见 issue）
+1. **MinIO 真容器端到端验证**——接线与双域 IT 已就绪（v1.42：compose 全量透传 MINIO 连接 env、IT 改外部端点直连模式），**阻塞于当前网络 Docker Hub 系镜像拉取全面 denied**（2026-12-04 重试仍 denied）；镜像可用后在 `backend/` 目录按部署约束 §2 一键补验（`EXTRAS=1` + `OPENFORGE_MINIO_IT=1 mvn -pl openforge-doc,openforge-drawing -am test -Dtest='*MinioStorageTest' -Dsurefire.failIfNoSpecifiedTests=false`）
+2. **#138 mono 事务内回环根修——重启条件已满足，待拍板**（2026-12-04 量化见上方 e2e 扩面批：默认池 mono 栈发起变更单必现失败并留孤儿流程实例；已以 dev 默认池对齐 8 作配置缓解，生产形态走 yml 默认 8、负载下仍可触发）。候选：(a) 维持判停，接受负载下的孤儿待办；(b) 中间缓解——afterCommit 通知回环改为连接归还后异步执行（连接需求 3→2，窗口收窄但不消除）；(c) 根修——命令消息 outbox 化。CI 侧 `HIKARI_MAX_POOL=8` 缓解维持
+3. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
+4. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
 5. **规模化议题**——多租户数据量增长后的分区/归档、多消费组扩容（随规模信号）
 
 **可自主开工的工程候选（按价值排序）**：
-- Playwright e2e 扩面：四骨架 → 审批委托/通知中心/集成编排器等高频页（每批 +1~2 路径，#144 模式复制）
-- 契约层回归扩面：页面 vitest 的 mock 响应形状 → 与真栈响应对齐校验（契约缺陷第二道防线）
+- Playwright e2e 扩面：现有 8 骨架 → BOM（替代组/升版/对比）/ 元数据建模（动态对象 DDL→CRUD）/ 编排画布（CHAIN 建模→整链试运行；SVG 画布交互的可驱动性需先验证）（每批 +1~2 路径，#144 模式复制；出站类契约用进程内回显服务）
+- e2e 类型检查进 CI：e2e 目录不在 `tsc -b` 的 include 内（Playwright 转译不做类型检查），需 `@types/node` devDependency + 独立 `tsc --noEmit` 步骤
+- 契约层回归扩面：contract-snapshot 真栈形状快照按页扩（Doc/Connector 关键字段）
+- 连接器模板变量说明展示：presets 的 `variables`（变量名+说明）前端未使用——可做成占位符提示
 
 **已完结（从旧清单划出）**：mono 刀 2 评估完成不实施（回环均有缓存/低频，直调化收益≈零，见 mono 设计 §3.2）· 连接器与行业模板包 = #145 门控（需外部场景输入）· Milvus/Neo4j/ES = 随规模引入
 
-**近期已完成（旧清单划出备查）**：站内通知/审批委托/回收站（v1.23）· 订阅通知/保留期/vitest 基线/rocketmq profile（v1.24）· 动态对象回收站/渠道模板预置/健壮性专项（v1.26）· 通知渠道全家桶 SMTP/钉钉/飞书/WEBHOOK（v1.22）· 审签接流程/多模型分流（v1.25）· R14 全页 vitest（v1.29）· MinIO 灰度就绪件（v1.26）· 流程工具化四脚本+起栈冒烟门（v1.40）· 契约层 e2e 四骨架（v1.41）
+**近期已完成（旧清单划出备查）**：站内通知/审批委托/回收站（v1.23）· 订阅通知/保留期/vitest 基线/rocketmq profile（v1.24）· 动态对象回收站/渠道模板预置/健壮性专项（v1.26）· 通知渠道全家桶 SMTP/钉钉/飞书/WEBHOOK（v1.22）· 审签接流程/多模型分流（v1.25）· R14 全页 vitest（v1.29）· MinIO 灰度就绪件（v1.26）· 流程工具化四脚本+起栈冒烟门（v1.40）· 契约层 e2e 四骨架（v1.41）· 协作 e2e 两路径 + 契约快照（v1.43）· 文档/连接器模板流 e2e 两路径 + 「从模板新建」链路修复（v1.46）
 
 ### v1.11.0 冒烟证据快照（2026-09-05）
 

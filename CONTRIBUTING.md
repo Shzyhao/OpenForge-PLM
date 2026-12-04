@@ -33,7 +33,7 @@ git push -u origin feature/auth-jwt
 
 - [ ] **验证器先行**：新功能附带测试（先写或同步写验收测试），无测试的 PR 不予合并；
 - [ ] 确定性验证通过：编译零错、单测全绿、Lint 无高危（统一入口 `bash scripts/verify-all.sh`——重定向日志 + EXIT 汇总，防管道假绿）；
-- [ ] 同步点检查通过：`bash scripts/check-syncpoints.sh`（新权限码/连接器类型/事件/服务四组对齐，见 [开发约定](docs/OpenForge-开发约定.md)）；动网关改动必须等 CI **stack-smoke** job 全绿（起栈冒烟合并门，v1.38.0 P0 回归教训）；
+- [ ] 同步点检查通过：`bash scripts/check-syncpoints.sh`（新权限码/连接器类型/事件/服务/触发主题白名单五组对齐，见 [开发约定](docs/OpenForge-开发约定.md)）；动网关改动必须等 CI **stack-smoke** job 全绿（起栈冒烟合并门，v1.38.0 P0 回归教训）；
 - [ ] 架构依赖规则不破坏（跨域禁止直读他域数据库等，见架构文档 6.3）；
 - [ ] 提交信息符合 Conventional Commits（见下）；
 - [ ] 涉及 AI/安全面的改动需额外说明权限影响。
