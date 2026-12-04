@@ -21,7 +21,12 @@ export OPENFORGE_CONNECTOR_EGRESS_ALLOW_PRIVATE="${OPENFORGE_CONNECTOR_EGRESS_AL
 # 凭据加密主密钥：固定开发默认（32 字节 base64）保证重启后 dev 库凭据仍可解密；
 # 生产必须显式注入 OPENFORGE_CONNECTOR_MASTER_KEY（prod compose 不给默认值，未配置=凭据功能拒绝）
 export OPENFORGE_CONNECTOR_MASTER_KEY="${OPENFORGE_CONNECTOR_MASTER_KEY:-b3BlbmZvcmdlLWRldi1tYXN0ZXIta2V5LTAxMjM0NTY=}"
-export HIKARI_MAX_POOL="${HIKARI_MAX_POOL:-2}" HIKARI_MIN_IDLE="${HIKARI_MIN_IDLE:-1}"
+# 连接池：full 形态各服务独立小池（回环跨进程、不共享池），11×2=22 PG 连接单人开发足够。
+# mono 形态默认对齐 yml 默认值与 CI（8）：单进程内「变更事务 T1 → 回环启动流程 T2 → T2 提交后的
+# 通知回环 T3」需 3 条连接同时在场，池=2 时发起变更单必现 10s 超时，且变更单回滚而流程实例已提交
+# （孤儿待办）——判停观察 #138；2026-12-04 e2e 在探针重启后的默认池栈上实锤 6/6 复现
+if [ "${PROFILE:-full}" = "mono" ]; then DEFAULT_POOL=8; else DEFAULT_POOL=2; fi
+export HIKARI_MAX_POOL="${HIKARI_MAX_POOL:-$DEFAULT_POOL}" HIKARI_MIN_IDLE="${HIKARI_MIN_IDLE:-1}"
 
 echo "=== [1/4] 基础依赖 (PostgreSQL；Redis/MinIO 为 extras 可选) ==="
 docker compose -f "$ROOT/docker-compose.yml" up -d

@@ -45,7 +45,7 @@ groups:
           summary: "JVM RSS 越界: {{ $labels.job }}"
           description: "{{ $labels.job }} RSS {{ $value | humanize1024 }}B 超过 400MB 上界（基线 ~200MB），排查泄漏。"
 
-      # PG 连接池饱和：Hikari pending 线程 > 0 持续 5 分钟（dev 池=2，prod 按容量调阈值）
+      # PG 连接池饱和：Hikari pending 线程 > 0 持续 5 分钟（dev full 形态池=2、mono 开发态 8，prod 按容量调阈值）
       - alert: OpenForgeHikariPending
         expr: hikaricp_connections_pending{job=~"openforge-.*"} > 0
         for: 5m
