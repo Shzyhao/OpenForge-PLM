@@ -45,6 +45,8 @@ export const EVENT_TOPICS: Record<string, string[]> = {
   'openforge-connector': ['connector.published'],
   'openforge-material': ['part.released', 'bom.published'],
   'openforge-drawing': ['drawing.released', 'drawing.obsolete'],
+  // 通知渠道（v1.24 notify.created）：后端白名单 9 主题，此前下拉清单漏它——站外渠道触发在 UI 选不到
+  'openforge-notify': ['notify.created'],
 }
 
 export interface TriggerForm {

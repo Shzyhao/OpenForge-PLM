@@ -33,6 +33,60 @@ function paramsOf(spec: Record<string, unknown>): ParamDef[] {
   return rows.length > 0 ? rows : [{ name: '', required: false }]
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/**
+ * 请求体模板回读——requestTemplate 两种形态：设计文档 §4.1 的 {body:{…}}（页面写出/后端模板）
+ * 与直连 API 建的扁平 {…}；此前只认 .body，扁平 spec 打开编辑即丢模板。
+ * 仅当 body 是唯一键才取 body（与后端 HttpRestConnector.bodyTemplateOf 同一判定）：扁平模板里
+ * body 是对象但另有兄弟键时整体进编辑框，保存后外面再包一层 body，出站体保持原样。
+ */
+function bodyTemplateOf(spec: Record<string, unknown>): Record<string, unknown> {
+  const tpl = spec.requestTemplate as Record<string, unknown> | undefined
+  const body = tpl?.body
+  return tpl && isPlainObject(body) && Object.keys(tpl).length === 1 ? body : (tpl ?? {})
+}
+
+/** spec → 表单初始值（纯函数：按内容键控的 memo 入参）。 */
+function initialValuesOf(spec: Record<string, unknown>): Record<string, unknown> {
+  return {
+    method: (spec.method as string) ?? 'POST',
+    url: (spec.url as string) ?? '',
+    headersText: JSON.stringify(spec.headers ?? {}, null, 2),
+    bodyText: JSON.stringify(bodyTemplateOf(spec), null, 2),
+    timeoutMs: (spec.timeoutMs as number) ?? 5000,
+    maxAttempts: (spec.retry as { maxAttempts?: number })?.maxAttempts ?? 1,
+    backoffMs: (spec.retry as { backoffMs?: number })?.backoffMs ?? 500,
+    credentialRef: (spec.credentialRef as string) ?? undefined,
+    jdbcUrl: (spec.datasource as { jdbcUrl?: string })?.jdbcUrl ?? '',
+    username: (spec.datasource as { username?: string })?.username ?? '',
+    passwordRef: (spec.passwordRef as string) ?? undefined,
+    tablesText: ((spec.allowedTables as string[]) ?? []).join(','),
+    sqlTemplate: (spec.sqlTemplate as string) ?? '',
+    maxRows: (spec.maxRows as number) ?? 200,
+    smtpHost: (spec.host as string) ?? '',
+    smtpPort: (spec.port as number) ?? 587,
+    smtpStarttls: (spec.starttls as boolean) ?? true,
+    smtpFrom: (spec.from as string) ?? '',
+    smtpTo: (spec.to as string) ?? '',
+    smtpSubject: (spec.subject as string) ?? '',
+    smtpBodyText: (spec.bodyText as string) ?? '',
+    smtpTimeoutMs: (spec.timeoutMs as number) ?? 10000,
+    ddWebhookUrl: (spec.webhookUrl as string) ?? '',
+    ddMsgtype: (spec.msgtype as string) ?? 'text',
+    ddTitle: (spec.title as string) ?? '',
+    ddTextTemplate: (spec.textTemplate as string) ?? '',
+    ddAtMobiles: (spec.atMobiles as string) ?? '',
+    fsWebhookUrl: (spec.webhookUrl as string) ?? '',
+    fsMsgType: (spec.msgType as string) ?? 'text',
+    fsTextTemplate: (spec.textTemplate as string) ?? '',
+    notifyTimeoutMs: (spec.timeoutMs as number) ?? 5000,
+    params: paramsOf(spec),
+  }
+}
+
 function parseJsonText(text: string, field: string): unknown {
   const trimmed = text.trim()
   if (!trimmed) return {}
@@ -48,40 +102,15 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
   function ConnectorConfigPanel({ connType, spec, credentials }, ref) {
     const [form] = Form.useForm()
 
-    const initialValues = useMemo(() => ({
-      method: (spec.method as string) ?? 'POST',
-      url: (spec.url as string) ?? '',
-      headersText: JSON.stringify(spec.headers ?? {}, null, 2),
-      bodyText: JSON.stringify((spec.requestTemplate as Record<string, unknown>)?.body ?? {}, null, 2),
-      timeoutMs: (spec.timeoutMs as number) ?? 5000,
-      maxAttempts: (spec.retry as { maxAttempts?: number })?.maxAttempts ?? 1,
-      backoffMs: (spec.retry as { backoffMs?: number })?.backoffMs ?? 500,
-      credentialRef: (spec.credentialRef as string) ?? undefined,
-      jdbcUrl: (spec.datasource as { jdbcUrl?: string })?.jdbcUrl ?? '',
-      username: (spec.datasource as { username?: string })?.username ?? '',
-      passwordRef: (spec.passwordRef as string) ?? undefined,
-      tablesText: ((spec.allowedTables as string[]) ?? []).join(','),
-      sqlTemplate: (spec.sqlTemplate as string) ?? '',
-      maxRows: (spec.maxRows as number) ?? 200,
-      smtpHost: (spec.host as string) ?? '',
-      smtpPort: (spec.port as number) ?? 587,
-      smtpStarttls: (spec.starttls as boolean) ?? true,
-      smtpFrom: (spec.from as string) ?? '',
-      smtpTo: (spec.to as string) ?? '',
-      smtpSubject: (spec.subject as string) ?? '',
-      smtpBodyText: (spec.bodyText as string) ?? '',
-      smtpTimeoutMs: (spec.timeoutMs as number) ?? 10000,
-      ddWebhookUrl: (spec.webhookUrl as string) ?? '',
-      ddMsgtype: (spec.msgtype as string) ?? 'text',
-      ddTitle: (spec.title as string) ?? '',
-      ddTextTemplate: (spec.textTemplate as string) ?? '',
-      ddAtMobiles: (spec.atMobiles as string) ?? '',
-      fsWebhookUrl: (spec.webhookUrl as string) ?? '',
-      fsMsgType: (spec.msgType as string) ?? 'text',
-      fsTextTemplate: (spec.textTemplate as string) ?? '',
-      notifyTimeoutMs: (spec.timeoutMs as number) ?? 5000,
-      params: paramsOf(spec),
-    }), [spec])
+    // 表单初始化按 spec 的「内容」键控，不按对象身份：调用方每次渲染可能传等价的新对象
+    // （新建态的 {}、画布未配置步骤的 stepSpec ?? {}），按身份判定会在父组件每次重渲染时
+    // setFieldsValue 把用户刚填的连接参数整体清空（v1.46 e2e 实锤：填完 URL/请求体/参数后
+    // 切一下触发方式即全部丢失）。内容真变（换模板/换步骤）才重置。
+    const specKey = JSON.stringify(spec)
+    const initialValues = useMemo(
+      () => initialValuesOf(spec),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [specKey])
 
     useEffect(() => {
       form.setFieldsValue(initialValues)
@@ -156,7 +185,8 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
             timeoutMs: values.timeoutMs,
             ...(values.credentialRef ? { credentialRef: values.credentialRef } : {}),
             parameterSchema: params,
-            ...(Object.keys(body).length > 0 ? { requestTemplate: { body } } : {}),
+            // GET 无请求体：模板预填后把 Method 改成 GET 是必经路径，带着请求体模板保存会被后端拒（6006）
+            ...(values.method !== 'GET' && Object.keys(body).length > 0 ? { requestTemplate: { body } } : {}),
             retry: { maxAttempts: values.maxAttempts, backoffMs: values.backoffMs },
           } as unknown as Record<string, unknown>
         }

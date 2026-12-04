@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** spec 解析校验单测：合法解析、非法拒绝（错误码 6006）、占位符闭包。 */
@@ -116,5 +117,41 @@ class ConnectorSpecsTest {
                  "requestTemplate":{"body":{"a":1}}}
                 """), mapper, true))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    @DisplayName("内置模板 spec 均通过各自类型的解析校验（「从模板新建」保存即合法，不再 6006）")
+    void presetsAreValidSpecs() {
+        for (com.openforge.connector.dto.ConnectorPreset preset
+                : com.openforge.connector.dto.ConnectorPreset.notifyPresets()) {
+            // 模板不带凭据引用；分发与 ConnectorDefinitionService.validateSpec 一致
+            assertThatCode(() -> {
+                switch (preset.connType()) {
+                    case ConnectorSpecs.TYPE_HTTP_REST -> ConnectorSpecs.parseHttpRest(preset.spec(), mapper, true);
+                    case ConnectorSpecs.TYPE_SMTP_EMAIL -> ConnectorSpecs.parseSmtpEmail(preset.spec(), mapper, true);
+                    case ConnectorSpecs.TYPE_DINGTALK_BOT -> ConnectorSpecs.parseDingTalkBot(preset.spec(), mapper, true);
+                    case ConnectorSpecs.TYPE_FEISHU_BOT -> ConnectorSpecs.parseFeishuBot(preset.spec(), mapper, true);
+                    default -> throw new IllegalArgumentException("模板类型无解析器: " + preset.connType());
+                }
+            }).as(preset.connType()).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("HTTP 模板的请求体模板为设计文档形状（body 子对象），与页面写出一致")
+    void httpPresetUsesBodyWrappedTemplate() {
+        Map<String, Object> httpPreset = com.openforge.connector.dto.ConnectorPreset.notifyPresets().stream()
+                .filter(p -> ConnectorSpecs.TYPE_HTTP_REST.equals(p.connType()))
+                .findFirst().orElseThrow().spec();
+        assertThat(httpPreset.get("requestTemplate"))
+                .isEqualTo(Map.of("body", Map.of("title", "{{title}}", "content", "{{content}}")));
+        // 模板变量全部已在 parameterSchema 声明（占位符闭包）
+        assertThat(httpPreset.get("parameterSchema")).isEqualTo(Map.of("type", "object",
+                "properties", Map.of("title", Map.of("type", "string"), "content", Map.of("type", "string"))));
+        // 模板键序确定（Map.of 迭代序每个 JVM 实例随机——页面回显的模板文本顺序曾随重启漂移）
+        Map<?, ?> body = (Map<?, ?>) ((Map<?, ?>) httpPreset.get("requestTemplate")).get("body");
+        assertThat(body.keySet().stream().map(String::valueOf).toList()).containsExactly("title", "content");
+        assertThat(httpPreset.keySet().stream().toList())
+                .startsWith("schemaVersion", "method", "url", "requestTemplate").endsWith("parameterSchema");
     }
 }

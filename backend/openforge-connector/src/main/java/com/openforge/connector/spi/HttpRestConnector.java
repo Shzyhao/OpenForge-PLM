@@ -69,7 +69,7 @@ public class HttpRestConnector implements ConnectorSpi {
         if (!"GET".equals(spec.method()) && spec.requestTemplate() != null && !spec.requestTemplate().isEmpty()) {
             String json;
             try {
-                Object rendered = TemplateRenderer.renderTemplate(spec.requestTemplate(), params);
+                Object rendered = TemplateRenderer.renderTemplate(bodyTemplateOf(spec.requestTemplate()), params);
                 json = objectMapper.writeValueAsString(rendered);
             } catch (BizException e) {
                 throw e;
@@ -116,6 +116,20 @@ public class HttpRestConnector implements ConnectorSpi {
 
     private boolean hasContentType(HttpRestSpec spec) {
         return spec.headers().keySet().stream().anyMatch(k -> k.equalsIgnoreCase("content-type"));
+    }
+
+    /**
+     * 请求体模板取值（设计文档 §4.1）：requestTemplate.body 承载模板。此前整个 requestTemplate 被当模板
+     * 渲染，页面按文档形状写出的 {body:{…}} 出站即多一层 body 包裹——用户填 {"a":"{{a}}"}、上游收到
+     * {"body":{"a":…}}（v1.46 e2e 回显服务实锤；旧断言用 contains 没钉住外层）。
+     *
+     * <p>仅当 body 是<b>唯一键</b>才取 body：文档形状与页面写出的恒为单键 {body:{…}}；扁平形态
+     * （直连 API 建的 spec）里恰有 body 对象键加兄弟键时（{body:{…},title:x}）整体仍是模板，不剥层。
+     * 二者的歧义面由此收敛到「扁平模板恰好只有 body 一个键」这一种字面重合——按文档语义解释。
+     */
+    static Object bodyTemplateOf(Map<String, Object> requestTemplate) {
+        Object body = requestTemplate.get("body");
+        return body instanceof Map<?, ?> && requestTemplate.size() == 1 ? body : requestTemplate;
     }
 
     /** 响应体流式读取：最多 MAX_BODY_BYTES + 1 字节——超限即停（不再向内存读入），truncated 标注。 */
