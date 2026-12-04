@@ -33,7 +33,7 @@
 1. **WSL2 限流**：`scripts/.wslconfig.template` → `%UserProfile%\.wslconfig`（默认仅 PG 场景 memory=2GB；启用 extras/rocketmq/nacos 时 4GB）+ autoMemoryReclaim，`wsl --shutdown` 后生效；
 2. **JVM 参数瘦身**（dev-up.sh）：`-XX:+UseSerialGC`（小堆下原生开销比 G1 少 50~150MB/服务）、`-Xss512k`（默认 1MB × 每服务数十线程）、`-XX:MaxDirectMemorySize=64m`、元空间上限 256m→200m——**v1.9.x 实装**（#62 曾误只在 MAVEN_OPTS 生效，服务 JVM 一直跑默认 G1，详见 §8）；
 3. **构建期限流 + 智能跳过**：`MAVEN_OPTS=-Xmx512m`；dev-up 默认按源码新旧自动跳过构建（原每次全量 `clean package`，构建峰值曾是闪退直接诱因）；`SKIP_BUILD=1` 强制复用；
-4. **线程/连接显式化**：Tomcat `threads.max: 20`（默认 200）+ Hikari `maximum-pool-size: 5`（默认 10），已环境变量化（`TOMCAT_MAX_THREADS`/`HIKARI_MAX_POOL` 等，默认值不变）——dev-up 传 10/2（9×2=18 PG 连接，单人开发足够）；除网关（WebFlux/Netty，无 Tomcat/数据源）；
+4. **线程/连接显式化**：Tomcat `threads.max: 20`（默认 200）+ Hikari `maximum-pool-size: 5`（默认 10），已环境变量化（`TOMCAT_MAX_THREADS`/`HIKARI_MAX_POOL` 等，默认值不变）——dev-up full 形态传 10/2（9×2=18 PG 连接，单人开发足够）；mono 形态默认池 8（v1.46：发起变更单需 3 条连接同时在场——变更事务 → 回环启动流程 → 提交后通知回环，池=2 必现超时并留孤儿流程实例，见 #138）；除网关（WebFlux/Netty，无 Tomcat/数据源）；
 5. **启动集瘦身**：dev-up `PROFILE=core|lite|full` 预设（机器吃紧时的第一入口；A4 模块注册：不启动的服务不注册不路由）。
 
 ### 2.2 Linux / CI / 容器生产

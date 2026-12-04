@@ -212,17 +212,16 @@ CREATE INDEX idx_conn_exec_log_conn ON conn_exec_log (tenant_id, conn_id, create
 
 spec_json 顶层携带 `"schemaVersion": 1`。MVP 为单步语义（字段直接置于顶层）；P3 多步骤编排升级为 `steps[]` + `edges[]`（schemaVersion: 2）时按版本字段兼容解析——v1 契约不变，无破坏性迁移。
 
-**HTTP/REST**：
+**HTTP/REST**（字段在顶层——与 `ConnectorSpecs.parseHttpRest` 的实际读取一致；早期示例里的
+`endpoint` 包裹层并未实现，照旧示例建 spec 会报 `method 不能为空`）：
 
 ```json
 {
   "schemaVersion": 1,
-  "endpoint": {
-    "method": "POST",
-    "url": "https://erp.example.com/api/v1/inventory/query",
-    "headers": { "Content-Type": "application/json" },
-    "timeoutMs": 5000
-  },
+  "method": "POST",
+  "url": "https://erp.example.com/api/v1/inventory/query",
+  "headers": { "Accept": "application/json" },
+  "timeoutMs": 5000,
   "credentialRef": "cred_erp_main",
   "parameterSchema": {
     "type": "object",
@@ -233,6 +232,25 @@ spec_json 顶层携带 `"schemaVersion": 1`。MVP 为单步语义（字段直接
   "retry": { "maxAttempts": 3, "backoffMs": 500 }
 }
 ```
+
+> **`requestTemplate` 取值规则（v1.46 修正）**：`body` 为**唯一键**时请求体模板取 `requestTemplate.body`
+> （上例，页面与内置模板写出的恒为此形状）；其余形态整体即模板——直连 API 建的扁平
+> `{"title":"{{title}}"}`，或 `body` 是对象但另有兄弟键的 `{"body":{…},"title":"x"}`。
+> v1.14~v1.45 的实现把整个 `requestTemplate` 当模板渲染：按上例建出的连接器实际出站体是
+> `{"body":{"materialNumber":…}}`（多一层包裹），v1.46 起为 `{"materialNumber":…}`。
+>
+> **存量影响**：经页面创建的 HTTP 连接器、经编排画布创建的链里的 HTTP 步骤（spec 均为单键 `{body:{…}}`，
+> 链步骤走同一个出站实现）升级后出站体去掉外层 `body`；曾按旧包裹行为适配上游的，需把请求体模板改成
+> 实际要发的 JSON。**存储形态恰为单键 `{body:{…}}` 的，恒按「内层即模板」解释**——经 API 建的扁平模板
+> 若恰好只有 `body` 一个键也会被解包；要发顶层单 `body` 键的 JSON，在请求体模板里多包一层即可
+> （页面保存时本就会包一层）。版本快照不隔离出站行为（按当前代码即时渲染）。排查存量连接器
+> （不限类型——链的步骤 spec 也在 `spec_json` 里；多键扁平模板若 `body` 恰好排首位也会命中，
+> 但其出站行为未变，命中后请确认对应 `requestTemplate` 是否单键）：
+>
+> ```sql
+> SELECT tenant_id, id, conn_type, conn_code, conn_name, status FROM conn_definition
+> WHERE deleted = 0 AND spec_json LIKE '%"requestTemplate":{"body":%';
+> ```
 
 **JDBC 只读**：
 

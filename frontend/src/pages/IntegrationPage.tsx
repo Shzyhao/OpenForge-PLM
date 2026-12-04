@@ -75,9 +75,8 @@ export default function IntegrationPage() {
   // fetch 回来后调 applyPreset 恒不命中，「从模板新建」预填从未生效）
   const applyPreset = (t: ConnType, list?: ConnectorPreset[]) => {
     const preset = (list ?? presets).find((x) => x.connType === t)
-    if (preset) {
-      setDraft((d) => ({ ...d, spec: { ...preset.spec } }))
-    }
+    // 无模板的类型（JDBC/CHAIN）回落空 spec——面板按默认值起表单，不残留上一类型的模板值
+    setDraft((d) => ({ ...d, spec: preset ? { ...preset.spec } : {} }))
   }
   const [newType, setNewType] = useState<ConnType>('HTTP_REST')
   const [triggerParamsText, setTriggerParamsText] = useState('{}')
@@ -903,7 +902,9 @@ export default function IntegrationPage() {
         <div style={{ marginTop: 20 }}>
           <ConnectorConfigPanel
             ref={panelRef} connType={draft.connType}
-            spec={editing && draft.connType === editing.connType ? draft.spec : {}}
+            // 新建态=draft.spec 承载当前类型的模板（v1.46 e2e 实锤：此前新建态恒传 {}，
+            // 「从模板新建」预填从未进表单；且每次渲染新对象致面板重置——见 ConnectorConfigPanel）
+            spec={draft.spec}
             credentials={credentials} />
         </div>
         <Card size="small" title="触发（P2-2：发布后生效；随版本快照不可变）" style={{ marginTop: 16 }}>
@@ -954,7 +955,7 @@ export default function IntegrationPage() {
         title={`执行：${testing?.connName ?? ''}`}
         open={!!testing} onCancel={() => setTesting(null)} footer={null} width={680}>
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-          参数（JSON 对象；必填参数须齐备）——试运行走草稿语义不计日志；正式调用按编码走已发布版本并计执行日志
+          参数（JSON 对象；必填参数须齐备）——试运行按当前 spec 执行（草稿亦可，计日志 trigger=MANUAL）；正式调用按编码走已发布版本（计日志 trigger=API）
         </Typography.Text>
         <Input.TextArea rows={4} value={paramText} onChange={(e) => setParamText(e.target.value)}
           style={{ fontFamily: 'monospace' }} />

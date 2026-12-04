@@ -101,6 +101,57 @@ class ConnectorIntegrationTest {
     }
 
     @Test
+    @DisplayName("requestTemplate 扁平形态（无 body 子对象）：整体即请求体模板")
+    void flatRequestTemplateIsWholeBody() throws Exception {
+        grantPermissions();
+        String created = mockMvc.perform(post("/api/v1/connectors").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"connCode":"flat_tpl","connName":"扁平模板","connType":"HTTP_REST",
+                                 "spec":{"schemaVersion":1,"method":"POST","url":"http://localhost:%d/inventory-flat",
+                                  "parameterSchema":{"type":"object","properties":{"title":{"type":"string"}}},
+                                  "requestTemplate":{"title":"{{title}}","content":"static"}}}
+                                """.formatted(mockPort)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        long connId = com.jayway.jsonpath.JsonPath.parse(created).read("$.data.id", Long.class);
+
+        mockMvc.perform(post("/api/v1/connectors/" + connId + "/test").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"params\":{\"title\":\"T1\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+        // 扁平模板不被剥层也不被加层；整值占位符按原始类型替换
+        assertThat(lastBody.get()).isEqualTo("{\"title\":\"T1\",\"content\":\"static\"}");
+    }
+
+    @Test
+    @DisplayName("扁平模板里 body 是对象但另有兄弟键：整体即请求体，不剥层（审查 P2 回归钉子）")
+    void flatTemplateWithBodyKeyAndSiblingKeepsWholeMap() throws Exception {
+        grantPermissions();
+        String created = mockMvc.perform(post("/api/v1/connectors").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"connCode":"flat_body_key","connName":"扁平含 body 键","connType":"HTTP_REST",
+                                 "spec":{"schemaVersion":1,"method":"POST","url":"http://localhost:%d/inventory-bodykey",
+                                  "parameterSchema":{"type":"object","properties":{"title":{"type":"string"}}},
+                                  "requestTemplate":{"body":{"text":"hi"},"title":"{{title}}"}}}
+                                """.formatted(mockPort)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        long connId = com.jayway.jsonpath.JsonPath.parse(created).read("$.data.id", Long.class);
+
+        mockMvc.perform(post("/api/v1/connectors/" + connId + "/test").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"params\":{\"title\":\"T\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+        assertThat(lastBody.get()).isEqualTo("{\"body\":{\"text\":\"hi\"},\"title\":\"T\"}");
+    }
+
+    @Test
     @DisplayName("全流程：凭据加密→建模校验→发布→试运行成功→执行日志")
     void fullFlow() throws Exception {
         grantPermissions();
@@ -163,7 +214,10 @@ class ConnectorIntegrationTest {
                 .andExpect(jsonPath("$.data.httpStatus").value(200))
                 .andExpect(jsonPath("$.data.body").value("{\"stock\":42}"));
         assertThat(lastAuthHeader.get()).isEqualTo("Bearer s3cr3t-token-value");
-        assertThat(lastBody.get()).contains("\"materialNumber\":\"M001\"");
+        // 出站体=模板原样渲染（requestTemplate.body 承载模板）——精确相等钉住外层形状：
+        // 此前整个 requestTemplate 被当模板，上游收到 {"body":{"materialNumber":…}}（v1.46 实纱），
+        // 旧断言 contains 对两种形状都成立，没钉住
+        assertThat(lastBody.get()).isEqualTo("{\"materialNumber\":\"M001\"}");
         assertThat(jdbc.queryForObject(
                 "SELECT status FROM conn_exec_log WHERE conn_id = ? ORDER BY id DESC LIMIT 1",
                 String.class, connId)).isEqualTo("SUCCESS");

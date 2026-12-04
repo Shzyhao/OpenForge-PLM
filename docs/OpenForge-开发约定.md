@@ -42,10 +42,13 @@
 | 新权限码 | V 迁移种子 → 注解 → 前端门控 → 测试 stub | 上线即 2004 |
 | 新连接器类型 | SUPPORTED_TYPES / parseSpec / validateSpec / credential 提取 | 四处报同一句「不支持的连接器类型」 |
 | 新事件 | emit → consumer 订阅面 → ingest 映射 | 事件静默丢失 |
+| 新触发主题 | connector yml allowed+subscribe → mono yml allowed+subscribe → `TriggerSpecs.DEFAULT_TOPICS` → 前端 `EVENT_TOPICS`（四处共六份清单） | UI 选不到主题 / 保存被拒 |
 | 新服务 | repackage execution → module-routes → dev-up SERVICES → prometheus exposure | 路由 500 / 监控盲区 |
 | 生产方法签名变更 | grep 全仓调用方 + 测试 stub 面 | 编译错/NPE（assignRoles 三轮实锤） |
 
-以上第 1/2/4 类已由 `scripts/check-syncpoints.sh` 机器检查（PR 前跑，CI 可挂 `--strict`）。
+以上第 1/2/4 类与触发主题白名单已由 `scripts/check-syncpoints.sh` 机器检查（PR 前跑，CI 可挂 `--strict`）。
+触发主题这组两次漂移（v1.39 Java 兜底/mono yml 漏 notify，v1.46 前端下拉漏 notify）才补上机器检查——
+**同一份清单在仓库里出现第二份拷贝时，就该进同步点脚本**。
 
 ## 四、前端约定
 
@@ -77,6 +80,15 @@
     语义，断言必须先打开行内标题链接触发回流。
   - 全新库类缺陷（"陈库绿新库挂"）九成是种子链缺口——两批四连实纱（sys_tenant/等）；
     本地用侧端口 + `PG_DB` 指新库仿真，分钟级定位。
+  - **出站契约用测试进程内回显服务**（`127.0.0.1` 随机端口，出站白名单含它）记录真实请求方法/头/体，
+    零外部依赖——`integration.e2e.ts` 首跑即钉出「请求体多一层 body 包裹」。凡页面表单会被后端
+    原样转成外部请求的字段，都值得这样对一次字节。
+  - 同页多个 Modal 常驻 DOM（关闭只是隐藏）：用 `.ant-modal:visible` + 标题文本锚定当前弹窗；
+    无 `name` 的 `Form.Item`（纯展示型 Select）label 无 `for`，按 `.ant-select` 已选文本或
+    `.ant-form-item` 文本定位。
+  - 唯一后缀在**用例体内**取（`runSuffix()`）——模块顶层常量在重试复用 worker 进程时不变，
+    带唯一键的数据（connCode）会撞车。
+  - 断言失败先看 `test-results/**/error-context.md` 的页面快照实值再改（文档初始版本是 `A/0` 不是 `0/0`）。
 
 ## 六、环境与构建纪律
 

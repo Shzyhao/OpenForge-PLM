@@ -13,6 +13,9 @@
 #      与实现面引用；TYPE_ 常量须全部入 SUPPORTED_TYPES
 #   3) 事件主题盘点：全仓 emit 主题 vs 消费者订阅面（只告警——消息触发连接器的动态订阅属合法未订）
 #   4) 服务注册点：每个可运行模块须有 repackage、dev-up 端口表、prometheus job（库模块跳过）
+#   5) 触发主题白名单对齐：connector yml / mono yml（allowed 与 subscribe 各一份）/ TriggerSpecs Java
+#      兜底 / 前端 EVENT_TOPICS 下拉——四处共六份清单须一致（v1.39 漏过 Java 兜底与 mono yml，
+#      v1.46 e2e 又实锤前端下拉缺 openforge-notify：站外渠道触发在 UI 选不到）
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STRICT=0; [ "${1:-}" = "--strict" ] && STRICT=1
@@ -63,7 +66,7 @@ def report(ok_items, warn_items, fail_items):
     for m in ok_items:
         print(f"  ✓ {m}")
 
-print("=== [1/4] 权限码三方对齐（注解 / 种子 / 前端） ===")
+print("=== [1/5] 权限码三方对齐（注解 / 种子 / 前端） ===")
 CODE = r'[a-z][a-z_]*:[a-z_:]+'
 ann_codes, seed_codes, fe_codes = set(), set(), set()
 for p in walk(backend, '.java'):
@@ -87,7 +90,7 @@ if not f1:
     o1.append(f"注解 {len(ann_codes)} 码 / 前端 {len(fe_codes)} 码全部有种子（种子共 {len(seed_codes)} 码）")
 report(o1, w1, f1)
 
-print("=== [2/4] 连接器类型同步点（SUPPORTED_TYPES / parseSpec 分发 / 实现面） ===")
+print("=== [2/5] 连接器类型同步点（SUPPORTED_TYPES / parseSpec 分发 / 实现面） ===")
 specs_path = os.path.join(backend, 'openforge-connector', 'src', 'main', 'java', 'com',
                           'openforge', 'connector', 'spec', 'ConnectorSpecs.java')
 runtime_path = os.path.join(backend, 'openforge-connector', 'src', 'main', 'java', 'com',
@@ -119,7 +122,7 @@ for name, val in consts.items():
         o2.append(f"{val}: validateSpec + parseSpec + {len(refs)} 处实现面（{os.path.basename(refs[0])} 等）")
 report(o2, w2, f2)
 
-print("=== [3/4] 事件主题盘点（emit 面 vs 消费订阅面，只告警不卡门） ===")
+print("=== [3/5] 事件主题盘点（emit 面 vs 消费订阅面，只告警不卡门） ===")
 emitted, subscribed, groups = set(), set(), set()
 for p in walk(backend, '.java'):
     t = read(p)
@@ -140,7 +143,7 @@ if not w3:
     o3.append(f"emit {len(emitted)} 主题与订阅面一致")
 report(o3, w3, [])
 
-print("=== [4/4] 服务注册点（repackage / dev-up 端口表 / prometheus job） ===")
+print("=== [4/5] 服务注册点（repackage / dev-up 端口表 / prometheus job） ===")
 devup = read(os.path.join(root, 'scripts', 'dev-up.sh'))
 prom = read(os.path.join(root, 'monitoring', 'prometheus.yml'))
 w4, o4 = [], []
@@ -168,6 +171,60 @@ for d in sorted(os.listdir(backend)):
     else:
         o4.append(d)
 report(o4, w4, [])
+
+print("=== [5/5] 触发主题白名单对齐（connector yml / mono yml / Java 兜底 / 前端下拉） ===")
+def yml_topics(path):
+    """返回 {allowed-topics: set|None, subscribe-topics: set|None}；模式失配记 None（不得静默当作空集放行）"""
+    src = read(path)
+    out = {}
+    for key in ('allowed-topics', 'subscribe-topics'):
+        m = re.search(key + r':\s*\$\{[A-Z_]+:([^}]*)\}', src)
+        out[key] = set(m.group(1).split(',')) if m else None
+    return out
+
+sources = {}   # 名称 → 主题集合（None = 解析失败）
+for label, path in (
+        ('connector yml', os.path.join(backend, 'openforge-connector', 'src', 'main', 'resources', 'application.yml')),
+        ('mono yml', os.path.join(backend, 'openforge-mono', 'src', 'main', 'resources', 'application.yml'))):
+    parsed = yml_topics(path)
+    sources[f'{label} allowed-topics'] = parsed['allowed-topics']
+    sources[f'{label} subscribe-topics'] = parsed['subscribe-topics']
+ts_path = os.path.join(backend, 'openforge-connector', 'src', 'main', 'java', 'com', 'openforge', 'connector', 'spec', 'TriggerSpecs.java')
+m = re.search(r'DEFAULT_TOPICS\s*=\s*"(openforge-[a-z]+(?:,openforge-[a-z]+)*)"', read(ts_path))
+sources['TriggerSpecs.DEFAULT_TOPICS'] = set(m.group(1).split(',')) if m else None
+fe_path = os.path.join(root, 'frontend', 'src', 'api', 'connector.ts')
+m = re.search(r'EVENT_TOPICS[^{]*\{(.*?)' + r'\n\}', read(fe_path), re.S)
+sources['前端 EVENT_TOPICS'] = set(re.findall(r"'(openforge-[a-z]+)'\s*:", m.group(1))) if m else None
+
+w5, o5, f5 = [], [], []
+unparsed = [k for k, v in sources.items() if v is None]
+if unparsed:
+    # 「零命中先自检」：任一来源解析不出清单即判失败——否则其余来源两两相等也会假绿
+    for k in unparsed:
+        f5.append(f"{k}: 解析不出主题清单（模式失配或键被改名）——先修脚本再判对齐")
+else:
+    base_name = 'connector yml allowed-topics'
+    base = sources[base_name]
+    for label in sorted(sources):
+        if label == base_name:
+            continue
+        miss, extra = sorted(base - sources[label]), sorted(sources[label] - base)
+        if miss or extra:
+            detail = (f"缺 {miss}" if miss else '') + ('；' if miss and extra else '') + (f"多 {extra}" if extra else '')
+            f5.append(f"{label} 与 {base_name} 不一致：{detail}")
+        else:
+            o5.append(f"{label} = {base_name}（{len(base)} 主题）")
+    if not base:
+        f5.append("主题白名单为空集——模式失配致假对齐，先修脚本")
+if '前端 EVENT_TOPICS' in sources and sources['前端 EVENT_TOPICS']:
+    # 前端每个主题至少一个 tag（事件名），否则下拉选了主题选不了事件
+    fe_src = read(fe_path)
+    for topic in sorted(sources['前端 EVENT_TOPICS']):
+        m = re.search(r"'" + re.escape(topic) + r"':\s*\[([^\]]*)\]", fe_src)
+        # tag 允许多段点路径（object.record.created）
+        if not m or not re.search(r"'[a-z]+(?:\.[a-z]+)+'", m.group(1)):
+            f5.append(f"前端 EVENT_TOPICS[{topic}] 无事件 tag——下拉选不了事件")
+report(o5, w5, f5)
 
 print("")
 if fail:

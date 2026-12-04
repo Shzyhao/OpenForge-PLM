@@ -2,6 +2,9 @@
 # R23 健壮性专项探针（v1.26 设计 §4）：畸形输入 / 重复操作幂等 / 越界分页 / 长字符串 /
 # 并发通知 burst / 无效订阅事件 / 重启持久性——全部经网关真栈执行，验证"错误可承接不 500"。
 # 用法：./scripts/robustness-probe.sh [admin密码]（默认取环境变量 ADMIN_INITIAL_PASSWORD，未设置用公开默认值）；重启持久性段需 EVENT 栈运行（单服务重启 auth）。
+# 可覆盖：GW=网关地址；DIRECT_AUTH=auth 内部面直连地址（默认按 full=8081 / mono=8090 自动探测——侧端口栈须显式给）。
+# 重启段只继承「已导出的环境变量」（PROFILE/EVENT_BUS/NACOS/HIKARI_* 等）：以 inline 方式起栈
+# （如 EVENT_BUS=1 ./scripts/dev-up.sh）时这些参数不会带到重启，重启后的栈可能与重启前不同。
 set +e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -62,9 +65,17 @@ c3=$(resp POST /api/v1/parts/$RID/purge "$TOKEN" | jcode)
 echo "=== [4/6] 通知 burst 连发（20 条全落库不丢不重） ==="
 # 注：本环境 Git Bash 后台 & job 不执行（R23 实锤——20 条全部静默未发），改串行连发；
 # 丢/重检测语义保留（20 全落库），真并行压测属压测轮职责
+# auth 内部面直连地址按栈形态取（与 authz-probe 同款探测）：full=8081，mono=8090。
+# 此前硬编码 8081——mono 栈上 20 条全部静默失败必现 delta=0；下方重启段又不带 PROFILE 调 dev-up，
+# 把栈换成 full 形态，于是「首跑 12/13、之后 13/13」被误登记为负载后首跑波动（2026-12-04 实锤）
+if [ -z "${DIRECT_AUTH:-}" ]; then
+  DIRECT_AUTH=http://localhost:8081
+  curl -s -m 1 http://localhost:8081/actuator/health 2>/dev/null | grep -q UP || DIRECT_AUTH=http://localhost:8090
+fi
+echo "  [diag] auth 内部面=$DIRECT_AUTH"
 BEFORE=$($PSQL -c "SELECT COUNT(*) FROM notify_message WHERE title LIKE '%R23-BURST%'")
 for i in $(seq 1 20); do
-  curl -s -m 5 -X POST "http://localhost:8081/api/v1/internal/notifications" \
+  curl -s -m 5 -X POST "$DIRECT_AUTH/api/v1/internal/notifications" \
     -H "Content-Type: application/json" -H "X-Internal-Token: openforge-internal-dev-token" \
     -d "{\"eventType\":\"task.created\",\"payload\":{\"assigneeId\":1,\"nodeName\":\"R23-BURST-$i\",\"instanceId\":$i}}" >/dev/null 2>&1
   done
@@ -87,10 +98,15 @@ c=$(resp POST /api/v1/internal/notifications "$TOKEN" -d '{"eventType":"task.cre
 echo "=== [6/6] 重启持久性（auth 单服务重启：通知/委托/回收站计数不变） ==="
 N_BEFORE=$($PSQL -c "SELECT COUNT(*) FROM notify_message")
 D_BEFORE=$($PSQL -c "SELECT COUNT(*) FROM workflow_delegate")
+# 重启须保持栈当前形态：未显式给 PROFILE 时按 mono(:8090) 是否在跑判定——
+# 此前不带 PROFILE 调 dev-up 会把 mono 栈换成 full 11 服务（内存画像/CI 形态全变）
+STACK_PROFILE="${PROFILE:-}"
+[ -z "$STACK_PROFILE" ] && { STACK_PROFILE=full; curl -s -m 2 http://localhost:8090/actuator/health 2>/dev/null | grep -q UP && STACK_PROFILE=mono; }
+echo "  [diag] 重启形态 PROFILE=$STACK_PROFILE"
 ./scripts/dev-down.sh >/dev/null 2>&1
 sleep 2
 netstat -ano | grep -E ":808[0-9].*LISTENING" | awk '{print $NF}' | sort -u | while read pid; do taskkill //F //PID $pid >/dev/null 2>&1; done
-SKIP_BUILD=1 ./scripts/dev-up.sh > /tmp/devup-r23.log 2>&1
+SKIP_BUILD=1 PROFILE="$STACK_PROFILE" ./scripts/dev-up.sh > /tmp/devup-r23.log 2>&1
 sleep 3
 N_AFTER=$($PSQL -c "SELECT COUNT(*) FROM notify_message")
 D_AFTER=$($PSQL -c "SELECT COUNT(*) FROM workflow_delegate")

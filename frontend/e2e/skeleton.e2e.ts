@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { login } from './helpers'
 
 /**
  * 契约层 e2e 骨架路径（issue #144）：
@@ -14,17 +15,6 @@ import { expect, test, type Page } from '@playwright/test'
 
 // 每轮唯一后缀：断言只锚定本轮创建的数据，多次运行互不污染
 const SUFFIX = Date.now().toString(36)
-
-/** 登录 admin → 离开登录页、应用骨架渲染 */
-async function login(page: Page) {
-  await page.goto('/login')
-  await page.getByPlaceholder('用户名').fill('admin')
-  await page.getByPlaceholder('密码').fill('smoke-test-2026')
-  await page.getByRole('button', { name: /^登\s*录$/ }).click()   // antd 两字按钮插空格：登 录
-  await page.waitForURL((u) => !u.pathname.includes('login'), { timeout: 30_000 })
-  // antd Layout 嵌套（外层 sider + 内层 content），取首个即可
-  await expect(page.locator('.ant-layout').first()).toBeVisible()
-}
 
 test('骨架1：登录 → 首页加载', async ({ page }) => {
   await login(page)
@@ -79,7 +69,7 @@ test('骨架3：发起 ECR → 我的待办审批 → 闭环', async ({ page }) 
   // 创建即启动审批流——先 API 轮询到新任务，再进待办页（页面仅挂载时 load 一次）
   let newTaskId = 0
   for (let i = 0; i < 20 && !newTaskId; i++) {
-    newTaskId = (await listIds()).find((id) => id > baseline) ?? 0
+    newTaskId = (await listIds()).find((id: number) => id > baseline) ?? 0
     if (!newTaskId) await page.waitForTimeout(3000)
   }
   expect(newTaskId, 'ECR 审批任务应已生成').toBeTruthy()
