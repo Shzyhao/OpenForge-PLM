@@ -57,7 +57,7 @@ const treeText = () => document.querySelector('.ant-tree')?.textContent ?? ''
 async function queryBom(lines = [LINE_A, LINE_B]) {
   const { fetchBomLines } = await import('../api/material')
   const { get } = await import('../api/client')
-  vi.mocked(fetchBomLines).mockResolvedValue(lines)
+  vi.mocked(fetchBomLines).mockResolvedValue(lines as never[])   // 夹具只含用到的字段
   vi.mocked(get).mockResolvedValue(ROOT)
   renderPage()
   fireEvent.change(screen.getByPlaceholderText('BOM ID'), { target: { value: '1' } })
@@ -80,7 +80,7 @@ function buttonOf(root: HTMLElement, text: RegExp) {
 /** 在容器内的远程搜索下拉里选中替代件 */
 async function pickSubstitute(container: HTMLElement) {
   const { fetchParts } = await import('../api/material')
-  vi.mocked(fetchParts).mockResolvedValue({ list: [{ id: 7, partNumber: 'P-SUB', name: '替代件甲' }], total: 1, page: 1, pageSize: 20 })
+  vi.mocked(fetchParts).mockResolvedValue({ list: [{ id: 7, partNumber: 'P-SUB', name: '替代件甲' }], total: 1, page: 1, pageSize: 20 } as never)
   const combobox = container.querySelector('input.ant-select-selection-search-input') as HTMLElement
   fireEvent.focus(combobox)
   fireEvent.change(combobox, { target: { value: '替代件甲' } })

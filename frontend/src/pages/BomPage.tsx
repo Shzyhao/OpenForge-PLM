@@ -113,7 +113,7 @@ function SubstitutePanel({ bomId, line, canManage, editable, onChanged, onReques
   const [savingEdit, setSavingEdit] = useState(false)
   const submitting = useRef(false)   // 防双击（审查 P2）
 
-  // 弹窗打开（表单挂载）后回填——表单未挂载时 setFieldsValue 会报「实例未连接 Form」
+  // 打开编辑弹窗时回填该替代件的值（rc-field-form 在表单挂载前也写入 store，挂载后即显示）
   useEffect(() => {
     if (editing) editForm.setFieldsValue({ priority: editing.priority, qtyCoefficient: editing.qtyCoefficient })
   }, [editing, editForm])
