@@ -90,8 +90,8 @@ jobs:
           PROFILE: mono
           CDS: '0'            # 跳过 AppCDS 训练跑（省一次全量 JVM 启动；本地性能优化与 CI 无关）
           START_PARALLEL: '1' # 2 核 runner 串行启动更稳（mono→gateway 本就只有两步）
-          # dev 默认 2 连接是单人开发画像；CI 单 mono 扛 smoke+authz+e2e 全链路，
-          # 池耗尽会放大「事务内回环 startInstance」的 30s 超时窗口（判停观察 #138）→ 8 连接
+          # 与 dev-up 的 mono 默认一致（8），显式写出以防默认值回退：发起变更单需 3 条连接同时在场
+          # （变更事务 → 回环启动流程 → 提交后通知回环，判停观察 #138），池=2 时必现超时并留孤儿流程实例
           HIKARI_MAX_POOL: '8'
       - name: Wait for gateway (健康等待兜底；dev-up 的 90s 单服务等待在冷 runner 可能不够)
         run: |
@@ -104,7 +104,7 @@ jobs:
         run: ./scripts/smoke.sh
       - name: Authz probe (21 断言：越权/租户隔离/伪头剥除)
         run: ./scripts/authz-probe.sh
-      - name: Seed e2e fixtures（admin 免首登强改密 + E2E 分类 + 委托代理用户；issue #144/#150）
+      - name: Seed e2e fixtures（admin 免首登强改密 + E2E 分类 + 委托代理用户；issue #144/#150；文档/连接器路径自造数据无需额外种子）
         run: |
           docker exec openforge-pg psql -U openforge -d openforge -v ON_ERROR_STOP=1 \
             -c "UPDATE sys_user SET first_login_change=0 WHERE username='admin';" \
@@ -128,7 +128,9 @@ jobs:
         run: |
           npm ci || npm install
           npx playwright install --with-deps chromium
-      - name: Contract e2e (4 骨架路径：登录/物料取号/ECR 审批闭环/回收站往返)
+      # 8 路径：登录/物料取号/ECR 审批闭环/回收站往返（v1.41）+ 通知闭环/审批委托（v1.43）
+      #        + 文档全链/连接器模板流（v1.46，出站体契约经测试进程内回显服务钉住）
+      - name: Contract e2e (8 骨架路径：登录/物料取号/ECR 审批/回收站/通知/委托/文档/连接器模板流)
         working-directory: frontend
         run: npx playwright test
       - name: Upload e2e artifacts (截图/trace/报告)

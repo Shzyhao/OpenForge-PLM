@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { login } from './helpers'
 
 /**
  * 协作文批 e2e（v1.43 扩面，#144 模式复制）：
@@ -10,15 +11,6 @@ import { expect, test, type Page } from '@playwright/test'
  */
 
 const SUFFIX = Date.now().toString(36)
-
-async function login(page: Page, username = 'admin', password = 'smoke-test-2026') {
-  await page.goto('/login')
-  await page.getByPlaceholder('用户名').fill(username)
-  await page.getByPlaceholder('密码').fill(password)
-  await page.getByRole('button', { name: /^登\s*录$/ }).click()
-  await page.waitForURL((u) => !u.pathname.includes('login'), { timeout: 30_000 })
-  await expect(page.locator('.ant-layout').first()).toBeVisible()
-}
 
 test('骨架5：发起变更 → 待办通知 → 办理 → 进展通知 → 已读', async ({ page }) => {
   const title = `E2E通知${SUFFIX}`
