@@ -77,6 +77,19 @@ export async function pickOption(page: Page, selector: Locator, optionText: stri
 }
 
 /**
+ * antd Select 当前可选的选项文字（按展示顺序）——钉住「下拉里到底给了哪些选项」这类契约
+ * （如选项须与后端接受的集合一致）。收起用点抽屉标题而非 Esc：Esc 会连带关掉所在抽屉。
+ */
+export async function optionTexts(page: Page, selector: Locator, closeTarget: Locator): Promise<string[]> {
+  await selector.locator('.ant-select-selector').dispatchEvent('mousedown')
+  const dropdown = await dropdownOf(page, selector)
+  await dropdown.locator('.ant-select-item-option').first().waitFor()
+  const texts = await dropdown.locator('.ant-select-item-option').allTextContents()
+  await closeTarget.click()
+  return texts
+}
+
+/**
  * 远程搜索型 Select（showSearch + filterOption=false，onSearch 拉选项）：开下拉 → 键入关键字 →
  * 等这次搜索的响应落定（选项是异步到的，不等会点到空列表/上一轮结果）→ 点首个匹配选项。
  * searchUrlPart 用于从并发请求里认出搜索请求（如 '/api/v1/parts?'）。
