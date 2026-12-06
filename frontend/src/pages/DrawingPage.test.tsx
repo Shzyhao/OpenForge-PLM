@@ -1,7 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DrawingPage from './DrawingPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
+
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次）——整文件统一放宽，不逐个调用点写
+configure({ asyncUtilTimeout: 15000 })
 
 // R14 第二批（v1.28）：图纸页列表/空态
 vi.mock('../api/drawing', () => ({

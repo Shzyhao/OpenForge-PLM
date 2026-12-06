@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import BomPage from './BomPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
+
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次）——整文件统一放宽，不逐个调用点写
+configure({ asyncUtilTimeout: 15000 })
 
 // R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）；
 // 独立审查顺带发现：远程搜索请求竞态（已修）；「升版连点出两份草稿」核实不成立——防重在 antd Popconfirm 里，补用例钉住其前提

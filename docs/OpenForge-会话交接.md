@@ -8,8 +8,8 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.47.0**（契约层 e2e 扩面 8→10：BOM 行管理 + 低代码建模；e2e 类型检查进 CI；骨架9 首跑翻出并修复 BOM 页四处缺陷（#163）；独立审查遗留四项处置——三页远程搜索请求竞态修复 / 骨架10 续跑加固 / 「升版连点出两份草稿」核实不成立；PR #162 merge eb384ad，tag 同 SHA。前版 v1.46.0=契约层 e2e 扩面 6→8 + 「从模板新建」链路五处缺陷修复，PR #160 merge 180a122） |
-| dev 最新 | `eb384ad`（= origin/main = v1.47.0 tag 所在；backfill 后同步）+ 1 笔本收口文档提交 |
-| main vs dev | main = PR #162 merge `eb384ad`（v1.47.0 tag 所在）；dev 领先 1 笔（本收口文档），随下一版发出 |
+| dev 最新 | `eb384ad`（= origin/main = v1.47.0 tag 所在；backfill 后同步）+ 2 笔未随版发出的提交（收口文档 + vitest 等待上限加固） |
+| main vs dev | main = PR #162 merge `eb384ad`（v1.47.0 tag 所在）；dev 领先 2 笔（收口文档 + vitest 等待上限加固），随下一版发出 |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
 | 全量测试 | CI 四 job 全绿（e2e 10 路径 + vitest 103）；全仓 verify 18 模块绿；connector 105（v1.46 +7）；真实栈 e2e 10/10（mono / scale-out 双形态 + 全新库仿真）+ 四探针（smoke 35 / authz 21 / robustness 13 / v123 32）；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块**；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言） |
 
@@ -30,6 +30,8 @@
 
 验证：e2e 10/10 ×3（mono 开发栈 / scale-out 11 服务 / 全新库仿真——临时库 + 侧端口 mono 8091·网关 18080，验过骨架10 首建→发布分支；临时库与侧栈已清）；vitest 99/99（原 95）；build、`typecheck:e2e`、`check-syncpoints` 全绿；四探针全绿（smoke 35/0、authz 21/0、v123 32/0、robustness 13/0）。
 审查遗留处置后复跑（2026-12-06）：vitest 103/103；e2e 10/10（mono 开发栈）；build（最后一次 src/测试文件改动之后）、`typecheck:e2e`；冒烟 35/0。authz/v123/robustness 三探针未在本地复跑——本批只动前端与 e2e；其中 authz 由发版前 CI stack-smoke job 覆盖（`d024ef8`、`9466b82` 两轮 push 与 PR #162 的 pull_request 轮四 job 全绿，含 smoke 35 + authz 21 + e2e 10 路径），v123/robustness 仍以 e2e 扩面提交上的结果为准。
+
+收口后 CI 实锤（dev `2ebb346` 那轮）：vitest 抖动 1 次——`BomPage.test.tsx`「展开树随数据自动展开」的 `waitFor` 走 RTL 默认 1s，CI 慢机上再次查询后的树重渲染没赶上；重跑即过，同一份代码此前三轮全绿。加固：`BomPage` / `ChangePage` / `DrawingPage` 三个测试文件顶部 `configure({ asyncUtilTimeout: 15000 })`（偏重的 antd 页面，`findBy`/`waitFor` 默认 1s 太紧）。同类隐患在其他重页面（Integration / Material 等）仍在，抖动再现可考虑在 `src/test/setup.ts` 全局放宽。
 
 待用户拍板的事项见「下一步」A 组。
 
@@ -327,7 +329,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 9. **前端交付合并门 = 浏览器级真实打开**（#94 教训：设计器只读预览自 #82 交付以来从未被真实打开——构建绿 + locator 断言测不出"节点全叠原点"这类视觉缺陷；自动化时 React 合成事件对 locator/CUA click 无响应，用 `evaluate` 程序化 `.click()`）；#101 扩展：**新页面交付走全页面巡检**（15 界面逐页，检查错误提示/表格渲染/空态一致性）——实锤了分页结构这类"构建绿但用户可见坏"的接口契约缺陷
 10. **大版本测试/更新收尾必做 Docker 资产盘点**：`./scripts/docker-audit.sh` 分析 + `clean` 清理（十二轮实测 12.7GB→1.8GB：失败构建缓存 6.3GB/判停路线 ES 2GB/废弃选型 rabbitmq/悬空层/孤儿卷）。判定锚点已脚本化——保留=运行中容器引用 + `openforge*` 自建产物，其余（含 compose 有定义但零运行的 extras 镜像）一律清掉，需要时重拉分钟级；**先分析后 clean，clean 前过目孤儿卷清单**
 11. **v1.46 实纱四条**：① vitest / Playwright 只转译不做类型检查——改 `src` 后必须 `npm run build`（`bodyTemplateOf` 的 `undefined` 类型错在 vitest 全绿下漏到 build 才翻红；e2e 目录不在 `tsc -b` include 内）；② 探针翻红先怀疑探针自身的环境假设（端口/栈形态/默认池）——「负载后首跑波动」误登记的真因是脚本硬编码 8081 与重启不带 PROFILE；③ `Map.of` 迭代序每个 JVM 实例随机，需要确定顺序的序列化用 `LinkedHashMap`；④ 发布文稿里的计数（审查条数/严重度/测试数）发前交叉核对——PR 正文、Release 说明、issue 草稿同源易漂移，公开后以 commit message 与 README 为准回查
-12. **v1.47 实纱四条**：① 审查报的「连点 / 防重」类缺陷，先查组件库的内建行为再动手——antd `Popconfirm` 接 async `onConfirm` 自带防重入；「钉子换回修复前代码必须翻红」正是拦住冗余修复的机制（那条钉子修复前是绿的，才查出真相）；② vitest 的 `vi.clearAllMocks()` 只清调用记录、不还原 `mockResolvedValue` 持久实现，会泄漏到后续用例——用例自己声明前置状态；③ 声明「build 绿」之前，确认 build 是在最后一次 src/测试文件改动之后跑的（独立审查阻塞项：新单测夹具缺字段，vitest 全绿而 `tsc -b` 报错）；④ 固定键续跑的 e2e 不假设目标在列表首页，不可逆动作之前核对既有数据与用例完全一致
+12. **v1.47 实纱五条**：① 审查报的「连点 / 防重」类缺陷，先查组件库的内建行为再动手——antd `Popconfirm` 接 async `onConfirm` 自带防重入；「钉子换回修复前代码必须翻红」正是拦住冗余修复的机制（那条钉子修复前是绿的，才查出真相）；② vitest 的 `vi.clearAllMocks()` 只清调用记录、不还原 `mockResolvedValue` 持久实现，会泄漏到后续用例——用例自己声明前置状态；③ 声明「build 绿」之前，确认 build 是在最后一次 src/测试文件改动之后跑的（独立审查阻塞项：新单测夹具缺字段，vitest 全绿而 `tsc -b` 报错）；④ 固定键续跑的 e2e 不假设目标在列表首页，不可逆动作之前核对既有数据与用例完全一致；⑤ RTL 的 `findBy*` / `waitFor` 默认只等 1s——偏重的 antd 页面测试要么整文件 `configure({ asyncUtilTimeout: 15000 })`，要么逐个调用点给超时；用例级的 `{ timeout: 30000 }` 管不到它们（收口后 CI 抖动实锤 1 次）
 
 ## 已知技术债 / 遗留
 
