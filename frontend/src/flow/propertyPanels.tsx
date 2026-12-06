@@ -142,6 +142,7 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
     return () => { alive = false }
   }, [])
   const stepType = node.stepType ?? 'HTTP_REST'
+  const configured = Object.keys(node.stepSpec ?? {}).length > 0
 
   const applySpec = async () => {
     if (!panelRef.current) return
@@ -158,21 +159,21 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
     <>
       <label style={{ display: 'block' }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>步骤类型</Typography.Text>
+        {/* 链内步骤只有两型——后端 ChainSpecs.parse 的契约，其余类型保存即被拒（6006「链内仅 HTTP_REST /
+            JDBC_READONLY」）。此前下拉多列了通知三型（v1.22 随连接器类型扩展带入），选了填完也永远存不上 */}
         <Select style={{ width: '100%' }} disabled={readOnly} value={stepType}
           onChange={(t) => patch(node.id, { stepType: t, stepSpec: {} })}
           options={[
             { value: 'HTTP_REST', label: 'HTTP/REST 接口' },
             { value: 'JDBC_READONLY', label: '数据库直连（只读）' },
-            { value: 'SMTP_EMAIL', label: '邮件通知（SMTP）' },
-            { value: 'DINGTALK_BOT', label: '钉钉机器人' },
-            { value: 'FEISHU_BOT', label: '飞书机器人' },
           ]} />
       </label>
-      {Object.keys(node.stepSpec ?? {}).length === 0 && (
-        <Typography.Text type="warning" style={{ fontSize: 12 }}>
-          尚未配置连接参数——配置后点击「应用到步骤」
-        </Typography.Text>
-      )}
+      {/* 面板里的修改不随关闭抽屉落盘：画布持有的是节点上的 stepSpec，只有「应用到步骤」才写入 */}
+      <Typography.Text type={configured ? 'secondary' : 'warning'} style={{ fontSize: 12 }}>
+        {configured
+          ? '面板修改后点击「应用到步骤」才写入节点；直接关闭抽屉不会保存'
+          : '尚未配置连接参数——配置后点击「应用到步骤」（直接关闭抽屉不会保存）'}
+      </Typography.Text>
       <ConnectorConfigPanelLazy
         ref={panelRef} connType={stepType as ConnType}
         spec={(node.stepSpec ?? {}) as Record<string, unknown>} credentials={credentials} />

@@ -43,6 +43,20 @@ const EMPTY_DRAFT = (connType: ConnType): SpecDraft => ({
   triggerType: 'NONE', trigger: {},
 })
 
+/**
+ * 画布将落库的内容（序列化）。「有没有未保存修改」按它比对，不按画布本身：节点显示名不落库、
+ * 勾选再取消写出的 continueOnError:false 与回填节点缺这个键等价、默认分支的表达式清空等价于没填——
+ * 这些操作画布的 JSON 变了而落库的 spec 没变，不该当成未保存修改。
+ * 结构非法时退回画布本身的序列化（这种画布存不上，试运行前必须先处理）。
+ */
+function chainSnapshot(flow: FlowDef): string {
+  try {
+    return JSON.stringify(flowToChain(flow))
+  } catch {
+    return `invalid:${JSON.stringify(flow)}`
+  }
+}
+
 export default function IntegrationPage() {
   const { token } = theme.useToken()
   const { hasPerm } = usePerm()
@@ -97,7 +111,12 @@ export default function IntegrationPage() {
   // 编排画布（P3 刀3）：CHAIN 连接器的链编辑 + 整链试运行
   const [chainConn, setChainConn] = useState<ConnSummary | null>(null)
   const [chainFlow, setChainFlow] = useState<FlowDef>(emptyChainFlow())
+  /** 进入画布 / 上次落库时的链快照（chainSnapshot）：与当前画布不一致 = 有未保存修改 */
+  const chainSavedRef = useRef('')
   const [chainSaving, setChainSaving] = useState(false)
+  const [chainTestConfirmOpen, setChainTestConfirmOpen] = useState(false)
+  /** 画布页脚「整链试运行」按钮：试运行弹窗关闭后把焦点还给它 */
+  const chainTestBtnRef = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
   const [chainTestOpen, setChainTestOpen] = useState(false)
   const [chainTestParams, setChainTestParams] = useState('{}')
   const [chainTestBusy, setChainTestBusy] = useState(false)
@@ -516,8 +535,12 @@ export default function IntegrationPage() {
     try {
       const detail = await fetchConnector(row.id)
       const spec = detail.spec as Record<string, unknown>
-      setChainConn(row)
-      setChainFlow(chainFlowWithLayout(spec))
+      const flow = chainFlowWithLayout(spec)
+      // 存最新详情而不是列表行：行是加载列表时的快照，状态/名称可能已被别的页面改过
+      // （「已发布」判断与保存时带回的名称都以它为准）
+      setChainConn(detail)
+      setChainFlow(flow)
+      chainSavedRef.current = chainSnapshot(flow)
       setChainMeta({
         description: detail.description ?? undefined,
         triggerType: detail.triggerType ?? 'NONE',
@@ -552,19 +575,25 @@ export default function IntegrationPage() {
       description: resp.description ?? null, triggerType: resp.triggerType ?? 'NONE',
       updatedAt: resp.updatedAt ?? null,
     }
+    const flow = chainFlowWithLayout(spec)
     setChainConn(row)
-    setChainFlow(chainFlowWithLayout(spec))
+    setChainFlow(flow)
+    chainSavedRef.current = chainSnapshot(flow)
     setChainMeta(extras)
   }
 
-  const saveChain = async () => {
-    if (!chainConn) return
+  /**
+   * 画布 → 链 spec 落库（「保存」与「保存并试运行」共用）。成功返回 true；
+   * 结构非法 / 后端拒绝各自提示后返回 false。
+   */
+  const persistChain = async (): Promise<boolean> => {
+    if (!chainConn) return false
     let spec: Record<string, unknown>
     try {
       spec = flowToChain(chainFlow)
     } catch (e) {
       message.warning(e instanceof Error ? e.message : '链结构不合法')
-      return
+      return false
     }
     setChainSaving(true)
     try {
@@ -576,14 +605,58 @@ export default function IntegrationPage() {
         trigger: chainMeta?.trigger,
         aclRoles: chainMeta?.aclRoles?.length ? chainMeta.aclRoles : null,
       } as never)
-      message.success('编排链已保存')
-      setChainConn(null)
-      await load(1)
+      chainSavedRef.current = chainSnapshot(chainFlow)
+      return true
     } catch (e) {
       message.error(e instanceof Error ? e.message : '保存失败')
+      return false
     } finally {
       setChainSaving(false)
     }
+  }
+
+  const saveChain = async () => {
+    if (!(await persistChain())) return
+    message.success('编排链已保存')
+    setChainConn(null)
+    await load(1)
+  }
+
+  const openChainTest = () => {
+    // 整链试运行执行的是服务端已保存的链。画布有未保存修改时直接放行，跑出来的是上一次保存的链、
+    // 结果却显示在当前画布之下（2026-12-06 e2e 实锤）——先保存再试
+    if (chainSnapshot(chainFlow) !== chainSavedRef.current) {
+      if (chainConn?.status === 'PUBLISHED') {
+        // 已发布链的修改存不上（后端拒绝，须先停用）：没有「保存并试运行」这条路，说明白而不是让保存去报错
+        message.warning('已发布的编排链不能保存修改：要试运行画布上的修改，请先停用')
+        return
+      }
+      setChainTestConfirmOpen(true)
+      return
+    }
+    setChainTestOpen(true)
+    setChainTestResult(null)
+  }
+
+  /** 确认框「保存并试运行」：存不上（结构非法 / 后端拒绝，已各自提示）就回到画布。 */
+  const saveChainAndTest = async () => {
+    if (!(await persistChain())) {
+      setChainTestConfirmOpen(false)
+      return
+    }
+    setChainTestConfirmOpen(false)
+    void load(1)
+    setChainTestOpen(true)
+    setChainTestResult(null)
+  }
+
+  /**
+   * 关画布：上面还压着确认框 / 试运行弹窗时不关。弹窗入场动画的约 0.3 秒里焦点仍留在画布页脚，
+   * 此刻按 Esc 由画布处理——画布关了，试运行弹窗留下成为没有链的孤儿（「执行」静默无反应）。
+   */
+  const closeChainEditor = () => {
+    if (chainTestOpen || chainTestConfirmOpen) return
+    setChainConn(null)
   }
 
   const runChainTest = async () => {
@@ -1026,11 +1099,12 @@ export default function IntegrationPage() {
 
       <Modal
         title={chainConn ? `编排：${chainConn.connName}` : '编排'}
-        open={!!chainConn} onCancel={() => setChainConn(null)} width={1100}
+        open={!!chainConn} onCancel={closeChainEditor} width={1100}
         footer={
           <Space>
-            <Button onClick={() => setChainConn(null)}>取消</Button>
-            <Button icon={<SendOutlined />} onClick={() => { setChainTestOpen(true); setChainTestResult(null) }}>
+            <Button onClick={closeChainEditor}>取消</Button>
+            {/* 保存在途时禁用：画布随后会因保存成功而关闭，此刻打开的试运行弹窗会成为没有链的孤儿 */}
+            <Button icon={<SendOutlined />} ref={chainTestBtnRef} disabled={chainSaving} onClick={openChainTest}>
               整链试运行
             </Button>
             <Button type="primary" loading={chainSaving} disabled={!canManage} onClick={saveChain}>保存</Button>
@@ -1046,8 +1120,24 @@ export default function IntegrationPage() {
       </Modal>
 
       <Modal
+        title="画布有未保存的修改"
+        open={chainTestConfirmOpen}
+        onOk={saveChainAndTest} onCancel={() => setChainTestConfirmOpen(false)}
+        okText="保存并试运行" cancelText="取消"
+        confirmLoading={chainSaving}
+        // 保存请求在途时不给关：关了保存照常落库、试运行弹窗照样弹出，确认框与保存各走各的
+        cancelButtonProps={{ disabled: chainSaving }}
+        closable={!chainSaving} keyboard={!chainSaving} maskClosable={false}
+        width={416}>
+        整链试运行执行的是已保存的链。要按画布当前内容试运行，需先保存。
+      </Modal>
+
+      <Modal
         title={`整链试运行：${chainConn?.connName ?? ''}`}
-        open={chainTestOpen} onCancel={() => setChainTestOpen(false)} footer={null} width={640}>
+        open={chainTestOpen} onCancel={() => setChainTestOpen(false)} footer={null} width={640}
+        // 关闭后焦点还给画布页脚按钮：经确认框打开时，弹窗库记下的「打开前元素」是确认框的确定键
+        // （那时它还在离场），焦点还过去落空——之后 Esc 关不掉画布
+        afterOpenChange={(open) => { if (!open) chainTestBtnRef.current?.focus() }}>
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
           调用入参（JSON 对象；覆盖步骤静态入参）
         </Typography.Text>
