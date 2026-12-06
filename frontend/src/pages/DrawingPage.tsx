@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Button, Card, Drawer, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, theme,
   Tooltip, Typography, Upload, message,
@@ -100,9 +100,13 @@ export default function DrawingPage() {
   const [reviewFlow, setReviewFlow] = useState(false)
   useEffect(() => { fetchDrawingReviewConfig().then((c) => setReviewFlow(c.workflowReview)).catch(() => {}) }, [])
 
+  // 请求序号：打开抽屉时的首屏与每次输入各发一次请求，先发的慢响应回来时不得覆盖后发请求的选项
+  const partsSeq = useRef(0)
   const loadParts = useCallback(async (name: string) => {
+    const seq = ++partsSeq.current
     try {
       const result = await fetchParts({ page: 1, pageSize: 50, name: name || undefined })
+      if (seq !== partsSeq.current) return   // 期间又发过请求：本次响应已过期
       setPartOptions(result.list)
     } catch { /* 选择器加载失败静默 */ }
   }, [])

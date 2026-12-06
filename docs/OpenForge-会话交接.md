@@ -1,19 +1,52 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-04（v1.45.0 已发版 · PR #159）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-04（v1.46.0 已发版 · PR #160；v1.47 批已本地提交、未推送）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
 
 | 维度 | 值 |
 |------|-----|
-| 最新发布版 | **v1.45.0**（P3 清扫：CRON 秒位按实际命中数拒绝（等价写法全覆盖）+ 分页 clamp×4 + 初始密码 crypto 随机 + client.ts 响应体超时文案 + ErrorBoundary 全站 + material transition 返回对齐 + Email TOFU 登记；PR #159 merge d9a8ba9。前版 v1.44.0=全域审查修复批 P0×2/P1×8（PR #158 merge 7dff438，#151~#157 关闭）） |
-| dev 最新 | 与 main 同步（v1.45.0 回灌 d9a8ba9）；**无在途提交** |
-| main vs dev | 同步（PR #159 merge d9a8ba9）；dev 另有 1 笔 docs 收口（ff0f8b6）随下一版发出 |
+| 最新发布版 | **v1.46.0**（契约层 e2e 扩面 6→8：文档全链 + 连接器「从模板新建」全链；**该路径首跑翻出并修复「从模板新建」链路五处缺陷**（改触发清空已填/预填不进表单/出站体多 body 包裹/内置模板过不了自身校验/订阅主题缺项，#161）；⚠ 行为变更：HTTP 连接器 POST 出站体不再多一层 `body` 包裹（存量排查 SQL 见设计文档 §4.1）；robustness 探针形态修正；dev-up mono 默认池 2→8；PR #160 merge 180a122。前版 v1.45.0=P3 清扫（PR #159 merge d9a8ba9）） |
+| dev 最新 | 5ab13e2 之上 5 笔 v1.47 批本地提交（**未推送**，见「在途」节）；push 与发版须先向用户呈报方案并获确认 |
+| main vs dev | main = PR #160 merge 180a122（v1.46.0 tag 所在）；dev 领先 6 笔（1 笔 docs 收口 + 5 笔 v1.47 批），随下一版发出 |
 | 工作区 | 冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
-| 全量测试 | CI 全绿；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块** + connector 68；真实栈 11 服务（drawing :8095）；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言）|
+| 全量测试 | CI 四 job 全绿（e2e 8 路径 + vitest 95）；全仓 verify 18 模块绿；connector 105（v1.46 +7）；真实栈 e2e 8/8（mono / scale-out 双形态）+ 四探针（smoke 35 / authz 21 / robustness 13 / v123 32）；drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块**；v1.20.0 浏览器级巡检（图纸菜单/三 Tab/PDF 内嵌预览/关联交互/状态流转，DOM 断言） |
 
-## 2026-12-04 e2e 扩面批：文档/连接器模板流 + 「从模板新建」链路修复（随 v1.46.0 发版）
+## 在途：v1.47 批——契约层 e2e 扩面 8→10 + e2e 类型检查进 CI + BOM 页缺陷修复（已本地提交，未推送）
+
+状态：5 笔本地提交——`7b02972` 修复 / `a7b6995` 测试与 CI / `8374943` 文档 / `9cf906b` 审查订正 / 审查遗留处置提交（2026-12-06，见下方「审查遗留四项」），基线 dev `5ab13e2`，**未推送、未发版**（2026-12-04 深夜因上下文不足叫停，随后按用户指示本地提交）。push 与发版须先呈报方案并获用户确认。
+
+| 项 | 内容 |
+|---|---|
+| e2e 类型检查进 CI | `@types/node@20` devDependency + `frontend/e2e/tsconfig.json` + `npm run typecheck:e2e`；CI Frontend job 在 vitest 后加一步（负向自检过） |
+| 骨架9 `bom.e2e.ts` | BOM 行管理：加行 → 重复子件被拒 → 替代组（两行同时展开）→ 发布态只读 → 升版深拷贝 → 版本对比。BOM 页没有新建/提交发布/对比的界面，这三步经带登录令牌的 API 造数并交叉核对 |
+| 骨架10 `metadata.e2e.ts` | 低代码建模：建对象 → DDL 预览 → 发布 → 动态数据新建/编辑/过滤/排序/软删除。**固定对象键 `e2e_device` + 按状态续跑**（发布即真实建表、建权限点、注册菜单模块，且没有删除入口——唯一后缀会让本地库每轮多一份清不掉的残留；CI 每轮全新库走全链） |
+| 公共助手 | `okData`/`pickOption` 迁入 `e2e/helpers.ts`；新增 `authHeaders`/`apiData`/`searchAndPick`；下拉按输入框的 `aria-controls` 认准本次打开的那个（连选时旧下拉的收起动画会误中） |
+| BomPage 缺陷修复（骨架9 首跑翻红，先核后修） | **P1** 行展开区的替代件表单与编辑弹窗共用页面级同一个表单实例——多行同时展开时任一面板的提交落到最后挂载的行（A 行加的替代件写进 B 行），面板间已选值串显（修：抽 `SubstitutePanel`，每行各持表单）；**P2** 行/替代组变更与升版后只刷新行清单，「BOM 展开」树停在旧结构（修：一并刷新）；**P2** 树 `defaultExpandAll` 只在首次挂载生效，新节点与再次查询的多层结构默认收起（修：受控展开）；**P3** BOM ID 输入框非受控，升版后仍显示旧 id。顺带：各表单加 `name` 作字段 id 前缀。全仓扫描，共用表单实例仅此一处 |
+| 回归钉子 | `BomPage.test.tsx` +4（换回修复前代码 4 条全部翻红，修复后 5/5） |
+| 文档与 CI | 开发约定：前端约定增「表单实例随组件实例走」、测试约定增 5 条 e2e 经验；本文件「按 PR 序」总表补 #147~#160；CI e2e 步骤名改 10 路径 |
+| 审查遗留处置（2026-12-06） | BOM/变更/图纸三页远程搜索请求序号守卫 + 钉子 3 条；骨架10 续跑不再假设固定对象在列表首页 + 发布前字段集核对；升版防重入特征测试；变更/图纸页既有页面渲染用例补 15s 超时（全量并行下 5s 默认超时实锤）；开发约定增 4 条（前端 2 + 测试 2） |
+
+验证：e2e 10/10 ×3（mono 开发栈 / scale-out 11 服务 / 全新库仿真——临时库 + 侧端口 mono 8091·网关 18080，验过骨架10 首建→发布分支；临时库与侧栈已清）；vitest 99/99（原 95）；build、`typecheck:e2e`、`check-syncpoints` 全绿；四探针全绿（smoke 35/0、authz 21/0、v123 32/0、robustness 13/0）。
+审查遗留处置后复跑（2026-12-06）：vitest 103/103；e2e 10/10（mono 开发栈）；build（最后一次 src/测试文件改动之后）、`typecheck:e2e`；冒烟 35/0。authz/v123/robustness 三探针未复跑——本批只动前端与 e2e，不涉及它们覆盖的后端面。
+
+未收口事项与续作顺序见「下一步」A 组；待用户拍板的事项见 B 组。
+
+**独立审查（debug-coder）：阻塞 1 / 低 3——阻塞项与文档计数已处置，见其后的审查订正提交；其余四项 2026-12-06 逐项核实并处置（先核后修）**。阻塞项：新增单测的夹具缺字段，`tsc -b` 报错而 vitest 全绿（写完单测后没有重跑 build；已订正并复跑 build 绿）。
+
+| 审查遗留项 | 核实 | 处置 |
+|---|---|---|
+| 远程搜索请求竞态 | **属实**，且不止一处：`BomPage.PartSelect`、`ChangePage.PartSelectorForChange`、`DrawingPage.loadParts` 三处同款——聚焦/首屏与每次输入各发一次请求，先发的慢响应回来会覆盖后发请求的选项 | 请求序号守卫，序号落后的响应丢弃；钉子 3 条（换回修复前代码全部翻红） |
+| 「升版连点会生成两份新草稿」 | **不成立**：`onConfirm` 直接接 async 的 `submitRevise`，antd `ActionButton` 拿到返回的 Promise 后在它结束前忽略后续「确定」点击、保持确认框不关。防重一直在，只是藏在组件库内部 | 生产代码未改；补特征测试钉住这个隐性前提（把接线改成 `() => void submitRevise()` 即翻红）；约定入册 |
+| 骨架10 续跑假定固定对象在列表首页 | **属实**：对象列表按 id 倒序，页面只取最新 50 条做 15 条客户端分页、没有搜索，每多一个新对象固定对象就下沉一位 | 接口侧逐页翻到底再找，界面侧翻到它所在的那一页；行定位改精确匹配首列 |
+| 字段集不符的旧草稿到发布之后才失败 | **属实**：DDL 预览只断言「包含预期列」，多出来的列发现不了 | 发布前拉详情核对字段集与用例完全相等，不等即带着处置指引中止 |
+
+仿真验证（临时库 + 标准端口起栈——`dev-down` 后 `PG_DB=<临时库> PROFILE=mono dev-up`，比侧端口省去网关/模块地址改写；验完即删）：全新库全链通过；固定对象沉到列表第二页时旧版文件即挂、新版通过；跌出页面前 50 条且位于接口第 2 页时带指引明确失败（接口翻页查找生效、未做任何不可逆操作）；多一个字段的旧草稿在发布之前被拦下，对象保持草稿、未建表；草稿按指引改回后重跑通过。对照组：旧版文件在同一场景下**先完成发布**（表已建出）才在动态数据阶段失败。
+
+顺带发现的产品缺陷（未修，待登记 issue）：**对象建模页只加载最新 50 个对象，没有搜索也没有服务端翻页**——已发布对象永久留存，较早的草稿一旦跌出前 50 条在界面上就不可达（无法编辑、无法发布）。
+
+## 2026-12-04 e2e 扩面批：文档/连接器模板流 + 「从模板新建」链路修复（已随 v1.46.0 发版 · PR #160；#161 已关闭）
 
 上轮遗留的 e2e 扩面两项落地（骨架7 文档域、骨架8 集成编排器「从模板新建」全链）。**骨架8 首跑即在 v1.45 构建上翻红出五处缺陷**——全部真栈/探针取证后修复（先核后修），各带回归钉子：
 
@@ -31,7 +64,9 @@
 - `robustness-probe.sh`：burst 段原硬编码 `localhost:8081`（mono 下必现 `delta=0`），重启段原不带 `PROFILE` 调 `dev-up`（把 mono 栈换成 full 11 服务）——**此前登记的「探针链负载后首跑波动」真因即此**，已更正；修后 mono 首跑 13/13。
 - `dev-up.sh`：mono 形态默认连接池 2→8（对齐 yml 默认值与 CI）。**#138 量化证据**：ECR 创建需 3 条连接同时在场（变更事务 → 回环启动流程 → 提交后通知回环），默认池 2 的 mono 栈上发起变更单 6/6 必现失败（10s 超时），且变更单回滚而流程实例已提交——留 RUNNING 孤儿实例与「变更评审」待办（与原登记「事务回滚、无脏数据」不符）。冒烟的变更域断言只打 `GET /changes/stats`，从未覆盖创建路径。根修维持判停，重启条件已满足，待拍板。
 
-**验证**：全仓 verify；vitest 95（原 88）；build；e2e 8 路径——mono 多轮 8/8、**scale-out（full 11 服务）8/8**、默认起栈 8/8；四探针全绿（smoke 35 / authz 21 / robustness 13 / v123 32）；`check-syncpoints` 五项全过。debug-coder 审查两轮（一轮 P2×2/P3×8 全处置）。
+**验证**：全仓 verify；vitest 95（原 88）；build；e2e 8 路径——mono 多轮 8/8、**scale-out（full 11 服务）8/8**、默认起栈 8/8、探针重启后 8/8；四探针全绿（smoke 35 / authz 21 / robustness 13 / v123 32）；`check-syncpoints` 五项全过；CI 四 job 全绿（dev 与 PR #160 各一轮）。debug-coder 审查两轮（一轮 P2×2/P3×8、二轮 P2×1/P3×5，全处置）。
+
+**发版与登记**：v1.46.0（PR #160 merge 180a122，tag 同 SHA，main 内容与 dev 验证头 bd2c5a6 树对象一致）；五处缺陷登记 #161 并随版关闭；#138 量化证据已评论至该 issue（根修未动，待拍板）；⚠ 行为变更已写入 Release 说明、PR 正文与设计文档 §4.1。
 
 ## 2026-12-04 P3 清扫批（已随 v1.45.0 发版 · PR #159）
 
@@ -147,6 +182,13 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 
 | PR | 内容 | 版本 |
 |----|------|------|
+| #160 | **v1.46.0 发布**（契约层 e2e 扩面 6→8 + 「从模板新建」链路五处缺陷修复，5 笔提交含 README + v1.45.0 收口文档；细节见上方「e2e 扩面批」）：①**e2e 扩面**——骨架7 文档全链 / 骨架8 连接器「从模板新建」全链（出站契约经测试进程内回显服务钉住），公共 login 抽到 `e2e/helpers.ts`；②**五处缺陷（#161）**——改触发清空已填（面板按 spec 内容键控）· 模板预填不进表单 · HTTP POST 出站体多 body 包裹（`bodyTemplateOf`，**⚠ 行为变更**）· 内置模板缺 parameterSchema · 订阅主题缺 openforge-notify；③**探针/脚本**——robustness 探针按栈形态取直连地址与重启形态（「首跑波动」真因）· dev-up mono 默认池 2→8（#138 量化）· check-syncpoints 第 5 项触发主题白名单四处六份对齐；debug-coder 两轮 P2×3/P3×13 全处置 | v1.46.0 |
+| #159 | **v1.45.0 发布**（P3 清扫批）：CRON 秒位按实际命中数拒绝（等价写法全覆盖）· 分页 clamp×4 · 初始密码 crypto 安全随机×2 · client.ts 响应体超时显式文案 · ErrorBoundary 全站 · material transition 返回对齐 · Email TOFU 窗口登记；debug-coder P2×1/P3×3 全处置 | v1.45.0 |
+| #158 | **v1.44.0 发布**（全域审查修复批：四分域并行审查+运行时探针；#151~#157 关闭）：#151 connector 死信跨租户越权 · #152 JDBC 出站白名单 URL 参数绕过 · #153 委托闭环断链（v1.38 读门控误伤 myTasks）· #154 ECR 回流并发双执行 · #155 强制改密弹窗取消绕过 · #156 AI SQL 网关写操作全树拒绝 · #157 SMTP 占位符一致化/同码软删重建/dev-down pid 文件/五页防双击/门控/compose restart；debug-coder 二轮复审 P1×3/P2×1 全处置 | v1.44.0 |
+| #150 | **v1.43.0 发布**（协作 e2e + 契约快照批）：e2e 扩面两条协作路径（审批通知闭环 / 审批委托 CRUD+跨用户语义钉住）进 CI；contract-snapshot.sh 真栈抓 6 端点形状入库 fixtures + contract.test.ts 断言页面关键字段 ⊆ 真栈形状；debug-coder P1×1/P2×3/P3×5 全处置 | v1.43.0 |
+| #149 | **v1.42.0 发布**（MinIO 接线补齐批）：compose 全量透传 MinIO 连接参数（缺连接=fail-fast）+ dev-up `EXTRAS=1`；双域 IT 改外部端点直连模式；修复 prod minio-init 既有缺陷；真容器端到端验证阻塞登记（镜像拉取 denied）；debug-coder P1×1/P2×3 全处置 | v1.42.0 |
+| #148 | **v1.41.0 发布**（契约层 e2e 批）：Playwright 四骨架路径进 CI stack-smoke（登录/物料取号/ECR 审批闭环/回收站往返）；**修复真 P1**——V2 种子从未绑定 admin→ADMINS（新装审批人看不到待办；V37 幂等补绑）；CI 起栈 HIKARI_MAX_POOL=8；debug-coder P1×2/P2×2/P3×1 全处置；#144 关闭 | v1.41.0 |
+| #147 | **v1.40.0 发布**（流程工具化批，零生产代码变更）：CI 起栈冒烟合并门（stack-smoke job：smoke 35+authz 21）· 四脚本（verify-all / release 六步 / check-syncpoints / handoff-snapshot）· prometheus 补 connector/drawing/mono 三采集盲区 · 开发约定入册 + 判停/观察项 issue 化（#138~#146）；debug-coder P0×2/P2×5/P3×7 全处置 | v1.40.0 |
 | #137 | **v1.39.0 发布**（审查遗留全量修复约 60 项 + 独立审查收口 + v1.38.0 P0 回归修复，3 笔提交含 README）：①**P0 修复**——module-routes 端点 duplicate operation 致网关所有形态启动失败（v1.38.0 所含 835e358 引入；CI/verify 不起栈未抓到，本版起栈冒烟即爆——教训：动网关的批次合并门必须起栈）；合并单方法+状态端点只读化（GET 不再触发路由重写）+ActuatorEndpointAuthFilter（**actuator 由网关自身端点直接服务、不经过 GlobalFilter 认证链**——module-routes 此前匿名可读内部拓扑，现无令牌 401/带令牌 200/health 匿名）+auth 抖动 503 语义不登出。②**认证会话**——停用账号/停用租户/改密后旧 JWT 即时失效（网关 UserAccessClient 10s 缓存+单飞+auth `/internal/users/{id}/access`+改密吊销/本人换发令牌）；XFF 最后一跳+截断；内部写接口参数校验生效。③**权限租户**——TenantGuard（RBAC/Org 跨租户按不存在应答、平台共享角色定义仅平台可改）；角色启停落地（enabled 半建成收口）；成员简表+读门控；凭据/AI 列表读门控；前端九页写入口门控。④**数据一致性**——图纸全流转 CAS+审计操作人；ECR APPLYING 悬挂恢复（change V5 迁移 apply_started_at）；三域 purge 先删行+事务提交后文件/向量 GC；物料删 BOM 父件护栏；consumed 表清理修复（v1.32 起从未生效）；编号长分类码硬拒绝（原静默重号）+固定条带锁+落号必须命中；文档删除条件化+上传检出人校验/有界读取。⑤**集成**——链调用方模板注入防护；DLQ 认领式条件更新重放（仅 PENDING/不新增死信/悬挂兜底）+丢弃互斥；jdbcUrl 保原大小写；JDBC 连接固定到校验地址（sslmode 参数级豁免）；AI 改 baseUrl 须换钥；EXTENSION uri 取 MODULE_SERVICE_URI；mono 补触发主题（缺 openforge-notify）；头/主题单行化。⑥**知识库**——**pgvector 部署接线**（compose/helm/dev-up；此前生产落内存实现、重启丢全部向量；helm PG 镜像同步换 pgvector）+悬空引用补嵌；回收站列表门控补齐；令牌键漂移修复。⑦**前端/脚本**——下载统一收口；画布保存带回触发/ACL；角色启停 UI+成员简表类型；PasswordModal 换发令牌；smoke/v123 断言改本轮唯一标记（原常量恒绿）；robustness 空值假绿；docker-audit 孤儿卷确认。⑧独立审查（debug-coder）中 4/低 9 全处置。验证：verify 18 模块（+43 例钉子）+vitest 82+冒烟 35/35+真栈断言（停用账号 401/简表无邮箱/启停端点/AI 改址 1000/长分类码 1000/module-routes 三态/pgvector 落库）+docker-audit 净。迁移 change V5（apply_started_at 加列）。登记判停：BomLine.attrs 死功能/跨 BOM 并发加行/已发布 BOM 父件物料不可删（数据完整优先） | v1.39.0 |
 | #136 | **v1.38.0 发布**（三批审查修复，5 笔提交）：①**问题清单清扫批**（bb0ad27）——图纸检入判本人（批二漏改侧）· 连接器模板预填 stale-closure 修复（**教训：异步加载后立刻引用 state 的回调要把新值作参数传入**）· 四探针登录体改 python json.dumps · docker-audit rmi 去静默 · **UserAdminService/AuthService 七处整行回写改 LambdaUpdateWrapper 定点更新**（并发回写窗口消除）。②**读接口权限门控**（2b457a8）——V36 种子（drawing:view/meta:view 绑三角色，V15 只读基线不变）+ 八控制器 33 读端点 @RequirePermission + 回收站/动态对象写 gate manage（internal 与个人邮箱语义端点明确不加）。③**五域子代理审查修复**（835e358，P1×4+P2×20+）——workflow rejectTo 轮次挂死（轮次分隔=最后 REJECT id）· 触发器跨租户广播 · knowledge 鉴权回归（改注解前先 grep 全文件既有注解）· JDBC 白名单收紧（注释/引号/逗号多表）· assignRoles ADMINS 守卫 · ECO mono url · DrawingPage 搜索闭包 · 定点化补齐（Org/Tenant）· PermissionQueryClient fail-closed · ACCOUNT_LOCKED 映射 · changeMyPassword 前置 · SMTP 缓存键含密码摘要 · AI 链单点 · KeyRotation CAS · DAILY 粒度 · ExecLog 租户 · actuator WriteOperation→Read · 网关白名单剥信任头 · 读门控漏网（doc/knowledge/PATCH/recycle）· Home allSettled · AppLayout 401 分流 · 链保存字段 · propertyPanels 草稿 · 脚本假绿/docker-audit **read 四变量真根因**（format 三列 read 四变量→rmi 必败）/dev-up yml 检测。④README 对齐 v1.34~v1.38（前四次发版未跟进清欠）。验证：verify 绿（17 模块）+vitest 73+各批真栈断言。实纱：mono 事务内回环死锁窗口再现（drawing submit→startReview 30s 超时→事务回滚，强一致正确；判停风险待观察）。含 V36 权限种子迁移（无表结构变更） | v1.38.0 |
 | #61 | v1.3.0 README 版本引用回灌 dev | — |
@@ -237,24 +279,34 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 5. **性能知识制度化**：画像文档 §5 自检清单（设计期四问/实现期/合并门）→ PR 模板强制勾选 → MAS 验证器 V2+ → CONTRIBUTING 合并门
 6. **流程可视化设计器**：自研 SVG 画布（零依赖）——bpmn-js 评估后否决（引擎为自有 JSON 非 BPMN 2.0，XML 双向映射层是纯开销 + bpmn.io 水印条款）；条件出口由 rules[].to 渲染（expr 标注），edges 仅存 START/APPROVAL 顺序流，部署前规范化剥离死边；节点 x/y 随定义 JSON 原样存储（引擎忽略未知字段，集成测试钉住契约）
 
-## 下一步（按优先级，2026-12-04 重建——旧清单中已交付/已判停项全部清出，划出项备查见文末）
+## 下一步（按优先级，2026-12-04 重建、12-06 更新 A 组——供下个会话使用；旧清单中已交付/已判停项全部清出，划出项备查见文末）
 
-**信号驱动组（未触发不开工，判据见对应 issue/部署约束 §2/§4）**：
+**A. v1.47 批收口（审查遗留四项已于 2026-12-06 处置完毕，见「在途」节；下个会话从这里开始，按序执行）**
+1. **向用户呈报提交与发版方案，获确认后**依次：push dev（`ls-remote` 双确认）→ CI 四 job 全绿 → README 对齐 v1.47.0（徽章/路线表/版本历史；**改完表格做管道符计数核对**）→ `./scripts/release.sh` 六步（preflight → 建 PR → 等 PR 自身 CI 全绿 → merge → tag → release → backfill）→ 登记 issue 两个：① BOM 页缺陷（建后附修复版本关闭）；② 对象建模页只加载最新 50 个对象、无搜索无服务端翻页（较早的草稿在界面上不可达；本批顺带发现，未修）→ 「在途」节转正为已发版批次 → 项目记忆更新 → `./scripts/docker-audit.sh`。
+2. **公开文稿发出前交叉核对计数**（审查条数/严重度/测试数）——以 commit message 与已提交文档里的数字为准（v1.46 实纱：PR 正文与 Release 草稿同源漂移）。
+
+**B. 待用户拍板（未拍板不开工）**
+- **低代码对象版本号口径**：发布成功提示显示快照版本（v1），对象列表与数据页显示对象版本（发布 +1，F2 设计 §5 的成文约定）——统一展示口径，还是补「新版本流程」把 +1 的语义落地。
+- **BOM 页功能完整度**：新建 BOM / 提交发布 / 版本对比三项没有界面（目前只能走 API）——是否补界面。
+- **动态记录回收站**：后端 recycle/restore/purge 端点齐全，前端没有任何入口（通用回收站页只有七个固定业务域）——是否补界面。
+- **#138 mono 事务内回环根修**：重启条件已满足，量化证据已评论至该 issue。候选：(a) 维持判停，接受负载下的孤儿待办；(b) 中间缓解——afterCommit 通知回环改为连接归还后异步执行（连接需求 3→2，窗口收窄但不消除）；(c) 根修——命令消息 outbox 化。
+- **本地 dev 库清理**：孤儿流程实例与待办；e2e 发布的固定对象 `e2e_device`（表、权限点、模块注册与菜单入口；没有删除入口——要清理需手工 SQL，或先补「对象下线」能力）。
+
+**C. 信号驱动组（未触发不开工，判据见对应 issue/部署约束 §2/§4）**
 1. **MinIO 真容器端到端验证**——接线与双域 IT 已就绪（v1.42：compose 全量透传 MINIO 连接 env、IT 改外部端点直连模式），**阻塞于当前网络 Docker Hub 系镜像拉取全面 denied**（2026-12-04 重试仍 denied）；镜像可用后在 `backend/` 目录按部署约束 §2 一键补验（`EXTRAS=1` + `OPENFORGE_MINIO_IT=1 mvn -pl openforge-doc,openforge-drawing -am test -Dtest='*MinioStorageTest' -Dsurefire.failIfNoSpecifiedTests=false`）
-2. **#138 mono 事务内回环根修——重启条件已满足，待拍板**（2026-12-04 量化见上方 e2e 扩面批：默认池 mono 栈发起变更单必现失败并留孤儿流程实例；已以 dev 默认池对齐 8 作配置缓解，生产形态走 yml 默认 8、负载下仍可触发）。候选：(a) 维持判停，接受负载下的孤儿待办；(b) 中间缓解——afterCommit 通知回环改为连接归还后异步执行（连接需求 3→2，窗口收窄但不消除）；(c) 根修——命令消息 outbox 化。CI 侧 `HIKARI_MAX_POOL=8` 缓解维持
-3. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
-4. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
-5. **规模化议题**——多租户数据量增长后的分区/归档、多消费组扩容（随规模信号）
+2. **#143 后端真幂等键**——观察项：真实使用出现重复建单工单时，按创建类端点清单分批补 Idempotency-Key
+3. **#145 门控组**——CADConverter（需转换二进制）/ 新内置连接器类型（需场景输入）/ 链断点续跑（链 >5 步）/ Milvus·SkyWalking·Grafana（随规模）
+4. **规模化议题**——多租户数据量增长后的分区/归档、多消费组扩容（随规模信号）
 
-**可自主开工的工程候选（按价值排序）**：
-- Playwright e2e 扩面：现有 8 骨架 → BOM（替代组/升版/对比）/ 元数据建模（动态对象 DDL→CRUD）/ 编排画布（CHAIN 建模→整链试运行；SVG 画布交互的可驱动性需先验证）（每批 +1~2 路径，#144 模式复制；出站类契约用进程内回显服务）
-- e2e 类型检查进 CI：e2e 目录不在 `tsc -b` 的 include 内（Playwright 转译不做类型检查），需 `@types/node` devDependency + 独立 `tsc --noEmit` 步骤
+**D. 可自主开工的工程候选（按价值排序）**
+- Playwright e2e 再扩面：现有 10 骨架 → 编排画布（CHAIN 建模→整链试运行；SVG 画布交互的可驱动性需先验证）（每批 +1~2 路径，#144 模式复制；出站类契约用进程内回显服务）
 - 契约层回归扩面：contract-snapshot 真栈形状快照按页扩（Doc/Connector 关键字段）
 - 连接器模板变量说明展示：presets 的 `variables`（变量名+说明）前端未使用——可做成占位符提示
+- 对象建模页补服务端分页与关键字搜索（后端 `GET /meta/objects` 现只有 page/pageSize，按 id 倒序；前端 `fetchMetaObjects` 固定取首页 50 条）——已发布对象永久留存，较早的草稿会跌出界面可达范围；与「对象下线」能力（B 组本地库清理的前置）一并设计更顺
 
 **已完结（从旧清单划出）**：mono 刀 2 评估完成不实施（回环均有缓存/低频，直调化收益≈零，见 mono 设计 §3.2）· 连接器与行业模板包 = #145 门控（需外部场景输入）· Milvus/Neo4j/ES = 随规模引入
 
-**近期已完成（旧清单划出备查）**：站内通知/审批委托/回收站（v1.23）· 订阅通知/保留期/vitest 基线/rocketmq profile（v1.24）· 动态对象回收站/渠道模板预置/健壮性专项（v1.26）· 通知渠道全家桶 SMTP/钉钉/飞书/WEBHOOK（v1.22）· 审签接流程/多模型分流（v1.25）· R14 全页 vitest（v1.29）· MinIO 灰度就绪件（v1.26）· 流程工具化四脚本+起栈冒烟门（v1.40）· 契约层 e2e 四骨架（v1.41）· 协作 e2e 两路径 + 契约快照（v1.43）· 文档/连接器模板流 e2e 两路径 + 「从模板新建」链路修复（v1.46）
+**近期已完成（旧清单划出备查）**：站内通知/审批委托/回收站（v1.23）· 订阅通知/保留期/vitest 基线/rocketmq profile（v1.24）· 动态对象回收站/渠道模板预置/健壮性专项（v1.26）· 通知渠道全家桶 SMTP/钉钉/飞书/WEBHOOK（v1.22）· 审签接流程/多模型分流（v1.25）· R14 全页 vitest（v1.29）· MinIO 灰度就绪件（v1.26）· 流程工具化四脚本+起栈冒烟门（v1.40）· 契约层 e2e 四骨架（v1.41）· 协作 e2e 两路径 + 契约快照（v1.43）· 文档/连接器模板流 e2e 两路径 + 「从模板新建」链路修复（v1.46） · e2e 10 路径 + e2e 类型检查进 CI + BOM 页三处缺陷修复（v1.47，已本地提交待发版）
 
 ### v1.11.0 冒烟证据快照（2026-09-05）
 
@@ -277,6 +329,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 9.5. **Git Bash curl 实纱**：`-F "file=@/tmp/x;filename=y"` 复合参数不做 MSYS 路径转换（Windows curl 读不到 POSIX 临时路径，静默空响应）；`--data-binary @/tmp/x` 纯路径形态可以。multipart 上传统一 `cygpath -w` 转换后传 Windows 路径（smoke.sh 图纸节先例）
 9. **前端交付合并门 = 浏览器级真实打开**（#94 教训：设计器只读预览自 #82 交付以来从未被真实打开——构建绿 + locator 断言测不出"节点全叠原点"这类视觉缺陷；自动化时 React 合成事件对 locator/CUA click 无响应，用 `evaluate` 程序化 `.click()`）；#101 扩展：**新页面交付走全页面巡检**（15 界面逐页，检查错误提示/表格渲染/空态一致性）——实锤了分页结构这类"构建绿但用户可见坏"的接口契约缺陷
 10. **大版本测试/更新收尾必做 Docker 资产盘点**：`./scripts/docker-audit.sh` 分析 + `clean` 清理（十二轮实测 12.7GB→1.8GB：失败构建缓存 6.3GB/判停路线 ES 2GB/废弃选型 rabbitmq/悬空层/孤儿卷）。判定锚点已脚本化——保留=运行中容器引用 + `openforge*` 自建产物，其余（含 compose 有定义但零运行的 extras 镜像）一律清掉，需要时重拉分钟级；**先分析后 clean，clean 前过目孤儿卷清单**
+11. **v1.46 实纱四条**：① vitest / Playwright 只转译不做类型检查——改 `src` 后必须 `npm run build`（`bodyTemplateOf` 的 `undefined` 类型错在 vitest 全绿下漏到 build 才翻红；e2e 目录不在 `tsc -b` include 内）；② 探针翻红先怀疑探针自身的环境假设（端口/栈形态/默认池）——「负载后首跑波动」误登记的真因是脚本硬编码 8081 与重启不带 PROFILE；③ `Map.of` 迭代序每个 JVM 实例随机，需要确定顺序的序列化用 `LinkedHashMap`；④ 发布文稿里的计数（审查条数/严重度/测试数）发前交叉核对——PR 正文、Release 说明、issue 草稿同源易漂移，公开后以 commit message 与 README 为准回查
 
 ## 已知技术债 / 遗留
 

@@ -58,6 +58,17 @@
   写按钮一律 `hasPerm` 门控对齐后端码位；测试注入权限上下文。
 - **stale-closure 规**：异步加载完成后引用 state 的回调，新值必须作参数显式传入
   （连接器预填/图纸搜索/Home 三连实锤）。
+- **表单实例随组件实例走**：列表行、展开行、`render` 属性里会同时出现多份的 `<Form>`，每份各持自己的
+  `Form.useForm()`（抽成子组件），不得共用页面级同一个实例——rc-field-form 一个实例只有一组提交回调，
+  后挂载的覆盖先挂载的：BOM 页多行展开时在 A 行加替代件被写进 B 行、各面板已选值串显（v1.47 e2e
+  实锤）。同页多个表单给 `<Form name>` 作字段 id 前缀，否则同名项的输入框 id 重复、label 指向第一个。
+- **远程搜索 Select 只采纳最后一次请求**：聚焦（不带关键字）/首屏/每次输入各发一次请求，先发的慢响应
+  回来会覆盖后发请求的选项（BOM、变更、图纸三页同款）——请求序号守卫，序号落后的响应直接丢弃。
+- **创建类 Popconfirm 的 `onConfirm` 要把 Promise 交给 antd**：直接接 async 函数（或箭头函数体直接返回它），
+  不写 `() => void fn()`。antd `ActionButton` 拿到返回的 Promise 后，在它结束前忽略后续「确定」点击、
+  保持确认框不关——BOM 升版的防重入就在这里，不在页面代码里（`BomPage.test` 有用例钉住这个前提；
+  后端对重复升版按链尾重算版本号，两份新草稿都会留档）。删除/作废类不返回也无妨（重复提交只会得到
+  「不存在/状态非法」）。
 
 ## 五、测试编写约定
 
@@ -67,6 +78,10 @@
   本机连不上 Docker 只认 CI。
 - 断言失败先看 surefire 报告实值再改断言——多次「失败」其实是测试构造错，不是实现问题。
 - 验证一律全仓 reactor：单模块 `-pl` 会吃 .m2 旧 common jar（须 `-am`，两次实锤）。
+- vitest：`vi.clearAllMocks()` 只清调用记录，**不还原** `mockResolvedValue` 这类持久实现，会泄漏到后面的
+  用例（上一条把 BOM 改成已发布态，下一条的草稿表单就不渲染）——用例自己声明前置状态，不依赖用例顺序。
+  antd `Popconfirm` 的确定按钮在 `onConfirm` 返回 Promise 时转 loading（可访问名变成 `loading OK`），
+  严格匹配 `/^OK$/` 的定位会落空。
 - **Playwright e2e（frontend/e2e/，CI stack-smoke 回归）**：
   - antd Select 用 `dispatchEvent('mousedown')` 开下拉、点
     `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option`
@@ -89,6 +104,22 @@
   - 唯一后缀在**用例体内**取（`runSuffix()`）——模块顶层常量在重试复用 worker 进程时不变，
     带唯一键的数据（connCode）会撞车。
   - 断言失败先看 `test-results/**/error-context.md` 的页面快照实值再改（文档初始版本是 `A/0` 不是 `0/0`）。
+  - e2e 与 `playwright.config.ts` 不在 `tsc -b` 范围（Playwright 只转译不查类型）——改 e2e 后跑
+    `npm run typecheck:e2e`（`e2e/tsconfig.json`，CI Frontend job 必跑）。同族盲区：vitest 也不查类型，
+    改 `src` 后以 `npm run build` 为准（v1.46 实纱：vitest 全绿而 build 才翻红的 `undefined` 类型错）。
+  - 连选两个 Select 时，前一个的下拉可能还在收起动画里（选项文字相同会被误中）——按输入框的
+    `aria-controls` 认准本次打开的下拉（公共助手 `pickOption`/`searchAndPick` 已内置）。
+  - 表格行展开区：主表行要用逐级子选择器限定（嵌套子表的行同样是 `tr.ant-table-row`）；收起后的
+    展开行仍留在 DOM 里（隐藏），面板一律数 `:visible` 的。
+  - 页面没有界面的操作（如 BOM 新建/发布、版本对比）走带登录令牌的 API 造数（`apiData`），界面操作
+    同时断言请求体/响应体与渲染；前置主档的 id 因环境而异（CI 全新库 ≠ 本地库），按 code/名称查。
+  - **发布即产生永久残留且无删除入口的资源，e2e 用固定键 + 按状态续跑**（低代码对象：发布即真实
+    建表 + 权限点 + 菜单模块注册）——唯一后缀会让本地库每轮多一份清不掉的残留；CI 每轮全新库
+    三个阶段都走全链。记录类数据仍用唯一后缀，收尾软删。
+  - 固定键续跑**不假设目标排在列表首页**：列表按 id 倒序，每多一个新对象它就下沉一位，页面只取最新
+    50 条做客户端分页又没有搜索——接口侧逐页翻到底再找，界面侧翻到它所在的那一页（`metadata.e2e.ts`）。
+    续跑接手的旧草稿（手工改过/旧版用例留下）要在**不可逆动作之前**核对字段集与用例完全相等：
+    「DDL 包含预期列」这类断言发现不了多出来的列，等发布之后才红已经收不回。
 
 ## 六、环境与构建纪律
 

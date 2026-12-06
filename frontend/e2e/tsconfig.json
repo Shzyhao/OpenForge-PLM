@@ -1,0 +1,11 @@
+{
+  // 契约层 e2e 的独立类型检查工程（`npm run typecheck:e2e`，CI Frontend job 必跑）。
+  // Playwright/vitest 只转译不做类型检查，根 tsconfig.json 又只 include `src`——e2e 与
+  // playwright.config.ts 此前完全不在类型检查面内（v1.46 实纱：vitest 全绿而 build 才翻红的
+  // undefined 类型错正是这类盲区，e2e 侧同理）。不进 `tsc -b` 引用链，不影响应用构建。
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts", "../playwright.config.ts"]
+}

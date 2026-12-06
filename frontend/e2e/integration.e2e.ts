@@ -1,7 +1,7 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { expect, test, type Locator, type Page, type Response } from '@playwright/test'
-import { login, runSuffix } from './helpers'
+import { expect, test } from '@playwright/test'
+import { login, okData, pickOption, runSuffix } from './helpers'
 
 /**
  * 集成编排器 e2e（v1.46 扩面，#144 模式复制）：
@@ -47,22 +47,6 @@ async function startEcho(): Promise<{ port: number; seen: Seen[]; close: () => P
  */
 function seenJson(s: Seen) {
   return { method: s.method, contentType: s.contentType, body: JSON.parse(s.body) }
-}
-
-/** 断言 JSON 端点 HTTP 200 且业务码为 0，返回 data（非 0/非 2xx 在此给出明确失败点而非 Modal 未关）。 */
-async function okData(r: Response, what: string): Promise<any> {
-  const text = await r.text()
-  expect(r.status(), `${what} HTTP 应 200: ${text}`).toBe(200)
-  const json = JSON.parse(text)
-  expect(json.code, `${what} 业务码应为 0: ${text}`).toBe(0)
-  return json.data
-}
-
-/** antd Select：mousedown 开下拉后点可见选项（actionability 不稳定；role=option 是屏外 aria 列表）。 */
-async function pickOption(page: Page, selector: Locator, optionText: string | RegExp) {
-  await selector.locator('.ant-select-selector').dispatchEvent('mousedown')
-  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
-    { hasText: optionText }).first().click()
 }
 
 test('骨架8：连接器模板预填 → 通知事件触发建模 → 出站请求体契约 → 编辑保留触发 → 发布 → 正式调用 → 日志', async ({ page }) => {
