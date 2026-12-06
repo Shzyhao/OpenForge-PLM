@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import BomPage from './BomPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 
-// R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）
+// R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）；
+// 独立审查顺带发现：远程搜索请求竞态（已修）；「升版连点出两份草稿」核实不成立——防重在 antd Popconfirm 里，补用例钉住其前提
 // 页面单独渲染、无 ConfigProvider——antd 默认英文文案（Expand row / OK）
 vi.mock('../api/material', () => ({
   BOM_STATE_LABELS: { DRAFT: { label: '草稿', color: 'default' }, RELEASED: { label: '已发布', color: 'green' } },
@@ -167,5 +168,56 @@ describe('BomPage', () => {
     expect(screen.getByText('A/2')).toBeInTheDocument()
     await waitFor(() => expect(fetchBomLines).toHaveBeenCalledWith(2))
     expect(get).toHaveBeenCalledWith('/api/v1/boms/expand?bomId=2&level=10')
+  })
+
+  it('替代件搜索：先发的聚焦请求慢于关键字请求返回时，不覆盖关键字的选项', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+    const { fetchBom, fetchParts } = await import('../api/material')
+    // 显式给草稿态：vi.clearAllMocks 不还原实现，上一条用例持久改成的 RELEASED 会泄漏到本条（已发布态不渲染替代件表单）
+    vi.mocked(fetchBom).mockResolvedValue({ id: 1, bomNumber: 'BOM-001', parentPartId: 1, bomType: 'EBOM', version: 'A/1', lifecycleState: 'DRAFT' })
+    let releaseFocus!: (page: unknown) => void
+    vi.mocked(fetchParts)
+      .mockReturnValueOnce(new Promise((resolve) => { releaseFocus = resolve }) as never)   // 聚焦：不带关键字，慢
+      .mockResolvedValueOnce({ list: [{ id: 7, partNumber: 'P-SUB', name: '替代件甲' }], total: 1, page: 1, pageSize: 20 } as never)
+    await queryBom()
+    const panel = expandRow('P-A')
+    // 展开区的表单在展开后才挂载：等搜索框出现
+    const combobox = await waitFor(() => {
+      const input = panel.querySelector('input.ant-select-selection-search-input')
+      expect(input).not.toBeNull()
+      return input as HTMLElement
+    })
+    fireEvent.focus(combobox)
+    fireEvent.change(combobox, { target: { value: '替代件甲' } })
+    await screen.findByText('P-SUB 替代件甲')
+
+    await act(async () => {
+      releaseFocus({ list: [{ id: 8, partNumber: 'P-OLD', name: '首屏旧件' }], total: 1, page: 1, pageSize: 20 })
+    })
+    // 此前：先发的聚焦响应最后到达，把关键字的匹配结果整组覆盖成未过滤的首屏
+    expect(screen.queryByText('P-OLD 首屏旧件')).toBeNull()
+    expect(screen.getByText('P-SUB 替代件甲')).toBeInTheDocument()
+  })
+
+  it('升版请求在途时重复点「确定」只发一次请求，确认框等请求结束才关（钉住 Popconfirm 防重入的前提）', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+    const { fetchBom, reviseBom } = await import('../api/material')
+    vi.mocked(fetchBom).mockResolvedValue({ id: 1, bomNumber: 'B1', parentPartId: 1, bomType: 'EBOM', version: 'A/1', lifecycleState: 'RELEASED' })
+    let finishRevise!: (v: unknown) => void
+    vi.mocked(reviseBom).mockReturnValue(new Promise((resolve) => { finishRevise = resolve }) as never)
+    await queryBom()
+
+    fireEvent.click(screen.getByRole('button', { name: /升\s*版/ }))
+    const okBtn = await screen.findByRole('button', { name: /^(OK|确\s*定)$/ })
+    fireEvent.click(okBtn)
+    fireEvent.click(okBtn)   // 请求在途时再点一次
+    await waitFor(() => expect(reviseBom).toHaveBeenCalledTimes(1))
+    expect(reviseBom).toHaveBeenCalledTimes(1)
+    // 这层防重入不在本页代码里：onConfirm 必须直接接 async 的 submitRevise——antd ActionButton 拿到返回的 Promise 后
+    // 在它结束前忽略后续点击、确定按钮转 loading、确认框不关。后端对重复升版按链尾重算版本号，两份新草稿都留档且无法删除
+    await screen.findByRole('button', { name: /^loading\s*(OK|确\s*定)$/ })
+
+    await act(async () => {
+      finishRevise({ id: 2, bomNumber: 'B2', parentPartId: 1, bomType: 'EBOM', version: 'A/2', lifecycleState: 'DRAFT' })
+    })
+    await waitFor(() => expect(screen.getByPlaceholderText('BOM ID')).toHaveValue('2'))
   })
 })

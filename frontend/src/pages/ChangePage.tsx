@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { usePerm } from '../perm/PermContext'
 import {
@@ -439,20 +439,24 @@ function PartSelectorForChange(props: {
 }) {
   const [options, setOptions] = useState<{ label: string; value: number }[]>([])
   const [loading, setLoading] = useState(false)
+  // 请求序号：聚焦（不带关键字）与每次输入各发一次请求，先发的慢响应回来时不得覆盖后发请求的选项
+  const searchSeq = useRef(0)
   const allStates = props.allStates
   const search = useCallback(async (kw?: string) => {
+    const seq = ++searchSeq.current
     setLoading(true)
     try {
       const page = await fetchParts({
         page: 1, pageSize: 20, name: kw || undefined,
         lifecycleState: allStates ? undefined : 'RELEASED',
       })
+      if (seq !== searchSeq.current) return   // 期间又发过请求：本次响应已过期
       setOptions(page.list.map(p => ({
         label: `${p.partNumber} ${p.name}（${PART_STATE_LABELS[p.lifecycleState]?.label ?? p.lifecycleState}）`,
         value: p.id,
       })))
     } finally {
-      setLoading(false)
+      if (seq === searchSeq.current) setLoading(false)
     }
   }, [allStates])
   return (

@@ -22,13 +22,17 @@ const USAGE_TAG_COLORS: Record<string, string> = { NORMAL: 'default', ALTERNATE:
 function PartSelect(props: { value?: number; onChange?: (v: number) => void; placeholder?: string }) {
   const [options, setOptions] = useState<{ label: string; value: number }[]>([])
   const [loading, setLoading] = useState(false)
+  // 请求序号：聚焦（不带关键字）与每次输入各发一次请求，先发的慢响应回来时不得覆盖后发请求的选项
+  const searchSeq = useRef(0)
   const search = useCallback(async (kw?: string) => {
+    const seq = ++searchSeq.current
     setLoading(true)
     try {
       const page = await fetchParts({ page: 1, pageSize: 20, name: kw || undefined, lifecycleState: 'RELEASED' })
+      if (seq !== searchSeq.current) return   // 期间又发过请求：本次响应已过期
       setOptions(page.list.map(p => ({ label: `${p.partNumber} ${p.name}`, value: p.id })))
     } finally {
-      setLoading(false)
+      if (seq === searchSeq.current) setLoading(false)
     }
   }, [])
   return (
@@ -329,6 +333,9 @@ export default function BomPage() {
     }
   }
 
+  // 防重入靠 Popconfirm：onConfirm 直接接 async 函数，antd ActionButton 拿到返回的 Promise 后，
+  // 在它结束前忽略后续「确定」点击、保持确认框不关（BomPage.test 有用例钉住这一前提——后端对重复升版
+  // 按链尾重算版本号，两份新草稿都会留档且 BOM 没有删除入口）
   const submitRevise = async () => {
     if (!bom) return
     try {

@@ -9,12 +9,18 @@ import { apiData, authHeaders, login, okData, pickOption, runSuffix } from './he
  * 而已发布对象没有任何删除/下线入口——若沿用「每轮唯一后缀」，本地库每跑一轮就多一份永久残留。
  * CI 每轮全新库，三个阶段都走全链；本地首轮之后从「动态数据」阶段续跑。
  *
+ * 续跑不假设固定对象排在列表最前（对象列表按 id 倒序，每多一个新对象它就下沉一位）：接口侧逐页翻到底再找，
+ * 页面侧翻到它所在的那一页；待发布的旧草稿先核对字段集与本用例完全一致，再动不可逆的发布。
+ *
  * 记录类断言只锚定本轮创建的数据，收尾把本轮记录软删，固定对象的表回到空表。
  */
 
 const OBJECT_KEY = 'e2e_device'
 const OBJECT_NAME = 'E2E设备台账'
 const TABLE_NAME = `dyn_${OBJECT_KEY}`
+/** 对象建模页只向接口取最新 50 条（fetchMetaObjects 默认 pageSize），再按 15 条做客户端分页 */
+const PAGE_LISTED_MAX = 50
+const PAGE_SIZE = 15
 
 interface FieldSpec { key: string; label: string; type: string; required?: boolean; maxLength?: number }
 const FIELDS: FieldSpec[] = [
@@ -28,8 +34,13 @@ const fieldRequest = (f: FieldSpec) => ({
   fieldKey: f.key, displayName: f.label, fieldType: f.type, required: !!f.required,
   maxLength: f.type === 'STRING' ? f.maxLength ?? null : null, refObject: null, refField: null,
 })
+interface FieldView { fieldKey: string; fieldType: string; required: boolean; maxLength: number | null }
+const fieldSignature = (f: FieldView) => [f.fieldKey, f.fieldType, f.required, f.maxLength]
+/** 本用例的字段集（键/类型/必填/列宽，按填写顺序）——新建断言与发布前核对共用 */
+const EXPECTED_FIELDS = FIELDS.map((f) => [f.key, f.type, !!f.required, f.type === 'STRING' ? f.maxLength ?? null : null])
 
 interface ObjectSummary { id: number; objectKey: string; displayName: string; tableName: string; status: string; version: number; fieldCount: number }
+interface MetaPage<T> { items: T[]; total: number; page: number; pageSize: number }
 interface RecordView {
   id: number; name?: string | null; price?: number | string; installed_at?: string | null; is_critical?: number | null
 }
@@ -39,20 +50,41 @@ test('骨架10：低代码建模——建对象 → DDL 预览 → 发布 → �
   await login(page)
   const headers = await authHeaders(page)
 
-  const listObjects = async () =>
-    (await apiData(page, 'GET', '/api/v1/meta/objects?page=1&pageSize=100', '对象列表', headers)).items as ObjectSummary[]
+  /** 对象列表没有关键字过滤（按 id 倒序）：逐页翻到底再找，固定对象排在哪一页都能找到 */
+  const findObject = async (): Promise<ObjectSummary | undefined> => {
+    for (let pageNo = 1; ; pageNo++) {
+      const data = await apiData(page, 'GET', `/api/v1/meta/objects?page=${pageNo}&pageSize=100`, '对象列表', headers) as MetaPage<ObjectSummary>
+      const hit = data.items.find((o) => o.objectKey === OBJECT_KEY)
+      if (hit) return hit
+      if (data.items.length === 0 || pageNo * data.pageSize >= data.total) return undefined
+    }
+  }
   const recordsPath = `/api/v1/objects/${OBJECT_KEY}/records`
   const listRecords = async (query = '') =>
     (await apiData(page, 'GET', `${recordsPath}?page=1&pageSize=50${query}`, '动态记录列表', headers)).items as RecordView[]
   const createdRecordIds: number[] = []   // 失败路径兜底清理用（见 finally）
 
   try {
-    let summary = (await listObjects()).find((o) => o.objectKey === OBJECT_KEY)
-    const objectRow = page.locator('.ant-table-tbody > tr.ant-table-row', { hasText: OBJECT_KEY })
+    let summary = await findObject()
+    // 精确匹配首列（hasText 是子串匹配，e2e_device_x 之类的键也会命中）
+    const objectRow = page.locator('.ant-table-tbody > tr.ant-table-row')
+      .filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^${OBJECT_KEY}$`) }) })
     const gotoObjects = async () => {
       const listed = page.waitForResponse((r) => r.url().includes('/api/v1/meta/objects?') && r.request().method() === 'GET')
       await page.goto('/meta/objects')
       await listed
+    }
+    /** 页面没有搜索、没有服务端翻页：固定对象随新对象增加逐页下沉，翻到它所在的那一页 */
+    const locateObjectRow = async () => {
+      for (let pageNo = 1; pageNo <= Math.ceil(PAGE_LISTED_MAX / PAGE_SIZE); pageNo++) {
+        if (await objectRow.isVisible()) return
+        const next = page.locator('.ant-table-pagination .ant-pagination-next')
+        if (!(await next.isVisible()) || (await next.getAttribute('aria-disabled')) === 'true') break
+        await next.click()
+        await expect(page.locator('.ant-table-pagination .ant-pagination-item-active')).toHaveText(String(pageNo + 1))
+      }
+      // 翻遍仍未出现：对象已跌出页面加载范围。此刻还没做任何不可逆操作，带着处置指引明确失败
+      await expect(objectRow, `固定对象 ${OBJECT_KEY} 不在对象建模页已加载的最新 ${PAGE_LISTED_MAX} 条之内（页面无搜索、无服务端翻页）——本地库对象过多，请清理或改用全新库`).toBeVisible()
     }
 
     // ── 阶段 A：建对象（界面）——字段定义（类型/必填/列宽）按行填写，保存为草稿
@@ -82,10 +114,9 @@ test('骨架10：低代码建模——建对象 → DDL 预览 → 发布 → �
       expect(createRaw.request().postDataJSON(), '字段定义请求体（列宽只随 STRING 提交）').toEqual({
         objectKey: OBJECT_KEY, displayName: OBJECT_NAME, fields: FIELDS.map(fieldRequest),
       })
-      const created = await okData(createRaw, '对象创建') as { id: number; tableName: string; status: string; fields: { fieldKey: string; fieldType: string; required: boolean; maxLength: number | null; sortOrder?: number }[] }
+      const created = await okData(createRaw, '对象创建') as { id: number; tableName: string; status: string; fields: FieldView[] }
       expect(created).toMatchObject({ objectKey: OBJECT_KEY, displayName: OBJECT_NAME, tableName: TABLE_NAME, status: 'DRAFT' })
-      expect(created.fields.map((f) => [f.fieldKey, f.fieldType, f.required, f.maxLength]),
-        '字段按填写顺序落库').toEqual(FIELDS.map((f) => [f.key, f.type, !!f.required, f.type === 'STRING' ? f.maxLength ?? null : null]))
+      expect(created.fields.map(fieldSignature), '字段按填写顺序落库').toEqual(EXPECTED_FIELDS)
       await expect(drawer).toBeHidden()
       await expect(page.locator('.ant-message-notice', { hasText: '对象已创建（草稿）' }).last()).toBeVisible()
       summary = { id: created.id, objectKey: OBJECT_KEY, displayName: OBJECT_NAME, tableName: TABLE_NAME, status: 'DRAFT', version: 0, fieldCount: FIELDS.length }
@@ -94,7 +125,15 @@ test('骨架10：低代码建模——建对象 → DDL 预览 → 发布 → �
       await gotoObjects()
     }
     const objectId = summary.id
-    await expect(objectRow).toBeVisible()
+    await locateObjectRow()
+
+    if (summary.status === 'DRAFT') {
+      // 续跑接手的可能是本地库里字段集不同的旧草稿（手工改过/旧版用例留下）。发布不可逆——真实建表、建权限点、
+      // 注册菜单，且没有下线入口；下面的 DDL 预览只断言「包含预期列」，多出来的列发现不了，所以发布前核对字段集完全一致
+      const draft = await apiData(page, 'GET', `/api/v1/meta/objects/${objectId}`, '待发布草稿详情', headers) as { objectKey: string; displayName: string; tableName: string; fields: FieldView[] }
+      expect(draft, '待发布的固定对象草稿').toMatchObject({ objectKey: OBJECT_KEY, displayName: OBJECT_NAME, tableName: TABLE_NAME })
+      expect(draft.fields.map(fieldSignature), `本地已有草稿 ${OBJECT_KEY} 的字段集与本用例不一致——已在不可逆的发布之前中止；请在对象建模页把它改回用例字段，或改用全新库`).toEqual(EXPECTED_FIELDS)
+    }
 
     // ── 阶段 B：DDL 预览——页面展示的就是后端生成的建表语句（真实发布时执行的同一段）
     const ddlResp = page.waitForResponse((r) => r.url().endsWith(`/api/v1/meta/objects/${objectId}/ddl`))
@@ -132,7 +171,7 @@ test('骨架10：低代码建模——建对象 → DDL 预览 → 发布 → �
       await expect(objectRow.locator('.ant-tag', { hasText: '已发布' })).toBeVisible()
     }
     // 提示里的「版本」取发布响应（快照版本）；列表/数据页显示的是对象版本（发布后 +1，见 F2 设计 §5）
-    summary = (await listObjects()).find((o) => o.objectKey === OBJECT_KEY)!
+    summary = (await findObject())!
     expect(summary.status).toBe('PUBLISHED')
 
     // ── 阶段 D：动态数据（界面）——表格列与表单控件按元数据生成

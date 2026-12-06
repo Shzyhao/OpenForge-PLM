@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DrawingPage from './DrawingPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
@@ -40,7 +40,7 @@ function renderPage() {
 }
 
 describe('DrawingPage', () => {
-  it('列表渲染图号与状态 Tag（评审中/已发布）', async () => {
+  it('列表渲染图号与状态 Tag（评审中/已发布）', { timeout: 15000 }, async () => {   // antd 页面在 jsdom 全量并行下 2~5s+（CI 慢机先例：慢用例给 15s）
     const { fetchDrawings } = await import('../api/drawing')
     vi.mocked(fetchDrawings).mockResolvedValueOnce({
       list: [
@@ -56,12 +56,12 @@ describe('DrawingPage', () => {
     expect(screen.getByText('已发布')).toBeInTheDocument()
   })
 
-  it('空列表展示空态', async () => {
+  it('空列表展示空态', { timeout: 15000 }, async () => {
     renderPage()
     expect(await screen.findAllByText('No data')).not.toHaveLength(0)
   })
 
-  it('审签启用时隐藏「直接发布/驳回」并提示走待办（批三-B）', async () => {
+  it('审签启用时隐藏「直接发布/驳回」并提示走待办（批三-B）', { timeout: 15000 }, async () => {
     const { fetchDrawings, fetchDrawing, fetchDrawingFiles, fetchDrawingReviewConfig } = await import('../api/drawing')
     vi.mocked(fetchDrawingReviewConfig).mockResolvedValueOnce({ workflowReview: true })
     vi.mocked(fetchDrawings).mockResolvedValueOnce({
@@ -83,6 +83,41 @@ describe('DrawingPage', () => {
     await waitFor(() => expect(screen.getByText(/审签流程已启用/)).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /发\s*布/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /驳\s*回/ })).toBeNull()
+  })
+
+  it('关联物料搜索：抽屉打开时的首屏请求慢于关键字请求返回时，不覆盖关键字的选项（与 BOM 页同款请求竞态）', { timeout: 30000 }, async () => {   // 抽屉 + 页签 + 远程搜索下拉在 jsdom 里挂载慢（全量并行再放大 2~4 倍），默认 5s 会超时
+    const { fetchDrawings, fetchDrawing, fetchDrawingVersions, fetchDrawingParts } = await import('../api/drawing')
+    const { fetchParts } = await import('../api/material')
+    const DRAWING = { id: 9, drawingNumber: 'DWG-RACE', title: 'part-search-race', lifecycleState: 'RELEASED', versionMajor: 'A', versionMinor: 0, checkedOutBy: null }
+    vi.mocked(fetchDrawings).mockResolvedValueOnce({ list: [DRAWING], total: 1, page: 1, pageSize: 10 } as never)
+    vi.mocked(fetchDrawing).mockResolvedValueOnce({ ...DRAWING } as never)
+    vi.mocked(fetchDrawingVersions).mockResolvedValueOnce([])
+    vi.mocked(fetchDrawingParts).mockResolvedValueOnce([])
+    let releaseInitial!: (page: unknown) => void
+    vi.mocked(fetchParts)
+      .mockReturnValueOnce(new Promise((resolve) => { releaseInitial = resolve }) as never)   // 打开抽屉时的首屏，慢
+      .mockResolvedValueOnce({ list: [{ id: 7, partNumber: 'P-SUB', name: '替代件甲' }], total: 1, page: 1, pageSize: 50 } as never)
+    renderPage()
+    fireEvent.click(await screen.findByText('part-search-race'))
+    const row = screen.getByText('part-search-race').closest('tr')
+    fireEvent.click(Array.from(row?.querySelectorAll('button') ?? []).find((b) => (b.textContent || '').replace(/\s/g, '').includes('详情'))!)
+    fireEvent.click(await screen.findByText('关联物料（0）'))
+    // 「关联物料」页签里还有一个角色 Select——按占位符认准物料搜索框
+    const combobox = await waitFor(() => {
+      const select = [...document.querySelectorAll('.ant-drawer .ant-select')]
+        .find((el) => el.querySelector('.ant-select-selection-placeholder')?.textContent === '选择物料')
+      expect(select).toBeDefined()
+      return select!.querySelector('input.ant-select-selection-search-input') as HTMLElement
+    })
+    fireEvent.change(combobox, { target: { value: '替代件甲' } })
+    await screen.findByText('P-SUB（替代件甲）')
+
+    await act(async () => {
+      releaseInitial({ list: [{ id: 8, partNumber: 'P-OLD', name: '首屏旧件' }], total: 1, page: 1, pageSize: 50 })
+    })
+    // 此前：先发的首屏响应最后到达，把关键字的匹配结果整组覆盖成未过滤的首屏
+    expect(screen.queryByText('P-OLD（首屏旧件）')).toBeNull()
+    expect(screen.getByText('P-SUB（替代件甲）')).toBeInTheDocument()
   })
 
 })

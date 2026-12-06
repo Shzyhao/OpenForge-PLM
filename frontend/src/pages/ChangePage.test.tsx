@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
@@ -33,8 +33,8 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-function renderPage() {
-  return render(<PermContext.Provider value={permOf()}><MemoryRouter initialEntries={['/change']}><ChangePage /></MemoryRouter></PermContext.Provider>)
+function renderPage(entry = '/change') {
+  return render(<PermContext.Provider value={permOf()}><MemoryRouter initialEntries={[entry]}><ChangePage /></MemoryRouter></PermContext.Provider>)
 }
 
 
@@ -50,7 +50,7 @@ function permOf(): PermContextValue {
 
 
 describe('ChangePage', () => {
-  it('列表渲染 ECR 编号/标题链接/状态', async () => {
+  it('列表渲染 ECR 编号/标题链接/状态', { timeout: 15000 }, async () => {   // antd 页面在 jsdom 全量并行下 2~5s+（CI 慢机先例：慢用例给 15s）
     const { fetchEcrs } = await import('../api/change')
     vi.mocked(fetchEcrs).mockResolvedValueOnce({ list: [ECR_ROW] as never, total: 1, page: 1, pageSize: 10 })
     renderPage()
@@ -58,7 +58,7 @@ describe('ChangePage', () => {
     expect(screen.getByText('待审批')).toBeInTheDocument()
   })
 
-  it('详情：流程服务不可达展示降级文案而非笼统"不可用"（v1.28 P2#12）', async () => {
+  it('详情：流程服务不可达展示降级文案而非笼统"不可用"（v1.28 P2#12）', { timeout: 15000 }, async () => {
     const { fetchEcrs, fetchEcrDetail } = await import('../api/change')
     vi.mocked(fetchEcrs).mockResolvedValueOnce({ list: [ECR_ROW] as never, total: 1, page: 1, pageSize: 10 })
     vi.mocked(fetchEcrDetail).mockResolvedValue({
@@ -71,8 +71,34 @@ describe('ChangePage', () => {
     })
   })
 
-  it('空列表展示空态', async () => {
+  it('空列表展示空态', { timeout: 15000 }, async () => {
     renderPage()
     expect(await screen.findAllByText('No data')).not.toHaveLength(0)
+  })
+
+  it('物料搜索：先发的聚焦请求慢于关键字请求返回时，不覆盖关键字的选项（与 BOM 页同款请求竞态）', { timeout: 30000 }, async () => {   // 创建弹窗 + 远程搜索下拉在 jsdom 里挂载慢（全量并行再放大 2~4 倍），默认 5s 会超时
+    const { fetchParts } = await import('../api/material')
+    let releaseFocus!: (page: unknown) => void
+    vi.mocked(fetchParts)
+      .mockReturnValueOnce(new Promise((resolve) => { releaseFocus = resolve }) as never)   // 聚焦：不带关键字，慢
+      .mockResolvedValueOnce({ list: [{ id: 7, partNumber: 'P-SUB', name: '替代件甲', lifecycleState: 'RELEASED' }], total: 1, page: 1, pageSize: 20 } as never)
+    renderPage('/change?action=part-state')   // 深链直接弹出「物料禁用启用」创建框
+    // 弹窗标题栏也有一个 Select（变更类型）——按占位符认准物料搜索框
+    const combobox = await waitFor(() => {
+      const select = [...document.querySelectorAll('.ant-modal .ant-select')]
+        .find((el) => el.querySelector('.ant-select-selection-placeholder')?.textContent === '搜索物料')
+      expect(select).toBeDefined()
+      return select!.querySelector('input.ant-select-selection-search-input') as HTMLElement
+    })
+    fireEvent.focus(combobox)
+    fireEvent.change(combobox, { target: { value: '替代件甲' } })
+    await screen.findByText('P-SUB 替代件甲（RELEASED）')
+
+    await act(async () => {
+      releaseFocus({ list: [{ id: 8, partNumber: 'P-OLD', name: '首屏旧件', lifecycleState: 'RELEASED' }], total: 1, page: 1, pageSize: 20 })
+    })
+    // 此前：先发的聚焦响应最后到达，把关键字的匹配结果整组覆盖成未过滤的首屏
+    expect(screen.queryByText('P-OLD 首屏旧件（RELEASED）')).toBeNull()
+    expect(screen.getByText('P-SUB 替代件甲（RELEASED）')).toBeInTheDocument()
   })
 })
