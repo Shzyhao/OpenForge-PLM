@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import BomPage from './BomPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 
-// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次）——整文件统一放宽，不逐个调用点写
-configure({ asyncUtilTimeout: 15000 })
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次；当时只放宽到 15s，v1.48.0 收口后同一条用例又抖 1 次——等满 15s 树仍是旧数据）。本机压载实测（CPU 过载约 12 倍）：该用例逻辑上照样走通，但一次 waitFor 的阶段要 13.5s、整条 51s——纯预算问题：等待上限 30s，重用例超时统一 120s（通过时不多等）
+configure({ asyncUtilTimeout: 30000 })
 
 // R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）；
 // 独立审查顺带发现：远程搜索请求竞态（已修）；「升版连点出两份草稿」核实不成立——防重在 antd Popconfirm 里，补用例钉住其前提
@@ -102,7 +102,7 @@ describe('BomPage', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
-  it('两行同时展开：在 A 行面板加的替代件提交到 A 行，且不串到 B 面板', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('两行同时展开：在 A 行面板加的替代件提交到 A 行，且不串到 B 面板', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { addBomSubstitute } = await import('../api/material')
     vi.mocked(addBomSubstitute).mockReturnValue(new Promise(() => {}))   // 只断言提交参数：不让它走完成功后的刷新重渲染
     await queryBom()
@@ -122,7 +122,7 @@ describe('BomPage', () => {
     expect(addBomSubstitute).toHaveBeenCalledWith(1, 11, { substitutePartId: 7, priority: 1, qtyCoefficient: undefined })
   })
 
-  it('行变更后行清单与展开树一并刷新（此前展开树停在变更前的结构）', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('行变更后行清单与展开树一并刷新（此前展开树停在变更前的结构）', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { fetchBomLines, addBomLine } = await import('../api/material')
     const { get } = await import('../api/client')
     vi.mocked(addBomLine).mockResolvedValue({} as never)
@@ -140,7 +140,7 @@ describe('BomPage', () => {
     expect(fetchBomLines).toHaveBeenLastCalledWith(1)
   })
 
-  it('展开树随数据自动展开：再次查询带来的多层结构直接可见（defaultExpandAll 只在首次挂载生效）', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('展开树随数据自动展开：再次查询带来的多层结构直接可见（defaultExpandAll 只在首次挂载生效）', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { get } = await import('../api/client')
     await queryBom()
     expect(treeText()).not.toContain('P-A')   // 首次查询：根节点无子节点
@@ -154,7 +154,7 @@ describe('BomPage', () => {
     await waitFor(() => expect(treeText()).toContain('P-A — 子件1 ×2'))
   })
 
-  it('升版后页面整体切到新 BOM：输入框显示新 id，行清单与展开树按新 id 拉取', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('升版后页面整体切到新 BOM：输入框显示新 id，行清单与展开树按新 id 拉取', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { fetchBom, fetchBomLines, reviseBom } = await import('../api/material')
     const { get } = await import('../api/client')
     vi.mocked(fetchBom).mockResolvedValue({ id: 1, bomNumber: 'B1', parentPartId: 1, bomType: 'EBOM', version: 'A/1', lifecycleState: 'RELEASED' })
@@ -173,7 +173,7 @@ describe('BomPage', () => {
     expect(get).toHaveBeenCalledWith('/api/v1/boms/expand?bomId=2&level=10')
   })
 
-  it('替代件搜索：先发的聚焦请求慢于关键字请求返回时，不覆盖关键字的选项', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('替代件搜索：先发的聚焦请求慢于关键字请求返回时，不覆盖关键字的选项', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { fetchBom, fetchParts } = await import('../api/material')
     // 显式给草稿态：vi.clearAllMocks 不还原实现，上一条用例持久改成的 RELEASED 会泄漏到本条（已发布态不渲染替代件表单）
     vi.mocked(fetchBom).mockResolvedValue({ id: 1, bomNumber: 'BOM-001', parentPartId: 1, bomType: 'EBOM', version: 'A/1', lifecycleState: 'DRAFT' })
@@ -201,7 +201,7 @@ describe('BomPage', () => {
     expect(screen.getByText('P-SUB 替代件甲')).toBeInTheDocument()
   })
 
-  it('升版请求在途时重复点「确定」只发一次请求，确认框等请求结束才关（钉住 Popconfirm 防重入的前提）', { timeout: 30000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
+  it('升版请求在途时重复点「确定」只发一次请求，确认框等请求结束才关（钉住 Popconfirm 防重入的前提）', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
     const { fetchBom, reviseBom } = await import('../api/material')
     vi.mocked(fetchBom).mockResolvedValue({ id: 1, bomNumber: 'B1', parentPartId: 1, bomType: 'EBOM', version: 'A/1', lifecycleState: 'RELEASED' })
     let finishRevise!: (v: unknown) => void

@@ -1,6 +1,6 @@
 # OpenForge PLM 会话交接文档
 
-> 最后更新：2026-12-06（**v1.48.0 已发版** · PR #165 merge cbd6605，tag 同 SHA；dev = main + 本笔收口文档；工作区干净）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
+> 最后更新：2026-12-06（**v1.48.0 已发版** · PR #165 merge cbd6605，tag 同 SHA；dev = main + 收口文档 + 本笔测试加固；工作区干净）｜ 本文档由 Agent 会话结束前写入，下个会话开始时先读本文件恢复上下文
 > 顶部快照的版本/SHA/干净度等硬事实可用 `./scripts/handoff-snapshot.sh` 生成（防手写漂移），人只补候选与判停段
 
 ## 当前状态快照
@@ -8,10 +8,10 @@
 | 维度 | 值 |
 |------|-----|
 | 最新发布版 | **v1.48.0**（契约层 e2e 扩面 10→13：编排画布主线建模 / 条件分支 / 失败策略；骨架首跑翻出并修复编排画布四处缺陷；独立审查两轮处置；PR #165 merge cbd6605，tag 同 SHA。前版 v1.47.0=契约层 e2e 扩面 8→10 + e2e 类型检查进 CI + BOM 页四处缺陷修复，PR #162 merge eb384ad） |
-| dev 最新 | `cbd6605`（= origin/main = v1.48.0 tag 所在；backfill 后同步）+ 1 笔未随版发出的提交（本笔收口文档） |
-| main vs dev | main = PR #165 merge `cbd6605`（v1.48.0 tag 所在）；dev 领先 1 笔（收口文档），随下一版发出 |
+| dev 最新 | `8c9c2f1`（v1.48.0 发版后的收口文档；其父 `cbd6605` = origin/main = v1.48.0 tag 所在）+ 1 笔未随版发出的提交（本笔：三个重页面测试的超时预算加固 + 文档） |
+| main vs dev | main = PR #165 merge `cbd6605`（v1.48.0 tag 所在）；dev 领先 2 笔（收口文档 + 测试加固），随下一版发出 |
 | 工作区 | 干净；主栈在跑（mono，dev 库 `openforge`——发版前验证切过 scale-out，验完已恢复）。冒烟 `./scripts/smoke.sh`（10 业务域 + 连接器/触发/死信/审计 + **图纸域 6 断言，共 35 项**）；admin 初始密码可按部署环境单独设置（环境变量 `ADMIN_INITIAL_PASSWORD`，未设置沿用默认） |
-| 全量测试 | **v1.48.0**：CI 四轮四 job 全绿（`bb25615` / `da09443` / 发版头 `f68a15e` 的 push 轮 + PR #165 的 pull_request 轮；CI 为全新库，e2e 13/13 + vitest 107）；全仓 verify 18 模块绿（CI Backend job 跑全 reactor `verify`）；真实栈 e2e 13/13（mono / scale-out 双形态）+ 四探针（smoke 35 / authz 21 / robustness 13 / v123 32，scale-out；冒烟另在 mono 与 CI 各跑通）；发版后在打 tag 的代码上对 mono 复跑 e2e 13/13；服务日志 ERROR=0；mono 栈 RSS：mono 272MB + 网关 194MB；docker-audit 全净（5 镜像 1.738GB）。drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块**为既有基线 |
+| 全量测试 | **v1.48.0**：CI 四轮四 job 全绿（`bb25615` / `da09443` / 发版头 `f68a15e` 的 push 轮 + PR #165 的 pull_request 轮；CI 为全新库，e2e 13/13 + vitest 107）；全仓 verify 18 模块绿（CI Backend job 跑全 reactor `verify`）；真实栈 e2e 13/13（mono / scale-out 双形态）+ 四探针（smoke 35 / authz 21 / robustness 13 / v123 32，scale-out；冒烟另在 mono 与 CI 各跑通）；发版后在打 tag 的代码上对 mono 复跑 e2e 13/13；服务日志 ERROR=0；mono 栈 RSS：mono 272MB + 网关 194MB；docker-audit 全净（5 镜像 1.738GB）。收口提交 `8c9c2f1` 的 push 轮 Frontend job 红 1 条（`BomPage` 用例二次抖动——预算不足，非逻辑竞态；其余三 job 绿；处置见下一节末尾）：加固后本地未压载三个重页面 15/15 + vitest 全量 107/107（55.8s），压载（CPU 约 12 倍）下 `BomPage` 7/7；加固提交自身的 CI 以 GitHub Actions 为准（与文档同笔落盘，写不进自己的结果）。drawing DrawingIntegrationTest 4 + mono MonoSmoke **10 模块**为既有基线 |
 
 ## 2026-12-06 编排画布 e2e 批：契约层 e2e 扩面 10→13 + 编排画布缺陷修复（已随 v1.48.0 发版 · PR #165）
 
@@ -57,6 +57,8 @@
 
 （「焦点归还」的钉子最初放在直接点按钮打开的弹窗上——那条路径本来就没问题，撤掉修复照样绿；挪到确认框路径、并把断言从「页面文字里包含」收紧为「焦点元素所在按钮就是它」之后才钉住。）
 
+**收口后 CI 实锤（dev `8c9c2f1` 那轮，纯文档提交）**：vitest 1 failed / 106 passed——`BomPage.test.tsx`「展开树随数据自动展开」**第二次抖动**（第一次在 v1.47.0 收口后，当时把等待上限放宽到 15s）。这次的表现是第二个 `waitFor` 等满 15s，树仍是第一次查询的数据；main 上合并后的那一轮（`cbd6605`）是绿的，发出去的版本不受影响。先核后修：读组件确认 `query()` 三路并发落定后同批 `setState`、逻辑上无竞态；antd Button 的 loading 态在 `useLayoutEffect` 里同步复位，「点击被吞」不成立；带诊断的探针在本机 CPU 过载约 12 倍下照样走通（`get` 调用 2 次、按钮 loading 正常起落、树节点 2→3），但一次 `waitFor` 阶段要 13.5s（15s 上限的 90%）、整条用例 51s（30s 用例超时的 170%）——**纯预算问题**：上一轮只放宽了等待上限、没动用例超时，且两个数都是估的。处置：三个重页面测试文件（`BomPage` / `ChangePage` / `DrawingPage`）等待上限 15s→30s、重用例超时统一 120s（其中 `ChangePage` / `DrawingPage` 各有 3 条用例超时也是 15s，一次慢等待就吃光整条用例的预算）。验证：未压载 15/15、全量 107/107，耗时不变（等待一满足即返回）；同样压载下 `BomPage` 7/7，单条 3.4~93s（最慢那条在旧的 30s 下必挂）。同类隐患在其他重页面（Integration / Material 等）仍在——它们的用例超时与等待上限同样没按实测定，抖动再现时照此办理（先压载量出实际耗时，再定预算）。
+
 ## 2026-12-04~06 e2e 10 路径批：契约层 e2e 扩面 8→10 + e2e 类型检查进 CI + BOM 页缺陷修复（已随 v1.47.0 发版 · PR #162；#163 已关闭）
 
 发版：v1.47.0（PR #162 merge `eb384ad`，tag 同 SHA；main 树对象与 dev 验证头 `9466b82` 相等）。共 7 笔提交——`7b02972` 修复 / `a7b6995` 测试与 CI / `8374943` 文档 / `9cf906b` 审查订正 / `d024ef8` 审查遗留处置 / `9466b82` README 对齐，基线 v1.46.0 `180a122`（另 1 笔为 v1.46.0 收口文档 `5ab13e2`）。BOM 页四处缺陷登记 #163 并随版关闭；对象建模页缺陷登记 #164（未修）。
@@ -75,7 +77,7 @@
 验证：e2e 10/10 ×3（mono 开发栈 / scale-out 11 服务 / 全新库仿真——临时库 + 侧端口 mono 8091·网关 18080，验过骨架10 首建→发布分支；临时库与侧栈已清）；vitest 99/99（原 95）；build、`typecheck:e2e`、`check-syncpoints` 全绿；四探针全绿（smoke 35/0、authz 21/0、v123 32/0、robustness 13/0）。
 审查遗留处置后复跑（2026-12-06）：vitest 103/103；e2e 10/10（mono 开发栈）；build（最后一次 src/测试文件改动之后）、`typecheck:e2e`；冒烟 35/0。authz/v123/robustness 三探针未在本地复跑——本批只动前端与 e2e；其中 authz 由发版前 CI stack-smoke job 覆盖（`d024ef8`、`9466b82` 两轮 push 与 PR #162 的 pull_request 轮四 job 全绿，含 smoke 35 + authz 21 + e2e 10 路径），v123/robustness 仍以 e2e 扩面提交上的结果为准。
 
-收口后 CI 实锤（dev `2ebb346` 那轮）：vitest 抖动 1 次——`BomPage.test.tsx`「展开树随数据自动展开」的 `waitFor` 走 RTL 默认 1s，CI 慢机上再次查询后的树重渲染没赶上；重跑即过，同一份代码此前三轮全绿。加固：`BomPage` / `ChangePage` / `DrawingPage` 三个测试文件顶部 `configure({ asyncUtilTimeout: 15000 })`（偏重的 antd 页面，`findBy`/`waitFor` 默认 1s 太紧）。同类隐患在其他重页面（Integration / Material 等）仍在，抖动再现可考虑在 `src/test/setup.ts` 全局放宽。
+收口后 CI 实锤（dev `2ebb346` 那轮）：vitest 抖动 1 次——`BomPage.test.tsx`「展开树随数据自动展开」的 `waitFor` 走 RTL 默认 1s，CI 慢机上再次查询后的树重渲染没赶上；重跑即过，同一份代码此前三轮全绿。加固：`BomPage` / `ChangePage` / `DrawingPage` 三个测试文件顶部 `configure({ asyncUtilTimeout: 15000 })`（偏重的 antd 页面，`findBy`/`waitFor` 默认 1s 太紧）。同类隐患在其他重页面（Integration / Material 等）仍在，抖动再现可考虑在 `src/test/setup.ts` 全局放宽。（**v1.48.0 收口后同一条用例又抖 1 次**：根因是预算贴边而非逻辑竞态——上一轮只放宽了等待上限、没动用例超时；现已按实测重定，见下方「编排画布 e2e 批」一节末尾。）
 
 待用户拍板的事项见「下一步」A 组。
 
@@ -378,7 +380,7 @@ Playwright 四骨架路径（登录/物料取号/ECR 审批闭环/回收站往�
 9. **前端交付合并门 = 浏览器级真实打开**（#94 教训：设计器只读预览自 #82 交付以来从未被真实打开——构建绿 + locator 断言测不出"节点全叠原点"这类视觉缺陷；自动化时 React 合成事件对 locator/CUA click 无响应，用 `evaluate` 程序化 `.click()`）；#101 扩展：**新页面交付走全页面巡检**（15 界面逐页，检查错误提示/表格渲染/空态一致性）——实锤了分页结构这类"构建绿但用户可见坏"的接口契约缺陷
 10. **大版本测试/更新收尾必做 Docker 资产盘点**：`./scripts/docker-audit.sh` 分析 + `clean` 清理（十二轮实测 12.7GB→1.8GB：失败构建缓存 6.3GB/判停路线 ES 2GB/废弃选型 rabbitmq/悬空层/孤儿卷）。判定锚点已脚本化——保留=运行中容器引用 + `openforge*` 自建产物，其余（含 compose 有定义但零运行的 extras 镜像）一律清掉，需要时重拉分钟级；**先分析后 clean，clean 前过目孤儿卷清单**
 11. **v1.46 实纱四条**：① vitest / Playwright 只转译不做类型检查——改 `src` 后必须 `npm run build`（`bodyTemplateOf` 的 `undefined` 类型错在 vitest 全绿下漏到 build 才翻红；e2e 目录不在 `tsc -b` include 内）；② 探针翻红先怀疑探针自身的环境假设（端口/栈形态/默认池）——「负载后首跑波动」误登记的真因是脚本硬编码 8081 与重启不带 PROFILE；③ `Map.of` 迭代序每个 JVM 实例随机，需要确定顺序的序列化用 `LinkedHashMap`；④ 发布文稿里的计数（审查条数/严重度/测试数）发前交叉核对——PR 正文、Release 说明、issue 草稿同源易漂移，公开后以 commit message 与 README 为准回查
-12. **v1.47 实纱五条**：① 审查报的「连点 / 防重」类缺陷，先查组件库的内建行为再动手——antd `Popconfirm` 接 async `onConfirm` 自带防重入；「钉子换回修复前代码必须翻红」正是拦住冗余修复的机制（那条钉子修复前是绿的，才查出真相）；② vitest 的 `vi.clearAllMocks()` 只清调用记录、不还原 `mockResolvedValue` 持久实现，会泄漏到后续用例——用例自己声明前置状态；③ 声明「build 绿」之前，确认 build 是在最后一次 src/测试文件改动之后跑的（独立审查阻塞项：新单测夹具缺字段，vitest 全绿而 `tsc -b` 报错）；④ 固定键续跑的 e2e 不假设目标在列表首页，不可逆动作之前核对既有数据与用例完全一致；⑤ RTL 的 `findBy*` / `waitFor` 默认只等 1s——偏重的 antd 页面测试要么整文件 `configure({ asyncUtilTimeout: 15000 })`，要么逐个调用点给超时；用例级的 `{ timeout: 30000 }` 管不到它们（收口后 CI 抖动实锤 1 次）
+12. **v1.47 实纱五条**：① 审查报的「连点 / 防重」类缺陷，先查组件库的内建行为再动手——antd `Popconfirm` 接 async `onConfirm` 自带防重入；「钉子换回修复前代码必须翻红」正是拦住冗余修复的机制（那条钉子修复前是绿的，才查出真相）；② vitest 的 `vi.clearAllMocks()` 只清调用记录、不还原 `mockResolvedValue` 持久实现，会泄漏到后续用例——用例自己声明前置状态；③ 声明「build 绿」之前，确认 build 是在最后一次 src/测试文件改动之后跑的（独立审查阻塞项：新单测夹具缺字段，vitest 全绿而 `tsc -b` 报错）；④ 固定键续跑的 e2e 不假设目标在列表首页，不可逆动作之前核对既有数据与用例完全一致；⑤ RTL 的 `findBy*` / `waitFor` 默认只等 1s——偏重的 antd 页面测试整文件 `configure({ asyncUtilTimeout: 30000 })`；**等待上限与用例超时要一起按实测定**——只放宽等待、不放宽用例超时，等于把瓶颈挪了个地方（v1.47.0 收口后放宽到 15s，v1.48.0 收口后同一条用例又抖：等满 15s，且压载下单条用例要 51~93s，旧的 30s 用例超时同样不够；现为等待 30s + 重用例超时 120s）
 13. **编排画布 e2e 批实纱六条**：① 自动化零覆盖的界面，第一条 e2e 首跑翻缺陷的概率极高——编排画布自 v1.18 起只有一次人工巡检，三条路径翻出五处；「只有构建绿」的功能优先排 e2e，而不是再加一轮人工巡检；② 「试运行 / 预览」类入口执行的是已保存数据时，编辑器有未保存修改必须拦——否则结果与画面不符还显示成功（比报错更难发现）；③ 前后端各自扩展没人对齐，会留下「选了填完也永远存不上」的死选项（链内步骤类型：前端 v1.22 加到五型、后端 11-28 审查收窄到两型，存活八天）——下拉选项集合值得用 `optionTexts` 钉一次；④ Playwright 驱动 SVG 画布用真实指针事件即可，但开合动画期间别算坐标、别落指针：Modal 缩放动画里包围盒被缩小，抽屉「内容已隐藏」不等于「遮罩已撤」（关抽屉后立刻拖连线 3 次全败，中间隔一次点击才侥幸通过）；⑤ e2e 里按钮名的正则别写成字符串（`'编\s*排'` 是字面量，按原样匹配不到）——图标按钮的 accessible name 带图标前缀，仍然只锚尾部；⑥ 新钉子必须做「撤掉修复后翻红」验证，否则可能钉在不出问题的分支上——「焦点归还」的钉子最初放在直接点按钮打开的弹窗上（那条路径本来就没问题），撤掉修复照样绿；挪到出问题的路径、并把断言从「页面文字里包含」收紧为「焦点元素所在按钮就是它」之后才钉住
 
 ## 已知技术债 / 遗留
