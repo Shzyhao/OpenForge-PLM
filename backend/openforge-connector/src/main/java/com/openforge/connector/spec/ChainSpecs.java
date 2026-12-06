@@ -14,7 +14,8 @@ import java.util.Set;
 
 /**
  * 多步骤链规格（P3 刀1，集成编排器 MVP 设计 §14.3）：spec_json schemaVersion=2。
- * steps 顺序执行（每步 spec 为 v1 单步字段形态），branches 首刀仅建模（引擎忽略）。
+ * steps 顺序执行（每步 spec 为 v1 单步字段形态），branches 为条件分支（from/to/expr：设计态校验端点、
+ * 表达式语法与默认分支唯一性，运行期由 ChainExecutor 求值）。
  * v1 单步在运行时适配为单步链，存量连接器零迁移。
  */
 public final class ChainSpecs {

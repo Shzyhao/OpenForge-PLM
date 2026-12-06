@@ -261,7 +261,7 @@ export default function FlowDesigner({ value, onChange, readOnly = false, height
     const id = newNodeId(value, type)
     const node: FlowNode = {
       id, type,
-      ...behaviorOf(type).defaults?.(value),
+      ...behaviorOf(type).defaults?.(value, id),
       x: Math.round(cx + (Math.random() * 60 - 30)),
       y: Math.round(cy + (Math.random() * 40 - 20)),
     }

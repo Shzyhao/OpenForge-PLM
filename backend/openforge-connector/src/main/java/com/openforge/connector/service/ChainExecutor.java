@@ -20,7 +20,8 @@ import java.util.Map;
  * 以 {@link ConnectorRuntime#executeCore} 为步骤原语（白名单/凭据/超时全部继承），
  * 只做"链面"：步骤顺序、入参组装（调用入参覆盖步骤静态 params + 上下文占位符渲染）、
  * 失败 fail-fast（continueOnError 可豁免）、汇总一条主日志（steps_json 摘要）。
- * 分支（branches）首刀建模未启用——引擎忽略，第二刀接 SpEL 求值。
+ * 分支（branches，P3 刀4）：步骤完成后按规则序对 SpEL 求值选路（见 nextOf）——命中则跳转，全部未命中走
+ * 表达式留空的默认分支，无默认分支则沿数组序。
  * 失败重放 = 整链重跑（sys_connector_dlq 既有通道；副作用幂等性由连接器作者保证）。
  */
 @Slf4j

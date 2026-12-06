@@ -132,11 +132,13 @@ jobs:
         run: |
           npm ci || npm install
           npx playwright install --with-deps chromium
-      # 10 路径：登录/物料取号/ECR 审批闭环/回收站往返（v1.41）+ 通知闭环/审批委托（v1.43）
+      # 13 路径：登录/物料取号/ECR 审批闭环/回收站往返（v1.41）+ 通知闭环/审批委托（v1.43）
       #         + 文档全链/连接器模板流（v1.46，出站体契约经测试进程内回显服务钉住）
       #         + BOM 行管理/低代码建模（v1.47：BOM 头与发布流转无界面经 API 造数；建模对象用固定键
       #           e2e_device——发布即真实建表且无删除入口，唯一后缀会让库每轮多一份永久残留）
-      - name: Contract e2e (10 骨架路径：登录/物料取号/ECR 审批/回收站/通知/委托/文档/连接器模板流/BOM/低代码建模)
+      #         + 编排画布主线/条件分支/失败策略（SVG 画布用真实指针事件拖锚点连线；链用唯一后缀、
+      #           收尾软删，不产生永久残留）
+      - name: Contract e2e (13 骨架路径：登录/物料取号/ECR 审批/回收站/通知/委托/文档/连接器模板流/BOM/低代码建模/编排画布×3)
         working-directory: frontend
         run: npx playwright test
       - name: Upload e2e artifacts (截图/trace/报告)

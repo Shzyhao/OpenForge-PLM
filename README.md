@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.47.0-blue)]()
+[![Status](https://img.shields.io/badge/release-v1.48.0-blue)]()
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -139,7 +139,7 @@ flowchart TB
 | **后端** | Java 21 · Spring Boot 3.3 · Spring Cloud（Nacos 可选）· MyBatis-Plus · Flyway 多服务迁移 · 11 微服务 + starter 三件套 |
 | **AI** | Python FastAPI · OpenAI 兼容协议 · GLM/Qwen/私有化 vLLM 多模型降级链 · 支持全私有化与离线降级 |
 | **存储** | PostgreSQL 16 + pgvector（HNSW 混合检索）· MinIO · RocketMQ（可选）· Redis（可选） |
-| **工程** | GitHub Actions 三语言 CI · Testcontainers 真实 PG 测试矩阵 · 一键 dev-up/smoke.sh 35 断言冒烟 · Playwright 契约层 e2e 10 路径（CI 起栈回归）· Prometheus + Grafana + Alertmanager 告警邮件 |
+| **工程** | GitHub Actions 三语言 CI · Testcontainers 真实 PG 测试矩阵 · 一键 dev-up/smoke.sh 35 断言冒烟 · Playwright 契约层 e2e 13 路径（CI 起栈回归）· Prometheus + Grafana + Alertmanager 告警邮件 |
 
 ---
 
@@ -191,7 +191,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## 🗺️ Roadmap
 
-**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.47.0 全部交付** ✅
+**M1~M6 产品主线 + 权限专项 + 框架化 F1~F3 + v1.4~v1.48.0 全部交付** ✅
 
 | 阶段 | 交付内容 |
 |------|---------|
@@ -222,10 +222,12 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 | **v1.45 P3 清扫** | CRON 秒位按实际命中数拒绝（60=每秒风暴，覆盖 */1、*/01、0/1、0-59 等价写法）· 分页 clamp×4（pageSize 负数/超大致全表）· 初始密码 Math.random→crypto 安全随机×2 · client.ts 响应体超时显式文案（原落「服务异常（HTTP 200）」）· ErrorBoundary 全站（防渲染异常整站白屏）· material transition updatedAt 刷新+internal 不再置空 updated_by · Email TOFU 窗口登记 · debug-coder 审查 P2×1/P3×3 处置（client.ts 判定收窄/秒位非法路径统一拒绝/strip 单测） |
 | **v1.46 e2e 扩面 + 模板流修复** | **契约层 e2e 扩面 6→8 路径**（文档全链：取号→上传→SHA256 回显→预览→下载字节级往返→检出检入；连接器「从模板新建」全链：模板预填→切类型换模板→notify.created 触发→试运行出站体→编辑/发布/正式调用/日志，出站契约经测试进程内回显服务钉住，mono/scale-out 双形态 8/8）· **骨架8 首跑在 v1.45 上翻红出五处缺陷**：新建连接器切触发方式清空已填参数（面板按 spec 内容键控）· 模板预填从未进表单 · HTTP 连接器 POST 出站体多一层 body 包裹（`requestTemplate.body` 为唯一键时取 body；**存量连接器出站体变更，设计文档附排查 SQL**）· 内置模板缺 parameterSchema 保存即 6006 · 订阅主题下拉缺 openforge-notify（check-syncpoints 新增第 5 项对齐）· **探针修正**：robustness burst 段硬编码 8081 + 重启段不带 PROFILE（「首跑波动」真因）· dev-up mono 默认池 2→8（#138 量化：发起变更单需 3 条连接同时在场，池=2 必现超时并留孤儿流程实例；根修仍判停）· debug-coder 审查两轮（P2×3/P3×13 全处置） |
 | **v1.47 e2e 扩面 10 路径 + BOM 页缺陷修复** | **契约层 e2e 扩面 8→10 路径**（骨架9 BOM 行管理：加行→重复子件被拒→替代组两行同时展开→发布态只读→升版深拷贝→版本对比；骨架10 低代码建模：建对象→DDL 预览→发布→动态数据新建/编辑/过滤/排序/软删除；已发布对象没有删除入口，e2e 用固定键 `e2e_device` 按状态续跑）· **e2e 类型检查进 CI**（`npm run typecheck:e2e`，e2e 目录此前不在 `tsc -b` 范围）· **骨架9 首跑翻红出 BOM 页四处缺陷**：行展开区替代件表单与编辑弹窗共用同一个表单实例（多行同时展开时任一面板的提交落到最后挂载的行——A 行加的替代件写进 B 行；抽 `SubstitutePanel` 每行各持表单）· 行/替代组变更与升版后展开树停在旧结构 · 展开树 `defaultExpandAll` 只在首次挂载生效（改受控展开）· 升版后 BOM ID 输入框仍显示旧 id· **独立审查遗留处置**：BOM/变更/图纸三页远程搜索请求竞态（先发的慢响应覆盖后发请求的选项，请求序号守卫）· 骨架10 续跑加固（不假设固定对象在列表首页；发布前核对字段集）· debug-coder 审查阻塞 1/低 3 全处置 |
+| **v1.48 e2e 扩面 13 路径 + 编排画布缺陷修复** | **契约层 e2e 扩面 10→13 路径**（编排画布三条：主线建模——连线即执行顺序→未连入主线的步骤保存被拦→步骤配置「应用到步骤」→保存为链 spec→整链试运行上游输出传参→步骤日志；条件分支——分支锚点拖出→SpEL 命中 / 未命中两条执行路径→连线抽屉改表达式→发布→正式调用；失败策略——失败即停→「失败时继续」余下步骤照跑；自研 SVG 画布用真实指针事件驱动，CI 全新库 14.1 / 22.9 / 12.9 秒）· **骨架首跑翻红出编排画布四处缺陷**：新增步骤节点一律显示「步骤」无从区分（以 key 作显示名）· 步骤类型下拉给 5 项而后端链内只认两型、选了永远存不上（收窄）· 画布有未保存修改时「整链试运行」跑的是已保存的旧链却显示成功（按将落库内容判脏，先保存再试；已发布链提示先停用）· 步骤面板改动须「应用到步骤」才写入节点而此前无提示（提示常驻）· **独立审查两轮**低 6 项 + 顺带发现 2 项全处置（改了又还原不算未保存 / 带异步保存的确认框用受控 Modal、在途不给关 / 弹窗叠弹窗的键盘焦点时序 / 「已发布」以最新详情为准 / 后端两处过时注释）· 开发约定与工程约定增补（画布 e2e 的驱动方法与时序坑、钉子的撤修复验证） |
 
 <details>
-<summary><b>📜 完整版本历史（v1.1.0 → v1.47.0）</b></summary>
+<summary><b>📜 完整版本历史（v1.1.0 → v1.48.0）</b></summary>
 
+> v1.48.0（e2e 扩面 13 路径 + 编排画布缺陷修复）：**契约层 e2e 扩面 10→13 路径**——编排画布此前没有任何自动化覆盖（页面单测把画布整个打桩），三条路径（主线建模 / 条件分支→发布→正式调用 / 失败策略）把「画布 → 链 spec → 链执行器 → 各步出站请求」拼起来验；自研 SVG 画布用真实指针事件驱动· **骨架首跑翻红出编排画布四处缺陷并修复**：新增步骤节点一律显示「步骤」而保存回填后显示 key → 以 key 作显示名 · 步骤类型下拉多列三个通知类型，而后端链内只认 HTTP / JDBC 两型（选了填完保存即被拒）→ 收窄 · 画布有未保存修改时「整链试运行」执行的是已保存的旧链、结果却显示成功 → 按将落库的内容判断有无修改，先保存再试（已发布链的改动存不下，提示先停用）· 步骤面板的修改须点「应用到步骤」才写入节点，直接关抽屉即丢且此前无提示 → 提示常驻· **独立审查两轮**：阻塞 0 / 高 0 / 中 0，低 6 项与顺带发现 2 项全部核实处置（改了又还原不算未保存修改；保存请求在途时确认框不给关；试运行弹窗刚打开时 Esc 不再关掉底下的画布、经确认框打开的弹窗关闭后焦点回到触发按钮；「已发布」以进画布时的最新详情为准；后端两处过时注释订正）。验证：CI 四 job · vitest 107（原 103）· e2e 13/13（mono / scale-out 双形态，CI 全新库）· 四探针全绿（smoke 35 / authz 21 / v123 32 / robustness 13；scale-out，冒烟另在 mono 与 CI 各跑通）。
 > v1.47.0（e2e 扩面 + BOM 页缺陷修复）：**契约层 e2e 扩面 8→10 路径**（BOM 行管理 / 低代码建模全链；低代码已发布对象没有删除入口，e2e 用固定键 `e2e_device` 按状态续跑，CI 每轮全新库走全链）· **e2e 类型检查进 CI**（`npm run typecheck:e2e`）· **骨架9 首跑翻红出 BOM 页四处缺陷并修复**（P1×1 / P2×2 / P3×1）——行展开区的替代件表单与编辑弹窗共用同一个表单实例，多行同时展开时任一面板的提交落到最后挂载的行（A 行加的替代件写进 B 行）· 行/替代组变更与升版后「BOM 展开」树停在旧结构 · 展开树 `defaultExpandAll` 只在首次挂载生效 · 升版后 BOM ID 输入框仍显示旧 id· **独立审查遗留处置**：BOM/变更/图纸三页远程搜索请求竞态（聚焦/首屏与每次输入各发一次请求，先发的慢响应覆盖后发请求的选项——请求序号守卫）· 骨架10 续跑不再假设固定对象在列表首页、发布前核对字段集 · 「升版连点出两份草稿」核实不成立（antd Popconfirm 对返回 Promise 的 `onConfirm` 自带防重入，补特征测试钉住前提）。验证：CI 四 job · vitest 103 · e2e 10/10（mono / scale-out / 全新库仿真）· 四探针全绿（smoke 35 / authz 21 / v123 32 / robustness 13）。
 > v1.46.0（e2e 扩面 + 模板流修复）：**契约层 e2e 扩面 6→8 路径**（文档全链 / 连接器「从模板新建」全链，出站契约经测试进程内回显服务钉住）· **「从模板新建」链路五处缺陷修复**——新建连接器切触发方式清空已填参数（面板按 spec 内容键控，编排画布步骤面板同款隐患一并消除）· 模板预填从未进表单 · HTTP 连接器 POST 出站体多一层 body 包裹（`requestTemplate.body` 为唯一键时取 body，扁平形态整体即模板；⚠ **存量连接器出站体变更**，排查 SQL 见设计文档 §4.1）· 内置模板缺 parameterSchema（保存即 6006；SMTP 模板 587+STARTTLS）· 订阅主题下拉缺 openforge-notify · **探针/脚本**：robustness-probe burst 段硬编码 8081 + 重启段不带 PROFILE（「首跑波动」真因）· check-syncpoints 第 5 项（触发主题白名单四处六份对齐）· dev-up mono 默认池 2→8（#138 量化：发起变更单需 3 条连接同时在场，池=2 必现 10s 超时并留孤儿流程实例；根修仍判停）。验证：全仓 verify 18 模块 · vitest 95 · e2e 双形态 8/8 · 四探针全绿。
 > v1.45.0（P3 清扫）：CRON 秒位按实际命中数拒绝（60=每秒风暴，覆盖 */1、*/01、0/1、0-59/1 等价绕过写法）· 分页 clamp×4（pageSize 负数/超大值全表返回防线，对齐 DLQ 页 200 封顶先例）· 初始密码生成 Math.random→crypto.getRandomValues（可预测随机修复，UserAdmin/TenantAdmin 两页）· client.ts 响应体读取阶段超时显式文案（原落「服务异常（HTTP 200）」；safePayload 区分读取异常与非 JSON 体）· material transition 返回对象与库对齐（updatedAt 刷新+internal 路径不再置空 updated_by）· **ErrorBoundary 全站**（防渲染异常整站白屏——propertyPanels 导入面实纱兜底，非 Error throw 包装+重试渲染）· Email SMTP TOFU 窗口登记注释 · debug-coder 审查 P2×1（client.ts .catch 不可达→safePayload 判定收窄）/P3×3（cron 等价写法秒位命中数/transition 返回对象/strip 单测）全处置。验证：全仓 verify 绿+CI 四 job（e2e 6/6+pytest 40+vitest 88）+四探针全绿。

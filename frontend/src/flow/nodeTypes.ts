@@ -37,8 +37,8 @@ export interface NodeBehavior {
   requiresExactlyOneOutEdge?: boolean
   /** 节点副标题摘要（画布渲染） */
   summary?: (n: FlowNode) => string
-  /** 新增节点默认属性 */
-  defaults?: (def: FlowDef) => Partial<FlowNode>
+  /** 新增节点默认属性（id = 即将分配的节点 id：需要以 id 作缺省名称的类型用） */
+  defaults?: (def: FlowDef, id: string) => Partial<FlowNode>
   /** 部署序列化的类型专属输出（APPROVAL assignee / CONDITION rules） */
   serialize?: (n: FlowNode) => Partial<FlowNode>
   /** 类型专属结构校验（APPROVAL 审批人 / CONDITION 分支规则） */
@@ -143,7 +143,9 @@ const STEP: NodeBehavior = {
   canBeConnectTarget: true, hasOutgoingEdge: true, requiresExactlyOneOutEdge: true,
   expandsRules: true, layoutUsesRules: true, branchAnchor: true,
   summary: (n) => String(n.stepType ?? '未配置类型'),
-  defaults: () => ({ stepType: 'HTTP_REST', stepSpec: {}, stepParams: {} }),
+  // 显示名缺省取 key：保存回填时 chainToFlow 以 key 作名称（spec 不存 name），新增即对齐——
+  // 否则新增节点一律显示「步骤」，多个未命名步骤在画布上无从区分，分支弹窗也只写「目标：步骤」
+  defaults: (_def, id) => ({ name: id, stepType: 'HTTP_REST', stepSpec: {}, stepParams: {} }),
   ruleTargetCheck: (to) => (to.type === 'STEP'
     ? null : '分支只能指向步骤节点（「开始/结束」不能作为分支目标）'),
   ruleModalHint: '分支按顺序求值（SpEL，如 #steps.fetch.httpStatus == 200）：'
