@@ -131,7 +131,36 @@ jobs:
         working-directory: frontend
         run: |
           npm ci || npm install
-          npx playwright install --with-deps chromium
+          # 有上限的重试（2026-12-10 偶发：某台 runner 的 apt 只刷到微软源、缺 Ubuntu 官方归档，
+          # --with-deps 装字体包报 Unable to locate package / exit 100）。最多 3 次，仍失败则本步失败；
+          # 重试前若 apt 里没有 Ubuntu 官方源，先补一份标准源（官方归档，签名照常校验）。
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then
+              if [ "$attempt" -gt 1 ]; then
+                echo "Playwright 依赖安装在第 $attempt 次尝试成功"
+              fi
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Playwright 依赖安装连续 3 次失败，放弃（见上方 apt / download 输出）"
+              exit 1
+            fi
+            echo "::warning::Playwright 依赖安装第 $attempt 次失败，$((attempt * 15)) 秒后重试"
+            policy="$(apt-cache policy 2>/dev/null || true)"
+            case "$policy" in
+              *o=Ubuntu*) ;;
+              *)
+                . /etc/os-release
+                echo "apt 源里没有 Ubuntu 官方归档，补一份标准源（${VERSION_CODENAME}）"
+                printf 'deb http://azure.archive.ubuntu.com/ubuntu/ %s main universe restricted multiverse\ndeb http://azure.archive.ubuntu.com/ubuntu/ %s-updates main universe restricted multiverse\ndeb http://azure.archive.ubuntu.com/ubuntu/ %s-security main universe restricted multiverse\n' \
+                  "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" \
+                  | sudo tee /etc/apt/sources.list.d/openforge-ubuntu-fallback.list >/dev/null \
+                  || echo "::warning::补源未成功，直接重试"
+                ;;
+            esac
+            sleep $((attempt * 15))
+          done
+          exit 1
       # 13 路径：登录/物料取号/ECR 审批闭环/回收站往返（v1.41）+ 通知闭环/审批委托（v1.43）
       #         + 文档全链/连接器模板流（v1.46，出站体契约经测试进程内回显服务钉住）
       #         + BOM 行管理/低代码建模（v1.47：BOM 头与发布流转无界面经 API 造数；建模对象用固定键
