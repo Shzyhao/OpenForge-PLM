@@ -1,0 +1,472 @@
+{
+  "schema_version": 1,
+  "mode": "architecture",
+  "template_type": "architecture",
+  "diagram_type": "architecture",
+  "style": 1,
+  "quality_profile": "showcase",
+  "text_policy": "strict",
+  "width": 1500,
+  "height": 1000,
+  "title": "OpenForge 卡控层：五道闸各守一段通路",
+  "subtitle": "每条泳道是一道闸：谁来触发 → 闸在哪 → 逐项校验 → 放行去哪；不通过的表现写在泳道标题里",
+  "containers": [
+    {
+      "id": "lane1",
+      "x": 40,
+      "y": 116,
+      "width": 1420,
+      "height": 116,
+      "label": "① 身份闸 · 不通过 → 401；账号校验服务不可达 → 503（前端保留会话）"
+    },
+    {
+      "id": "lane2",
+      "x": 40,
+      "y": 288,
+      "width": 1420,
+      "height": 116,
+      "label": "② 权限闸 · 缺权限 → 403；缺信任头或账号停用 → 401"
+    },
+    {
+      "id": "lane3",
+      "x": 40,
+      "y": 460,
+      "width": 1420,
+      "height": 116,
+      "label": "③ 语句闸 · 直提交的 SQL 不通过 → 403；自然语言路径 → 400；仅校验接口 → 返回不允许及原因"
+    },
+    {
+      "id": "lane4",
+      "x": 40,
+      "y": 632,
+      "width": 1420,
+      "height": 116,
+      "label": "④ 信任闸 · 不通过 → 401「内部接口令牌无效」"
+    },
+    {
+      "id": "lane5",
+      "x": 40,
+      "y": 804,
+      "width": 1420,
+      "height": 116,
+      "label": "⑤ 资源闸 · 不设拒绝码：排队、超时或拒绝建连"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "g1_src",
+      "kind": "rect",
+      "x": 60,
+      "y": 152,
+      "width": 170,
+      "height": 60,
+      "label": "外部请求",
+      "sublabel": "带 Bearer 令牌的请求",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "g1_gate",
+      "kind": "rect",
+      "x": 270,
+      "y": 152,
+      "width": 190,
+      "height": 60,
+      "label": "身份闸",
+      "sublabel": "边缘网关 AuthGlobalFilter",
+      "fill": "#fef2f2",
+      "stroke": "#dc2626",
+      "flat": true
+    },
+    {
+      "id": "g1_checks",
+      "kind": "rect",
+      "x": 500,
+      "y": 152,
+      "width": 670,
+      "height": 60,
+      "label": "逐项校验",
+      "sublabel": "Bearer 存在→JWT 验签→账号可用性（停用用户/停用租户/改密后的旧令牌）",
+      "fill": "#f8fafc",
+      "stroke": "#cbd5e1",
+      "flat": true
+    },
+    {
+      "id": "g1_dest",
+      "kind": "rect",
+      "x": 1210,
+      "y": 152,
+      "width": 230,
+      "height": 60,
+      "label": "放行去向",
+      "sublabel": "剥信任头再注入，转发动态路由",
+      "fill": "#f0fdf4",
+      "stroke": "#22c55e",
+      "flat": true
+    },
+    {
+      "id": "g2_src",
+      "kind": "rect",
+      "x": 60,
+      "y": 324,
+      "width": 170,
+      "height": 60,
+      "label": "管理员请求",
+      "sublabel": "供应商管理的 5 个端点",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "g2_gate",
+      "kind": "rect",
+      "x": 270,
+      "y": 324,
+      "width": 190,
+      "height": 60,
+      "label": "权限闸",
+      "sublabel": "PermissionInterceptor",
+      "fill": "#fef2f2",
+      "stroke": "#dc2626",
+      "flat": true
+    },
+    {
+      "id": "g2_checks",
+      "kind": "rect",
+      "x": 500,
+      "y": 324,
+      "width": 670,
+      "height": 60,
+      "label": "逐项校验",
+      "sublabel": "有网关信任头→拉取权限视图→账号停用即拒→超级管理员免检→持有 ai:manage 才放行",
+      "fill": "#f8fafc",
+      "stroke": "#cbd5e1",
+      "flat": true
+    },
+    {
+      "id": "g2_dest",
+      "kind": "rect",
+      "x": 1210,
+      "y": 324,
+      "width": 230,
+      "height": 60,
+      "label": "放行去向",
+      "sublabel": "供应商增删改查与连通测试",
+      "fill": "#f0fdf4",
+      "stroke": "#22c55e",
+      "flat": true
+    },
+    {
+      "id": "g3_src",
+      "kind": "rect",
+      "x": 60,
+      "y": 496,
+      "width": 170,
+      "height": 60,
+      "label": "SQL 来源",
+      "sublabel": "data/query 收到的 SQL",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "g3_gate",
+      "kind": "rect",
+      "x": 270,
+      "y": 496,
+      "width": 190,
+      "height": 60,
+      "label": "语句闸",
+      "sublabel": "AI 网关 sql_gateway.py",
+      "fill": "#fef2f2",
+      "stroke": "#dc2626",
+      "flat": true
+    },
+    {
+      "id": "g3_checks",
+      "kind": "rect",
+      "x": 500,
+      "y": 496,
+      "width": 670,
+      "height": 60,
+      "label": "逐项校验",
+      "sublabel": "语法→单条→仅 SELECT→全树拒写→拒锁定读→拒 SELECT INTO→拒 schema 限定→表白名单→危险函数→LIMIT 强制",
+      "fill": "#f8fafc",
+      "stroke": "#cbd5e1",
+      "flat": true
+    },
+    {
+      "id": "g3_dest",
+      "kind": "rect",
+      "x": 1210,
+      "y": 496,
+      "width": 230,
+      "height": 60,
+      "label": "放行去向",
+      "sublabel": "返回规范化 SQL，执行层未接线",
+      "fill": "#f0fdf4",
+      "stroke": "#22c55e",
+      "flat": true
+    },
+    {
+      "id": "g4_src",
+      "kind": "rect",
+      "x": 60,
+      "y": 668,
+      "width": 170,
+      "height": 60,
+      "label": "服务间调用",
+      "sublabel": "直连，不经边缘网关",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "g4_gate",
+      "kind": "rect",
+      "x": 270,
+      "y": 668,
+      "width": 190,
+      "height": 60,
+      "label": "信任闸",
+      "sublabel": "各服务的内部端点",
+      "fill": "#fef2f2",
+      "stroke": "#dc2626",
+      "flat": true
+    },
+    {
+      "id": "g4_checks",
+      "kind": "rect",
+      "x": 500,
+      "y": 668,
+      "width": 670,
+      "height": 60,
+      "label": "逐项校验",
+      "sublabel": "令牌头与配置一致；外部同名头在边缘网关入口即被剥除",
+      "fill": "#f8fafc",
+      "stroke": "#cbd5e1",
+      "flat": true
+    },
+    {
+      "id": "g4_dest",
+      "kind": "rect",
+      "x": 1210,
+      "y": 668,
+      "width": 230,
+      "height": 60,
+      "label": "放行去向",
+      "sublabel": "供应商链、表登记、权限点等接口",
+      "fill": "#f0fdf4",
+      "stroke": "#22c55e",
+      "flat": true
+    },
+    {
+      "id": "g5_src",
+      "kind": "rect",
+      "x": 60,
+      "y": 840,
+      "width": 170,
+      "height": 60,
+      "label": "LLM 调用",
+      "sublabel": "对话与文档解析端点",
+      "fill": "#eff6ff",
+      "stroke": "#3b82f6",
+      "flat": true
+    },
+    {
+      "id": "g5_gate",
+      "kind": "rect",
+      "x": 270,
+      "y": 840,
+      "width": 190,
+      "height": 60,
+      "label": "资源闸",
+      "sublabel": "进程内限流与出站防护",
+      "fill": "#fef2f2",
+      "stroke": "#dc2626",
+      "flat": true
+    },
+    {
+      "id": "g5_checks",
+      "kind": "rect",
+      "x": 500,
+      "y": 840,
+      "width": 670,
+      "height": 60,
+      "label": "逐项校验",
+      "sublabel": "并发信号量（默认 8）→请求级超时（单家默认 60 秒/网关全局 130 秒）→出站防护（连通测试时校验地址）",
+      "fill": "#f8fafc",
+      "stroke": "#cbd5e1",
+      "flat": true
+    },
+    {
+      "id": "g5_dest",
+      "kind": "rect",
+      "x": 1210,
+      "y": 840,
+      "width": 230,
+      "height": 60,
+      "label": "放行去向",
+      "sublabel": "占用并发名额后外呼供应商",
+      "fill": "#f0fdf4",
+      "stroke": "#22c55e",
+      "flat": true
+    }
+  ],
+  "arrows": [
+    {
+      "id": "e_g1_src__g1_gate",
+      "source": "g1_src",
+      "target": "g1_gate",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g1_gate__g1_checks",
+      "source": "g1_gate",
+      "target": "g1_checks",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g1_checks__g1_dest",
+      "source": "g1_checks",
+      "target": "g1_dest",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g2_src__g2_gate",
+      "source": "g2_src",
+      "target": "g2_gate",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g2_gate__g2_checks",
+      "source": "g2_gate",
+      "target": "g2_checks",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g2_checks__g2_dest",
+      "source": "g2_checks",
+      "target": "g2_dest",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g3_src__g3_gate",
+      "source": "g3_src",
+      "target": "g3_gate",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g3_gate__g3_checks",
+      "source": "g3_gate",
+      "target": "g3_checks",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g3_checks__g3_dest",
+      "source": "g3_checks",
+      "target": "g3_dest",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g4_src__g4_gate",
+      "source": "g4_src",
+      "target": "g4_gate",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g4_gate__g4_checks",
+      "source": "g4_gate",
+      "target": "g4_checks",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g4_checks__g4_dest",
+      "source": "g4_checks",
+      "target": "g4_dest",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g5_src__g5_gate",
+      "source": "g5_src",
+      "target": "g5_gate",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g5_gate__g5_checks",
+      "source": "g5_gate",
+      "target": "g5_checks",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    },
+    {
+      "id": "e_g5_checks__g5_dest",
+      "source": "g5_checks",
+      "target": "g5_dest",
+      "source_port": "right",
+      "target_port": "left",
+      "flow": [
+        "control"
+      ]
+    }
+  ],
+  "footer": "依据 OpenForge PLM 当前代码：openforge-gateway AuthGlobalFilter · PermissionInterceptor · ai/gateway/sql_gateway.py 与 main.py · AiProviderService ｜ Style 1 Flat Icon",
+  "footer_x": 48,
+  "footer_y": 966
+}
