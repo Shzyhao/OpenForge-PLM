@@ -81,11 +81,11 @@ cmd_preflight() {
   else
     echo "⚠ gh 不可用，跳过 CI 状态检查（人工确认 Actions 全绿）"
   fi
-  # README 对齐（v1.34~v1.37 四版漏更教训）：徽章/路线表/版本历史至少要出现目标版本号
+  # README 对齐（v1.34~v1.37 四版漏更教训）：版本徽章 + 「快速开始」开头的当前版本行，目标版本号至少出现在 2 行
   local hits=0
   if grep -q "v$v" README.md; then hits="$(grep -c "v$v" README.md)"; fi
   if [ "$hits" -ge 2 ]; then echo "  README ✓ 含 v$v（$hits 处）"
-  else echo "✗ README 未含 v$v（$hits 处 < 2：徽章/版本历史漏更？）"; fail=1; fi
+  else echo "✗ README 未含 v$v（$hits 处 < 2：版本徽章 / 「快速开始」当前版本行漏更？）"; fail=1; fi
   # tag 不存在
   gh_net "ls-remote tag v$v" git ls-remote origin "refs/tags/v$v" | grep -q . && { echo "✗ 远端已存在 tag v$v"; fail=1; }
   [ "$fail" = 0 ] && echo "预检 ✓ 全部通过" || die "预检未通过（见上）"

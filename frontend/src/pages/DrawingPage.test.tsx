@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DrawingPage from './DrawingPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 
-// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次）——整文件统一放宽，不逐个调用点写
-configure({ asyncUtilTimeout: 15000 })
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次；当时只放宽到 15s，v1.48.0 收口后同一条用例又抖 1 次——等满 15s 树仍是旧数据）。本机压载实测（CPU 过载约 12 倍）：该用例逻辑上照样走通，但一次 waitFor 的阶段要 13.5s、整条 51s——纯预算问题：等待上限 30s，重用例超时统一 120s（通过时不多等）
+configure({ asyncUtilTimeout: 30000 })
 
 // R14 第二批（v1.28）：图纸页列表/空态
 vi.mock('../api/drawing', () => ({
@@ -43,7 +43,7 @@ function renderPage() {
 }
 
 describe('DrawingPage', () => {
-  it('列表渲染图号与状态 Tag（评审中/已发布）', { timeout: 15000 }, async () => {   // antd 页面在 jsdom 全量并行下 2~5s+（CI 慢机先例：慢用例给 15s）
+  it('列表渲染图号与状态 Tag（评审中/已发布）', { timeout: 120000 }, async () => {   // antd 页面在 jsdom 全量并行下 2~5s+（CI 慢机先例：重用例统一 120s，等待上限与用例超时一起按实测定）
     const { fetchDrawings } = await import('../api/drawing')
     vi.mocked(fetchDrawings).mockResolvedValueOnce({
       list: [
@@ -59,12 +59,12 @@ describe('DrawingPage', () => {
     expect(screen.getByText('已发布')).toBeInTheDocument()
   })
 
-  it('空列表展示空态', { timeout: 15000 }, async () => {
+  it('空列表展示空态', { timeout: 120000 }, async () => {
     renderPage()
     expect(await screen.findAllByText('No data')).not.toHaveLength(0)
   })
 
-  it('审签启用时隐藏「直接发布/驳回」并提示走待办（批三-B）', { timeout: 15000 }, async () => {
+  it('审签启用时隐藏「直接发布/驳回」并提示走待办（批三-B）', { timeout: 120000 }, async () => {
     const { fetchDrawings, fetchDrawing, fetchDrawingFiles, fetchDrawingReviewConfig } = await import('../api/drawing')
     vi.mocked(fetchDrawingReviewConfig).mockResolvedValueOnce({ workflowReview: true })
     vi.mocked(fetchDrawings).mockResolvedValueOnce({
@@ -88,7 +88,7 @@ describe('DrawingPage', () => {
     expect(screen.queryByRole('button', { name: /驳\s*回/ })).toBeNull()
   })
 
-  it('关联物料搜索：抽屉打开时的首屏请求慢于关键字请求返回时，不覆盖关键字的选项（与 BOM 页同款请求竞态）', { timeout: 30000 }, async () => {   // 抽屉 + 页签 + 远程搜索下拉在 jsdom 里挂载慢（全量并行再放大 2~4 倍），默认 5s 会超时
+  it('关联物料搜索：抽屉打开时的首屏请求慢于关键字请求返回时，不覆盖关键字的选项（与 BOM 页同款请求竞态）', { timeout: 120000 }, async () => {   // 抽屉 + 页签 + 远程搜索下拉在 jsdom 里挂载慢（全量并行再放大 2~4 倍），默认 5s 会超时
     const { fetchDrawings, fetchDrawing, fetchDrawingVersions, fetchDrawingParts } = await import('../api/drawing')
     const { fetchParts } = await import('../api/material')
     const DRAWING = { id: 9, drawingNumber: 'DWG-RACE', title: 'part-search-race', lifecycleState: 'RELEASED', versionMajor: 'A', versionMinor: 0, checkedOutBy: null }

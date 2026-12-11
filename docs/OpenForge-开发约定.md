@@ -106,6 +106,7 @@
   用例（上一条把 BOM 改成已发布态，下一条的草稿表单就不渲染）——用例自己声明前置状态，不依赖用例顺序。
   antd `Popconfirm` 的确定按钮在 `onConfirm` 返回 Promise 时转 loading（可访问名变成 `loading OK`），
   严格匹配 `/^OK$/` 的定位会落空。
+- **重页面单测的等待上限与用例超时要一起按实测定**：偏重的 antd 页面（表格 + 树 + 抽屉）在 jsdom 里一次交互的整页重渲染约 1s，CI 争用下可放慢一个量级——RTL 的 `findBy*` / `waitFor` 默认只等 1s，而只放宽等待上限、不放宽用例超时，等于把瓶颈挪了个地方（v1.47.0 收口后放宽到 15s，v1.48.0 收口后同一条用例又抖：压载下单条用例要 51~93s）。做法：整文件 `configure({ asyncUtilTimeout: 30000 })` + 重用例 `{ timeout: 120000 }`，并用 CPU 过载（起满核数的 busy 循环）实测单条耗时来校准——通过时等待一满足即返回，不增加正常耗时。抖动先分清是「逻辑竞态」还是「预算不够」：带时间戳的探针在压载下打印各阶段耗时与现场状态（mock 调用次数 / 按钮态 / 节点数）。
 - **Playwright e2e（frontend/e2e/，CI stack-smoke 回归）**：
   - antd Select 用 `dispatchEvent('mousedown')` 开下拉、点
     `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option`
