@@ -1,6 +1,6 @@
 # OpenForge 内部 AI 架构图集
 
-> 实现现状图（非设计蓝图）：按当前代码梳理的三张示意图——请求主链如何穿过五层、五道卡控闸各守哪段通路、五条运转流程如何配合 ｜ 更新：2026-12-10
+> 实现现状图（非设计蓝图）：按当前代码梳理的三张示意图——请求主链如何穿过五层、五道卡控闸各守哪段通路、五条运转流程如何配合 ｜ 更新：2026-12-11
 > 代码基线：`dev` @ `bbe0f6b` ｜ 上游设计：[《OpenForge-架构文档》](OpenForge-架构文档.md) 5.8、[《OpenForge-多智能体与LoopEngineering》](OpenForge-多智能体与LoopEngineering.md)、[《OpenForge-B2事件总线设计》](OpenForge-B2事件总线设计.md)、[《OpenForge-F2动态对象运行时设计》](OpenForge-F2动态对象运行时设计.md) §5
 
 ---
@@ -176,7 +176,7 @@
 
 ## 6. 如何更新这些图
 
-1. 改图源：编辑 `docs/diagrams/<名称>.json`，节点、连线、文字都在里面。
+1. 改图源：编辑 `docs/diagrams/<名称>.json`，节点、连线、文字都在里面。同目录的 `system-architecture-01`（系统架构总览，用在 README 里）不属于本图集，更新方法相同。
 2. 重新渲染：用 [fireworks-tech-graph](https://github.com/yizhiyanhua-ai/fireworks-tech-graph)（v1.2.0，Style 1 Flat Icon）依次执行 `validate`、`render`、`check`，三项都通过再取用 SVG。
 3. 导出 PNG：用浏览器无头模式按 200% 缩放对 SVG 截图，覆盖同名 `.png`。
 4. 自检：没有文字落在节点框外，没有文字被截断或缩小，连线线型与图例一致。
