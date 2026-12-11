@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.48.0-blue)](https://github.com/Shzyhao/OpenForge-PLM/releases)
+[![Status](https://img.shields.io/badge/release-v1.49.0-blue)](https://github.com/Shzyhao/OpenForge-PLM/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -125,7 +125,7 @@ AI 能力集中在 **AI 网关**（FastAPI，`:8001`）：统一接入大模型�
 
 ## 🚀 快速开始
 
-当前版本 **v1.48.0**，变更说明见 [Releases](https://github.com/Shzyhao/OpenForge-PLM/releases)。
+当前版本 **v1.49.0**，变更说明见 [Releases](https://github.com/Shzyhao/OpenForge-PLM/releases)。
 
 ```bash
 git clone https://github.com/Shzyhao/OpenForge-PLM.git
