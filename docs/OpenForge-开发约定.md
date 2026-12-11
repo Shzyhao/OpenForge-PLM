@@ -183,4 +183,5 @@
 - 验证命令一律**重定向文件 + 独立 `echo EXIT=$?`**（管道后 `$?` 是 tail 的，假绿两轮实锤）——
   用 `scripts/verify-all.sh` 免记忆。
 - 发版收尾四件套：smoke + 日志 ERROR=0 扫描、RSS 画像、`docker-audit.sh` 盘点（clean 后必复查
-  `docker system df`）、README 徽章/路线表/版本历史对齐（`release.sh preflight` 内置检查）。
+  `docker system df`）、README 版本对齐（版本徽章 + 「快速开始」开头的当前版本行；`release.sh preflight`
+  内置检查目标版本号至少出现在 2 行）。
