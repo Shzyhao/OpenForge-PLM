@@ -1,5 +1,6 @@
-import { Button, Card, Form, Grid, Input, message, theme, Typography } from 'antd'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Alert, Button, Card, Form, Grid, Input, message, theme, Typography } from 'antd'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { post, saveToken } from '../api/client'
 import Logo from '../components/Logo'
 
@@ -22,6 +23,14 @@ export default function Login() {
   const { token } = theme.useToken()
   const screens = Grid.useBreakpoint()
   const showBrand = screens.md !== false
+  // 强制改密（首登 / 过期）成功后整页跳回这里：跳转发生时 message 提示已被冲掉，引导改由地址栏参数带出
+  const [searchParams] = useSearchParams()
+  // 只在进入登录页时取一次：清掉地址栏参数后提示要留到本次登录结束
+  const [changed] = useState(searchParams.get('changed') === '1')
+  useEffect(() => {
+    // 参数只用于带出提示：随即清掉地址栏，提示留到本次登录结束（刷新 / 转发链接不再出现）
+    if (searchParams.get('changed') === '1') navigate('/login', { replace: true })
+  }, [searchParams, navigate])
 
   const onFinish = async (values: LoginForm) => {
     try {
@@ -74,6 +83,9 @@ export default function Login() {
         flex: '1 1 45%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
       }}>
         <Card style={{ width: 380, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }}>
+          {changed && (
+            <Alert type="success" showIcon style={{ marginBottom: 16 }} message="密码已重置，请使用新密码重新登录" />
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20, justifyContent: showBrand ? 'flex-start' : 'center' }}>
             {!showBrand && <Logo size={30} />}
             <Typography.Text strong style={{ fontSize: 18 }}>登录 OpenForge PLM</Typography.Text>

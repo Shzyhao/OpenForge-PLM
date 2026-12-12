@@ -38,9 +38,10 @@ export default function PasswordModal({ open, mode, daysToExpiry, onSuccess, onC
       message.success('密码修改成功')
       form.resetFields()
       if (mode === 'FORCE_CHANGE') {
-        message.info('请使用新密码重新登录')
+        // 强制态必须用新密码重新登录。整页跳转会冲掉 message 提示——「请重新登录」的引导改由登录页按
+        // 地址栏参数展示（?changed=1），此前那句「请使用新密码重新登录」用户从来看不到
         clearToken()
-        window.location.href = '/login'
+        window.location.href = '/login?changed=1'
         return
       }
       // 改密后旧令牌已全部吊销（网关按改密时刻校验）——换用服务端换发的新令牌，当前会话无感延续
