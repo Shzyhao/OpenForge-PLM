@@ -4,13 +4,15 @@ import type { ColumnsType } from 'antd/es/table'
 import { EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { deployDef, fetchDefs, type WorkflowDef } from '../api/workflow'
 import FlowDesigner, { buildDeployDefinition } from '../components/FlowDesigner'
-import { autoLayout, parseDefinition, type FlowDef } from '../flow/flowModel'
+import { autoLayout, nodeSize, parseDefinition, type FlowDef, type FlowNode } from '../flow/flowModel'
 import { usePerm } from '../perm/PermContext'
 
+// 审批人角色编码须与角色种子一致（auth V14 起 ADMIN 演进为 ADMINS）：按示例原样部署后，
+// 任务的候选组就是这个编码——编码不存在时任务落到无人可见的候选组（ecr-review v1 角色漂移同族）
 const EXAMPLE = `{
   "nodes": [
     {"id": "start", "type": "START"},
-    {"id": "a1", "type": "APPROVAL", "name": "初审", "assignee": {"type": "ROLE", "value": "ADMIN"}},
+    {"id": "a1", "type": "APPROVAL", "name": "初审", "assignee": {"type": "ROLE", "value": "ADMINS"}},
     {"id": "end", "type": "END"}
   ],
   "edges": [
@@ -19,6 +21,62 @@ const EXAMPLE = `{
 }`
 
 const EMPTY_FLOW: FlowDef = { nodes: [], edges: [] }
+
+/** 补位用的网格：列距与行距同 autoLayout；外边距保证补位的节点不与既有节点贴在一起 */
+const COL = 250
+const ROW = 130
+const GAP = 24
+/** 两个坐标都没有的节点先在最右一列向下排，一列放满这么多行再换下一列 */
+const ROWS_PER_COL = 12
+/** 步进上限：既有坐标大到加一个列距都不再变化（手写 JSON 里的天文数字）时，循环也必须结束 */
+const MAX_STEPS = 2000
+
+/**
+ * 进画布前的统一规则：定义缺布局坐标（手写 JSON / 不带坐标的示例）→ 补坐标。
+ * 缺坐标的节点渲染在原点、拖不动也当不了连线落点（#94）；全部缺坐标时叠成一团，只有最后渲染的节点
+ * 可见。四条进画布的路径（新建 / 行内部署新版本 / 只读预览 / JSON 源码切回）必须走同一条规则——
+ * #94 只补了中间两条，新建与 JSON 两条由 v1.50 的契约层 e2e 翻出。
+ * 全部缺坐标 → 分层自动布局；只是个别节点缺（在已有布局的定义里手写加节点）→ 缺哪个补哪个：
+ * 有效的那个轴保留，缺的轴从最右一列 / 最上一行起按网格步进，跳过已被占的位置（节点包围盒加外边距
+ * 相交即算占位——只给 x 的节点可能与既有节点同列同行），已有节点的手工布局不动（整体重排会把手工布局
+ * 连同 JSON 文本一起改掉）。
+ */
+function toCanvasFlow(def: FlowDef): FlowDef {
+  // 坐标只认有限数值：手写 JSON 里的 null / 数字字符串 / NaN 同样算缺（parseDefinition 原样透传，不做归一化）
+  const coord = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  const ok = (n: FlowNode) => coord(n.x) && coord(n.y)
+  const placed = def.nodes.filter(ok)
+  if (placed.length === def.nodes.length) return def
+  if (placed.length === 0) return autoLayout(def)
+  const occupied = [...placed]
+  const taken = (n: FlowNode, x: number, y: number) => {
+    const { w, h } = nodeSize(n)
+    return occupied.some((o) => {
+      const size = nodeSize(o)
+      return Math.abs(o.x! - x) < (size.w + w) / 2 + GAP && Math.abs(o.y! - y) < (size.h + h) / 2 + GAP
+    })
+  }
+  const right = Math.max(...placed.map((n) => n.x as number)) + COL
+  const top = Math.min(...placed.map((n) => n.y as number))
+  const settle = (n: FlowNode): FlowNode => {
+    let x = coord(n.x) ? n.x : right
+    let y = coord(n.y) ? n.y : top
+    let steps = 0
+    if (coord(n.y) && !coord(n.x)) {
+      while (taken(n, x, y) && steps++ < MAX_STEPS) x += COL   // 只给了 y：沿这一行向右找
+    } else {
+      let row = 0
+      while (taken(n, x, y) && steps++ < MAX_STEPS) {
+        if (coord(n.x) || ++row <= ROWS_PER_COL) y += ROW   // 只给了 x：只在这一列里向下找
+        else { x += COL; y = top; row = 0 }                 // 都没给：换下一列
+      }
+    }
+    const node = { ...n, x, y }
+    occupied.push(node)
+    return node
+  }
+  return { ...def, nodes: def.nodes.map((n) => (ok(n) ? n : settle(n))) }
+}
 
 /** 流程定义管理（M3 + 可视化设计器）：可视化/JSON 双模式部署 + 版本列表 + 只读预览 */
 export default function WorkflowDefsPage() {
@@ -55,7 +113,7 @@ export default function WorkflowDefsPage() {
     setMode('create')
     setDefKey('')
     setName('')
-    setFlow(parseDefinition(EXAMPLE).def ?? EMPTY_FLOW)
+    setFlow(toCanvasFlow(parseDefinition(EXAMPLE).def ?? EMPTY_FLOW))
     setJsonText('')
     setActiveTab('design')
     setOpen(true)
@@ -70,8 +128,7 @@ export default function WorkflowDefsPage() {
     setMode('edit')
     setDefKey(def.defKey)
     setName(def.name)
-    // 旧定义无坐标 → 自动布局后再进画布
-    setFlow(parsed.def.nodes.some((n) => n.x === undefined) ? autoLayout(parsed.def) : parsed.def)
+    setFlow(toCanvasFlow(parsed.def))
     setJsonText('')
     setActiveTab('design')
     setOpen(true)
@@ -83,10 +140,9 @@ export default function WorkflowDefsPage() {
       message.error(`定义解析失败：${parsed.error}`)
       return
     }
-    // 旧定义无坐标 → 自动布局后再进画布（与 openEdit 同规则；否则节点全叠 (0,0) 仅 END 可见）
     setPreview({
       title: `${def.defKey} v${def.version} · ${def.name}`,
-      flow: parsed.def.nodes.some((n) => n.x === undefined) ? autoLayout(parsed.def) : parsed.def,
+      flow: toCanvasFlow(parsed.def),
     })
   }
 
@@ -101,7 +157,7 @@ export default function WorkflowDefsPage() {
         message.error(`JSON 解析失败：${parsed.error}`)
         return
       }
-      setFlow(parsed.def)
+      setFlow(toCanvasFlow(parsed.def))
       setActiveTab('design')
     }
   }
