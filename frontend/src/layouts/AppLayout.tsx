@@ -211,10 +211,9 @@ export default function AppLayout() {
       {pwModal && (
         <PasswordModal
           open mode={pwModal}
-          onSuccess={() => {
-            clearToken()
-            window.location.href = '/login'
-          }}
+          // 本人改密：服务端换发新令牌、弹窗内已保存——会话延续（v1.39 成文口径「本人改密换发令牌保持会话」）。
+          // 此前这里是清令牌 + 整页跳登录页：换发的令牌一落地就被清掉，用户被静默登出，提示也被跳转冲掉
+          onSuccess={() => setPwModal(null)}
           onCancel={() => setPwModal(null)}
         />
       )}

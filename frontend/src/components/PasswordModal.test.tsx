@@ -44,4 +44,22 @@ describe('PasswordModal', () => {
     expect(await screen.findByText('两次输入的新密码不一致')).toBeInTheDocument()
     expect(changeMyPassword).not.toHaveBeenCalled()
   })
+
+  // v1.50：契约层 e2e 首跑翻出——强制改密后整页跳回登录页，那句「请使用新密码重新登录」被跳转冲掉；
+  // 引导改由登录页按 ?changed=1 展示（见 Login.test）
+  it('强制改密成功：清掉旧令牌并整页跳到 /login?changed=1（不续用会话——必须用新密码重新登录）', async () => {
+    saveToken('force-token', 'FORCE_CHANGE')
+    const original = Object.getOwnPropertyDescriptor(window, 'location')
+    const location = { href: '' }
+    Object.defineProperty(window, 'location', { value: location, writable: true, configurable: true })
+    try {
+      render(<PasswordModal open mode="FORCE_CHANGE" />)
+      fill('Old12345', 'NewPass123', 'NewPass123')
+      fireEvent.click(screen.getByRole('button', { name: '重置密码' }))
+      await waitFor(() => expect(location.href).toBe('/login?changed=1'))
+      expect(getToken()).toBeNull()
+    } finally {
+      if (original) Object.defineProperty(window, 'location', original)
+    }
+  })
 })
