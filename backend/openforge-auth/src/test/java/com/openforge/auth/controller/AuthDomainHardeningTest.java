@@ -31,7 +31,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -166,6 +169,100 @@ class AuthDomainHardeningTest {
                     orgService.deleteOrg(org.getId());
                 }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("创建角色：请求体里的描述随定义落库（此前创建接口不收，前端新建表单填了即丢）")
+    void createRoleEndpointPersistsDescription() throws Exception {
+        String code = "probe_create_role_" + System.nanoTime();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v1/roles")
+                        .header("X-User-Id", String.valueOf(ADMIN_ID))
+                        .contentType("application/json")
+                        .content("{\"roleCode\":\"" + code + "\",\"roleName\":\"创建探针角色\","
+                                + "\"description\":\"创建探针描述\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.description").value("创建探针描述"));
+        SysRole saved = roleMapper.selectOne(
+                new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, code));
+        try {
+            assertThat(saved.getDescription()).isEqualTo("创建探针描述");
+        } finally {
+            roleMapper.deleteById(saved.getId());
+        }
+    }
+
+    private String roleJson(String roleCode, String roleName, String description) {
+        return "{\"roleCode\":\"" + roleCode + "\",\"roleName\":\"" + roleName + "\","
+                + "\"description\":\"" + description + "\"}";
+    }
+
+    @Test
+    @DisplayName("创建角色：描述以列宽 255 为界——255 落库，256 在入参校验拦下（不落库，报错点到字段）")
+    void createRoleDescriptionBoundary() throws Exception {
+        String code = "probe_role_len_" + System.nanoTime();
+        String maxDescription = "描".repeat(255);
+        mockMvc.perform(post("/api/v1/roles")
+                        .header("X-User-Id", String.valueOf(ADMIN_ID))
+                        .contentType("application/json")
+                        .content(roleJson(code, "长度探针角色", maxDescription)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+        SysRole saved = roleMapper.selectOne(
+                new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, code));
+        try {
+            assertThat(saved.getDescription()).hasSize(255);
+
+            // 校验文案随 JVM 语言环境变，只认报错点到的字段名（兜底路径的「数据不合法」不含字段名）
+            mockMvc.perform(post("/api/v1/roles")
+                            .header("X-User-Id", String.valueOf(ADMIN_ID))
+                            .contentType("application/json")
+                            .content(roleJson(code + "x", "长度探针角色", maxDescription + "多")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(1000))
+                    .andExpect(jsonPath("$.message").value(containsString("description")));
+            assertThat(roleMapper.selectCount(
+                    new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, code + "x"))).isZero();
+        } finally {
+            roleMapper.deleteById(saved.getId());
+        }
+    }
+
+    @Test
+    @DisplayName("编辑角色：名称/描述与创建同一长度口径——超长在入参校验拦下且不落库，边界内的照常保存（此前入参不校验）")
+    void updateRoleFieldLengthBoundary() throws Exception {
+        SysRole role = rbacService.createRole("probe_role_len_" + System.nanoTime(), "长度探针角色", "原描述");
+        try {
+            mockMvc.perform(put("/api/v1/roles/" + role.getId())
+                            .header("X-User-Id", String.valueOf(ADMIN_ID))
+                            .contentType("application/json")
+                            .content("{\"description\":\"" + "描".repeat(256) + "\"}"))
+                    .andExpect(jsonPath("$.code").value(1000))
+                    .andExpect(jsonPath("$.message").value(containsString("description")));
+            mockMvc.perform(put("/api/v1/roles/" + role.getId())
+                            .header("X-User-Id", String.valueOf(ADMIN_ID))
+                            .contentType("application/json")
+                            .content("{\"roleName\":\"" + "名".repeat(129) + "\"}"))
+                    .andExpect(jsonPath("$.code").value(1000))
+                    .andExpect(jsonPath("$.message").value(containsString("roleName")));
+            SysRole untouched = roleMapper.selectById(role.getId());
+            assertThat(untouched.getRoleName()).isEqualTo("长度探针角色");
+            assertThat(untouched.getDescription()).isEqualTo("原描述");
+
+            // 边界内：名称 128 / 描述 255
+            mockMvc.perform(put("/api/v1/roles/" + role.getId())
+                            .header("X-User-Id", String.valueOf(ADMIN_ID))
+                            .contentType("application/json")
+                            .content("{\"roleName\":\"" + "名".repeat(128) + "\","
+                                    + "\"description\":\"" + "描".repeat(255) + "\"}"))
+                    .andExpect(jsonPath("$.code").value(0));
+            SysRole saved = roleMapper.selectById(role.getId());
+            assertThat(saved.getRoleName()).hasSize(128);
+            assertThat(saved.getDescription()).hasSize(255);
+        } finally {
+            rbacService.deleteRole(role.getId());
         }
     }
 

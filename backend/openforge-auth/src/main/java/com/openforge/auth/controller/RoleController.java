@@ -9,6 +9,7 @@ import com.openforge.common.annotation.RequirePermission;
 import com.openforge.common.api.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,14 +42,15 @@ public class RoleController {
     @PostMapping
     @RequirePermission("role:create")
     public ApiResponse<SysRole> create(@Valid @RequestBody CreateRoleRequest request) {
-        return ApiResponse.ok(rbacService.createRole(request.getRoleCode(), request.getRoleName()));
+        return ApiResponse.ok(rbacService.createRole(
+                request.getRoleCode(), request.getRoleName(), request.getDescription()));
     }
 
-    /** 编辑角色（B3）：名称/描述。 */
+    /** 编辑角色（B3）：名称/描述。长度与创建同一口径——此前入参不校验，超长值要到落库才被列宽拦下。 */
     @PutMapping("/{id}")
     @RequirePermission("role:create")
     public ApiResponse<SysRole> update(@PathVariable Long id,
-                                       @RequestBody UpdateRoleRequest request) {
+                                       @Valid @RequestBody UpdateRoleRequest request) {
         return ApiResponse.ok(rbacService.updateRole(id, request.getRoleName(), request.getDescription()));
     }
 
@@ -122,7 +124,12 @@ public class RoleController {
 
     @lombok.Data
     public static class UpdateRoleRequest {
+        /** 可省略或留空（= 不改名）；给了就与创建同上限。 */
+        @Size(max = 128)
         private String roleName;
+
+        /** sys_role.description VARCHAR(255)。 */
+        @Size(max = 255)
         private String description;
     }
 

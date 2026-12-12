@@ -40,6 +40,11 @@ public class RbacService {
     }
 
     public SysRole createRole(String roleCode, String roleName) {
+        return createRole(roleCode, roleName, null);
+    }
+
+    /** 描述与名称同属角色定义：创建时一并落库（此前创建接口不收，前端新建表单里的描述填了即丢）。 */
+    public SysRole createRole(String roleCode, String roleName, String description) {
         Long existing = roleMapper.selectCount(
                 new LambdaQueryWrapper<SysRole>().eq(SysRole::getRoleCode, roleCode));
         if (existing != null && existing > 0) {
@@ -48,6 +53,7 @@ public class RbacService {
         SysRole role = new SysRole();
         role.setRoleCode(roleCode);
         role.setRoleName(roleName);
+        role.setDescription(description);
         role.setBuiltin(0);
         role.setEnabled(1);
         role.setTenantId(com.openforge.common.tenant.TenantContext.getTenantId());

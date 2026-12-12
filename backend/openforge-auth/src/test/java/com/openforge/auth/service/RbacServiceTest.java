@@ -130,6 +130,18 @@ class RbacServiceTest {
     }
 
     @Test
+    @DisplayName("创建角色：描述随定义一并落库（此前创建接口不收描述，前端新建表单填了即丢）")
+    void createRoleShouldPersistDescription() {
+        when(roleMapper.selectCount(any())).thenReturn(0L);
+
+        rbacService.createRole("QA_LEAD", "质量主管", "研发质量第一负责人");
+
+        ArgumentCaptor<SysRole> captor = ArgumentCaptor.forClass(SysRole.class);
+        verify(roleMapper).insert(captor.capture());
+        assertThat(captor.getValue().getDescription()).isEqualTo("研发质量第一负责人");
+    }
+
+    @Test
     @DisplayName("分配角色：包含不存在的 roleId 应抛 ROLE_NOT_FOUND 且不落库")
     void assignRolesWithUnknownRoleShouldFail() {
         SysUser target = new SysUser();
