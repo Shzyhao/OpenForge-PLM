@@ -106,7 +106,7 @@ export default function UserAdminPage() {
                   ? <Button size="small" disabled={me?.id === u.id || !canManage} onClick={() => act(() => disableUser(u.id))}>停用</Button>
                   : <Button size="small" disabled={!canManage} onClick={() => act(() => enableUser(u.id))}>启用</Button>}
                 <Button size="small" icon={<KeyOutlined />} disabled={!canManage} onClick={() => resetPwd(u)}>重置密码</Button>
-                <Button size="small" danger disabled={me?.id === u.id || !canManage} onClick={() => act(() => deleteUser(u.id))}>删除</Button>
+                <Button size="small" danger disabled={me?.id === u.id || !canManage} onClick={() => removeUser(u)}>删除</Button>
               </>
             )}
           </Space>
@@ -114,6 +114,18 @@ export default function UserAdminPage() {
       },
     },
   ]
+
+  /** 删除不可恢复：二次确认（与重置密码同款）——删后无法登录、界面没有恢复入口，且用户名仍被占用。 */
+  const removeUser = (u: AdminUser) => {
+    Modal.confirm({
+      title: `删除用户 ${u.username}？`,
+      content: '删除后该用户无法登录，界面没有恢复入口；用户名仍被占用，同名账号无法再创建。',
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => act(() => deleteUser(u.id)),
+    })
+  }
 
   const resetPwd = (u: AdminUser) => {
     // 二次确认 + 防重（2026-11-28 审查实锤：重置即让对方会话密码失效，误触代价高；连点会连发随机密码）

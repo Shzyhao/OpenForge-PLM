@@ -109,8 +109,9 @@ export function fetchRoles(): Promise<Role[]> {
   return get<Role[]>('/api/v1/roles')
 }
 
-export function createRole(roleCode: string, roleName: string): Promise<Role> {
-  return post<Role>('/api/v1/roles', { roleCode, roleName })
+/** description 可选：后端创建接口自 v1.50 起接收（此前只收编码/名称，表单里的描述填了即丢）。 */
+export function createRole(roleCode: string, roleName: string, description?: string): Promise<Role> {
+  return post<Role>('/api/v1/roles', { roleCode, roleName, description })
 }
 
 export function updateRole(id: number, roleName: string, description?: string): Promise<Role> {

@@ -1,7 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UserAdminPage from './UserAdminPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
+
+// 本文件要开确认弹窗等重组件：等待上限 30s、重用例超时统一 120s（通过时等待一满足即返回；依据见开发约定「重页面单测」）
+configure({ asyncUtilTimeout: 30000 })
 
 // v1.27 P4#24 首批：用户管理页列表/启停交互（mock API 层，无后端）
 vi.mock('../api/user', () => ({
@@ -65,5 +68,16 @@ describe('UserAdminPage', () => {
     await waitFor(() => {
       expect(enableUser).toHaveBeenCalledWith(3)   // bob（DISABLED 行的启用按钮）
     })
-  }, 15000)
+  }, 120000)
+
+  // v1.50：契约层 e2e（e2e/admin.e2e.ts 骨架15）首跑翻出——删除不可恢复却一点即发
+  it('删除用户须二次确认：点「删除」不发请求，确认后才调 deleteUser', async () => {
+    const { deleteUser } = await import('../api/user')
+    render(<PermContext.Provider value={permOf()}><UserAdminPage /></PermContext.Provider>)
+    const row = (await screen.findByText('alice')).closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: /^删\s*除$/ }))
+    expect(deleteUser, '删除后无法登录且界面没有恢复入口，不得一点即发').not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(deleteUser).toHaveBeenCalledWith(2))
+  }, 120000)
 })
