@@ -473,7 +473,7 @@ export default function IntegrationPage() {
     }
   }
 
-  /** 保存凭据编辑（v1.27 P3#17）：secret 留空=保持原密文不覆盖。 */
+  /** 保存凭据编辑（v1.27 P3#17）：secret 留空=保持原密文不覆盖；附加信息按表单原样提交（后端：不传=保持原值、空串=清掉）。 */
   const saveCredentialEdit = async () => {
     if (!editingCred) return
     const values = await credEditForm.validateFields()
@@ -481,7 +481,9 @@ export default function IntegrationPage() {
     try {
       await updateCredential(editingCred.id, {
         credName: values.credName, authType: values.authType,
-        secret: values.secret || undefined, extra: values.extra || undefined,
+        secret: values.secret || undefined,
+        // 清空附加信息要提交空串——此前空值被吞成不传，清空存不上而页面仍提示已更新
+        extra: values.extra ?? undefined,
       })
       message.success('凭据已更新（secret 留空则保持原密文）')
       setEditingCred(null)
@@ -781,7 +783,9 @@ export default function IntegrationPage() {
                       <Space>
                         <Button size="small" loading={provTestBusyId === row.id}
                           onClick={() => void testProvider(row)}>测试</Button>
-                        <Popconfirm title="停用后 ai-gateway 将跳过该供应商，确定？"
+                        {/* 确认文案跟着按钮的动作走：此前写死成停用那一句，点「启用」也被问「停用后……」 */}
+                        <Popconfirm title={row.enabled ? '停用后 ai-gateway 将跳过该供应商，确定？'
+                          : '启用后 ai-gateway 将恢复调用该供应商，确定？'}
                           onConfirm={() => {
                             void updateAiProvider(row.id, { enabled: row.enabled ? 0 : 1 })
                               .then(loadProviders)
