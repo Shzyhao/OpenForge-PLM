@@ -2,7 +2,10 @@ import http from 'node:http'
 import net from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { login, okData, optionTexts, pickOption, runSuffix } from './helpers'
+import {
+  center, closeDrawer, dragConnect as connectNodes, dragNode as moveNode, drawerTitled, edgePath, formItem,
+  login, nodeDrawer, nodeRect as rectOf, okData, optionTexts, pickOption, runSuffix, waitMotionDone,
+} from './helpers'
 
 /**
  * 编排画布 e2e（v1.48 扩面，#144 模式复制）：CHAIN 连接器「骨架创建 → 画布建模 → 保存为链 spec（schemaVersion=2）
@@ -75,66 +78,17 @@ function seenJson(s: Seen) {
   return { method: s.method, contentType: s.contentType, path: s.path, body }
 }
 
+/** 画布根节点：本文件同一时刻只有一个画布（编排链编辑弹窗），页面级定位即可；多画布场景用 helpers 的 designerIn(所在弹窗) */
 const canvas = (page: Page) => page.locator('[data-testid="flow-designer"]')
-/** 节点本体矩形：data-node-id 在 g/rect/text 上各有一份，rect 才是可点的节点主体 */
-const nodeRect = (page: Page, id: string) => canvas(page).locator(`rect[data-node-id="${id}"]`)
-/** 主线连线（key = e-<序号>-<from>-<to>，序号随连线增删变化，只认两端） */
-const edge = (page: Page, from: string, to: string) =>
-  canvas(page).locator(`path[data-edge-key$="-${from}-${to}"]`)
+// 节点矩形 / 连线 / 拖拽 / 动画时序 / 抽屉等画布驱动助手在 helpers.ts——这里按「页面级画布」包一层，调用点不必逐个传画布
+const nodeRect = (page: Page, id: string) => rectOf(canvas(page), id)
+const edge = (page: Page, from: string, to: string) => edgePath(canvas(page), from, to)
 const canvasModalOf = (page: Page, name: string) => page.locator('.ant-modal:visible', { hasText: `编排：${name}` })
 const testModalOf = (page: Page, name: string) => page.locator('.ant-modal:visible', { hasText: `整链试运行：${name}` })
-const drawerTitled = (page: Page, title: string) =>
-  page.locator('.ant-drawer-content').filter({
-    has: page.locator('.ant-drawer-title', { hasText: new RegExp(`^${title}$`) }),
-  })
-const nodeDrawer = (page: Page) => drawerTitled(page, '节点属性')
-
-async function center(locator: Locator): Promise<{ x: number; y: number }> {
-  const box = await locator.boundingBox()
-  expect(box, '元素应可见且有包围盒').not.toBeNull()
-  return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
-}
-
-/**
- * 等弹窗/抽屉的开合动画结束：动画期间节点包围盒被缩放，此刻算出的拖拽坐标会落空；
- * 关抽屉后遮罩的淡出动画期间，指针事件也会被遮罩吃掉。
- * antd 动作类形如 ant-zoom-enter / ant-fade-leave / ant-drawer-mask-motion-leave，动画结束移除。
- */
-async function waitMotionDone(page: Page) {
-  await page.waitForFunction(() => [...document.querySelectorAll('[class*="-leave"],[class*="-enter"],[class*="-appear"]')]
-    .every((el) => !/\bant-[a-z-]+-(enter|leave|appear)\b/.test(el.getAttribute('class') ?? '')))
-}
-
-/** 从节点的连线锚点拖到目标节点本体：蓝色锚点 = 主线出边，橙色锚点 = 条件分支。 */
-async function dragConnect(page: Page, from: string, to: string, via: 'main' | 'branch' = 'main') {
-  const attr = via === 'branch' ? 'data-branch-handle-id' : 'data-handle-id'
-  const handle = await center(canvas(page).locator(`circle[${attr}="${from}"]`))
-  const target = await center(nodeRect(page, to))
-  await page.mouse.move(handle.x, handle.y)
-  await page.mouse.down()
-  await page.mouse.move(target.x, target.y, { steps: 8 })
-  await page.mouse.up()
-}
-
+const dragConnect = (page: Page, from: string, to: string, via: 'main' | 'branch' = 'main') =>
+  connectNodes(page, canvas(page), from, to, via)
 /** 在画布上拖动节点：只改布局坐标——坐标随 spec 落库，所以同样算未保存修改。 */
-async function dragNode(page: Page, id: string, dx: number, dy: number) {
-  const at = await center(nodeRect(page, id))
-  await page.mouse.move(at.x, at.y)
-  await page.mouse.down()
-  await page.mouse.move(at.x + dx, at.y + dy, { steps: 6 })
-  await page.mouse.up()
-}
-
-/** 关属性抽屉：内容隐藏后遮罩还在淡出——等到动画结束，否则下一次指针操作落在遮罩上。 */
-async function closeDrawer(drawer: Locator) {
-  await drawer.locator('.ant-drawer-close').click()
-  await expect(drawer).toBeHidden()
-  await waitMotionDone(drawer.page())
-}
-
-/** antd Form.Item 按标签文字定位（Select 的 label 指向内部 input，按 item 容器定位最稳）。 */
-const formItem = (scope: Locator, label: string | RegExp) =>
-  scope.locator('.ant-form-item').filter({ has: scope.page().locator('.ant-form-item-label', { hasText: label }) })
+const dragNode = (page: Page, id: string, dx: number, dy: number) => moveNode(page, canvas(page), id, dx, dy)
 
 interface StepForm {
   url: string

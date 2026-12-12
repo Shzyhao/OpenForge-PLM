@@ -89,6 +89,79 @@ export async function optionTexts(page: Page, selector: Locator, closeTarget: Lo
   return texts
 }
 
+// ===== SVG 流程画布（FlowDesigner：流程定义设计器 / 编排画布共用）驱动 =====
+// 弹窗关闭后画布 DOM 仍留在页面里（antd Modal 不销毁）——同一页面先后打开两个画布时页面级选择器会命中两个，
+// 一律以所在弹窗为根：designerIn(弹窗)。
+
+/** 画布根节点（传入所在弹窗或页面区域）。 */
+export const designerIn = (root: Locator) => root.locator('[data-testid="flow-designer"]')
+
+/** 节点本体矩形：data-node-id 在 g/rect/text 上各有一份，rect 才是可点的节点主体 */
+export const nodeRect = (canvas: Locator, id: string) => canvas.locator(`rect[data-node-id="${id}"]`)
+
+/** 主线连线（key = e-<序号>-<from>-<to>，序号随连线增删变化，只认两端） */
+export const edgePath = (canvas: Locator, from: string, to: string) =>
+  canvas.locator(`path[data-edge-key$="-${from}-${to}"]`)
+
+/** 标题精确匹配的抽屉内容区 */
+export const drawerTitled = (page: Page, title: string) =>
+  page.locator('.ant-drawer-content').filter({
+    has: page.locator('.ant-drawer-title', { hasText: new RegExp(`^${title}$`) }),
+  })
+
+export const nodeDrawer = (page: Page) => drawerTitled(page, '节点属性')
+
+export async function center(locator: Locator): Promise<{ x: number; y: number }> {
+  const box = await locator.boundingBox()
+  expect(box, '元素应可见且有包围盒').not.toBeNull()
+  return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
+}
+
+/**
+ * 等弹窗/抽屉的开合动画结束：动画期间节点包围盒被缩放，此刻算出的拖拽坐标会落空；
+ * 关抽屉后遮罩的淡出动画期间，指针事件也会被遮罩吃掉。
+ * antd 动作类形如 ant-zoom-enter / ant-fade-leave / ant-drawer-mask-motion-leave，动画结束移除。
+ * 已关闭弹窗里的元素（不再排版）不算：弹窗关闭与按钮 loading 复位同批发生时，加载图标的过渡事件永远不会触发，
+ * 动画类名会一直挂在这个看不见的元素上——重新打开时按钮是干净的（探针实测），对坐标也没有影响。
+ */
+export async function waitMotionDone(page: Page) {
+  await page.waitForFunction(() => [...document.querySelectorAll('[class*="-leave"],[class*="-enter"],[class*="-appear"]')]
+    .filter((el) => el.getClientRects().length > 0)
+    .every((el) => !/\bant-[a-z-]+-(enter|leave|appear)\b/.test(el.getAttribute('class') ?? '')))
+}
+
+/** 从节点的连线锚点拖到目标节点本体：蓝色锚点 = 主线出边，橙色锚点 = 条件分支。 */
+export async function dragConnect(page: Page, canvas: Locator, from: string, to: string,
+  via: 'main' | 'branch' = 'main') {
+  const attr = via === 'branch' ? 'data-branch-handle-id' : 'data-handle-id'
+  const handle = await center(canvas.locator(`circle[${attr}="${from}"]`))
+  const target = await center(nodeRect(canvas, to))
+  await page.mouse.move(handle.x, handle.y)
+  await page.mouse.down()
+  await page.mouse.move(target.x, target.y, { steps: 8 })
+  await page.mouse.up()
+}
+
+/** 在画布上拖动节点：只改布局坐标——坐标随定义/规格落库的页面里同样算未保存修改。 */
+export async function dragNode(page: Page, canvas: Locator, id: string, dx: number, dy: number) {
+  const at = await center(nodeRect(canvas, id))
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + dx, at.y + dy, { steps: 6 })
+  await page.mouse.up()
+}
+
+/** 关属性抽屉：内容隐藏后遮罩还在淡出——等到动画结束，否则下一次指针操作落在遮罩上。 */
+export async function closeDrawer(drawer: Locator) {
+  await drawer.locator('.ant-drawer-close').click()
+  await expect(drawer).toBeHidden()
+  await waitMotionDone(drawer.page())
+}
+
+/** antd Form.Item 按标签文字定位（Select 的 label 指向内部 input，按 item 容器定位最稳）。 */
+export const formItem = (scope: Locator, label: string | RegExp) =>
+  scope.locator('.ant-form-item').filter({ has: scope.page().locator('.ant-form-item-label', { hasText: label }) })
+
 /**
  * 远程搜索型 Select（showSearch + filterOption=false，onSearch 拉选项）：开下拉 → 键入关键字 →
  * 等这次搜索的响应落定（选项是异步到的，不等会点到空列表/上一轮结果）→ 点首个匹配选项。
