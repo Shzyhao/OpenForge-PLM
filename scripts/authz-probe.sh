@@ -14,7 +14,8 @@ set +e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GW="${GW:-http://localhost:8080}"
 PASSWORD="${1:-${ADMIN_INITIAL_PASSWORD:-smoke-test-2026}}"
-PSQL="docker exec openforge-pg psql -U openforge -d openforge -t -A"
+# 侧端口全新库仿真时与 GW 一起给 PG_DB（探针写入那套栈的库）
+PSQL="docker exec openforge-pg psql -U openforge -d "${PG_DB:-openforge}" -t -A"
 PASS=0; SUSPECT=0
 
 ok()  { echo "  PASS [$1]"; PASS=$((PASS+1)); }
@@ -33,6 +34,10 @@ $PSQL -c "INSERT INTO sys_tenant (id,tenant_code,tenant_name,enabled)
           SELECT 1,'probe-t1','探针租户1',1
           WHERE NOT EXISTS (SELECT 1 FROM sys_tenant WHERE id=1 OR tenant_code='probe-t1');" >/dev/null
 $PSQL -c "UPDATE sys_tenant SET enabled=1 WHERE id=1;" >/dev/null
+# 显式 id 插入不推进序列：全新库（CI 每轮）里 sys_tenant_id_seq 仍停在 1，此后第一个走序列建租户的请求
+# 拿到的 id 也是 1，撞 sys_tenant_pkey（业务码 1000「违反唯一约束」）——契约层 e2e「开通租户」在 CI 上
+# 首跑必红、靠 retries 才绿（2026-12-12 侧端口新库复现实锤）。把序列对齐到当前最大 id，之后从 max+1 起
+$PSQL -c "SELECT setval(pg_get_serial_sequence('sys_tenant','id'), (SELECT COALESCE(MAX(id),1) FROM sys_tenant));" >/dev/null
 $PSQL -c "INSERT INTO sys_user (username,password_hash,display_name,user_type,status,tenant_id,first_login_change)
           SELECT 'probe_t2s',password_hash,'probe','SUPER','ACTIVE',1,0 FROM sys_user
           WHERE username='admin' AND NOT EXISTS (SELECT 1 FROM sys_user WHERE username='probe_t2s');" >/dev/null
