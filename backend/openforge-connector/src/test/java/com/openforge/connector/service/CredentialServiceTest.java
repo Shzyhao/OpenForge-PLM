@@ -138,6 +138,16 @@ class CredentialServiceTest {
     }
 
     @Test
+    @DisplayName("非法 authType 的报错列出全部受支持的类型（文案由校验清单拼出，扩类型时不再漏改）")
+    void invalidAuthTypeMessageListsAllSupported() {
+        SaveCredentialRequest badType = request("v127t_bad_type", "s");
+        badType.setAuthType("SOME_NEW_TYPE");
+        assertThatThrownBy(() -> credentialService.create(badType, 9L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("认证类型仅支持 BASIC/BEARER/API_KEY_HEADER/JDBC_PASSWORD/SMTP/WEBHOOK_SECRET: SOME_NEW_TYPE");
+    }
+
+    @Test
     @DisplayName("删除后再取号/解析均 NOT_FOUND")
     void deleteThenMissing() {
         CredentialResponse resp = credentialService.create(request(CODE, "s"), 9L);

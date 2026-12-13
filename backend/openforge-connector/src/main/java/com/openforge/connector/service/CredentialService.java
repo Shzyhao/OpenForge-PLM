@@ -14,7 +14,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Set;
+import java.util.List;
 
 /**
  * 凭据服务（集成编排器 MVP 设计 §7）：写时加密、永不回显明文。
@@ -23,8 +23,12 @@ import java.util.Set;
 @Service
 public class CredentialService {
 
-    private static final Set<String> MVP_AUTH_TYPES =
-            Set.of("BASIC", "BEARER", "API_KEY_HEADER", "JDBC_PASSWORD", "SMTP", "WEBHOOK_SECRET");
+    /**
+     * 受支持的凭据认证类型。必须有序：非法类型的报错文案直接由它拼出——手写枚举曾漏改
+     * （扩到六种后文案仍只列三种）；Set.of 的迭代顺序每个 JVM 实例不同，不能拿它拼文案。
+     */
+    private static final List<String> MVP_AUTH_TYPES =
+            List.of("BASIC", "BEARER", "API_KEY_HEADER", "JDBC_PASSWORD", "SMTP", "WEBHOOK_SECRET");
 
     private final ConnCredentialMapper credentialMapper;
     private final AesGcmCipher cipher;
@@ -130,7 +134,7 @@ public class CredentialService {
     private void checkAuthType(String authType) {
         if (!MVP_AUTH_TYPES.contains(authType)) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID,
-                    "认证类型仅支持 BASIC/BEARER/API_KEY_HEADER: " + authType);
+                    "认证类型仅支持 " + String.join("/", MVP_AUTH_TYPES) + ": " + authType);
         }
     }
 
