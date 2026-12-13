@@ -14,6 +14,7 @@ import com.openforge.change.entity.ChangeRequest;
 import com.openforge.change.mapper.ChangeRequestMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -303,7 +304,8 @@ public class EcrService {
         LambdaQueryWrapper<ChangeRequest> wrapper = new LambdaQueryWrapper<ChangeRequest>()
                 .orderByDesc(ChangeRequest::getId);
         if (title != null && !title.isBlank()) {
-            wrapper.like(ChangeRequest::getTitle, title.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(ChangeRequest::getTitle, LikeEscape.escape(title.trim()));
         }
         if (changeType != null && !changeType.isBlank()) {
             wrapper.eq(ChangeRequest::getChangeType, changeType);

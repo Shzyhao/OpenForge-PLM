@@ -82,4 +82,21 @@ class ChangeRecycleIntegrationTest {
         assertThatThrownBy(() -> ecrService.restore(ecr.getId()))
                 .isInstanceOf(BizException.class).hasMessageContaining("回收站中不存在该变更单");
     }
+
+    @Test
+    @DisplayName("列表标题关键字按字面匹配：% 与 _ 不是通配符")
+    void pageKeywordTreatsWildcardsLiterally() {
+        String mark = "kw" + Long.toHexString(System.nanoTime());
+        ChangeRequest first = create(mark + "a_x甲");
+        ChangeRequest second = create(mark + "ab_y乙");
+        try {
+            assertThat(ecrService.page(1, 50, mark, null).total()).isEqualTo(2);
+            // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+            assertThat(ecrService.page(1, 50, mark + "a_", null).total()).isEqualTo(1);
+            // 不转义时 % 匹配任意串（2）
+            assertThat(ecrService.page(1, 50, mark + "%", null).total()).isZero();
+        } finally {
+            jdbc.update("DELETE FROM change_request WHERE id IN (?, ?)", first.getId(), second.getId());
+        }
+    }
 }

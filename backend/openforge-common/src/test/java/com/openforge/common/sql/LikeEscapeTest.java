@@ -1,9 +1,10 @@
-package com.openforge.connector.service;
+package com.openforge.common.sql;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 class LikeEscapeTest {
 
@@ -15,5 +16,12 @@ class LikeEscapeTest {
         assertThat(LikeEscape.escape("a\\_b")).isEqualTo("a\\\\\\_b");
         assertThat(LikeEscape.escape("普通关键字 abc-123")).isEqualTo("普通关键字 abc-123");
         assertThat(LikeEscape.escape("")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("LIKE 转义：null 直接拒绝，报错点出参数名")
+    void rejectsNull() {
+        assertThatNullPointerException().isThrownBy(() -> LikeEscape.escape(null))
+                .withMessageContaining("keyword");
     }
 }

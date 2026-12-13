@@ -8,6 +8,7 @@ import com.openforge.auth.mapper.AuditLogMapper;
 import com.openforge.auth.mapper.LoginLogMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import io.micrometer.core.instrument.Metrics;
@@ -57,7 +58,8 @@ public class SecurityLogService {
         LambdaQueryWrapper<SysLoginLog> wrapper = new LambdaQueryWrapper<SysLoginLog>()
                 .orderByDesc(SysLoginLog::getId);
         if (username != null && !username.isBlank()) {
-            wrapper.like(SysLoginLog::getUsername, username.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(SysLoginLog::getUsername, LikeEscape.escape(username.trim()));
         }
         return loginLogMapper.selectPage(Page.of(page, Math.min(pageSize, 200)), wrapper);
     }
@@ -66,7 +68,8 @@ public class SecurityLogService {
         LambdaQueryWrapper<SysAuditLog> wrapper = new LambdaQueryWrapper<SysAuditLog>()
                 .orderByDesc(SysAuditLog::getId);
         if (action != null && !action.isBlank()) {
-            wrapper.like(SysAuditLog::getAction, action.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(SysAuditLog::getAction, LikeEscape.escape(action.trim()));
         }
         return auditLogMapper.selectPage(Page.of(page, Math.min(pageSize, 200)), wrapper);
     }

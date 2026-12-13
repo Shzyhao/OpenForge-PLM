@@ -11,8 +11,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,8 +38,13 @@ class UserTenantBoundaryServiceTest {
     private PasswordEncoder passwordEncoder;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private static final AtomicLong SEQ = new AtomicLong();
+
+    /** 通配符用例自建的用户，tearDown 里物理删除 */
+    private final List<Long> wildcardUserIds = new ArrayList<>();
 
     private Long t0UserId;
     private Long t1UserId;
@@ -73,6 +81,9 @@ class UserTenantBoundaryServiceTest {
         }
         if (t1OperatorId != null) {
             userMapper.deleteById(t1OperatorId);
+        }
+        for (Long id : wildcardUserIds) {
+            jdbc.update("DELETE FROM sys_user WHERE id = ?", id);
         }
     }
 
@@ -119,5 +130,20 @@ class UserTenantBoundaryServiceTest {
         SysUser user = userMapper.selectById(t0UserId);
         String json = objectMapper.writeValueAsString(user);
         assertThat(json).doesNotContain("passwordHash").doesNotContain("$2");
+    }
+
+    @Test
+    @DisplayName("列表用户名关键字按字面匹配：% 与 _ 不是通配符")
+    void pageKeywordTreatsWildcardsLiterally() {
+        String mark = "kw" + Long.toHexString(System.nanoTime());
+        wildcardUserIds.add(insertUser(mark + "a_x甲", 0L, "NORMAL"));
+        wildcardUserIds.add(insertUser(mark + "ab_y乙", 0L, "NORMAL"));
+        TenantContext.setTenantId(0L);
+
+        assertThat(userAdminService.page(1, 50, mark, null, null).total()).isEqualTo(2);
+        // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+        assertThat(userAdminService.page(1, 50, mark + "a_", null, null).total()).isEqualTo(1);
+        // 不转义时 % 匹配任意串（2）
+        assertThat(userAdminService.page(1, 50, mark + "%", null, null).total()).isZero();
     }
 }

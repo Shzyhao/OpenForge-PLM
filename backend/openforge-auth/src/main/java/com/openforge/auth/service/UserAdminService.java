@@ -11,6 +11,7 @@ import com.openforge.auth.mapper.UserMapper;
 import com.openforge.auth.mapper.UserRoleMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -139,7 +140,8 @@ public class UserAdminService {
             wrapper.eq(SysUser::getTenantId, tenantId);
         }
         if (username != null && !username.isBlank()) {
-            wrapper.like(SysUser::getUsername, username.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(SysUser::getUsername, LikeEscape.escape(username.trim()));
         }
         if (status != null && !status.isBlank()) {
             wrapper.eq(SysUser::getStatus, status);

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.doc.client.NumberClient;
 import com.openforge.doc.dto.PageResponse;
 import com.openforge.doc.entity.DocFile;
@@ -61,7 +62,8 @@ public class DocService {
     public PageResponse<DocInfo> page(long page, long pageSize, String title, String docType) {
         LambdaQueryWrapper<DocInfo> wrapper = new LambdaQueryWrapper<DocInfo>().orderByDesc(DocInfo::getId);
         if (title != null && !title.isBlank()) {
-            wrapper.like(DocInfo::getTitle, title.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(DocInfo::getTitle, LikeEscape.escape(title.trim()));
         }
         if (docType != null && !docType.isBlank()) {
             wrapper.eq(DocInfo::getDocType, docType);

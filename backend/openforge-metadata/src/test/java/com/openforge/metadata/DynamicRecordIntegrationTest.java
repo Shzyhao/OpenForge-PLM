@@ -225,6 +225,47 @@ class DynamicRecordIntegrationTest {
     }
 
     @Test
+    @DisplayName("动态数据的 like 筛选按字面匹配：% 与 _ 不是通配符")
+    void likeFilterTreatsWildcardsLiterally() throws Exception {
+        String mark = "kw" + Long.toHexString(System.nanoTime());
+        mockPerms(1L, "meta:manage", "meta:view", mark + ":view", mark + ":create", mark + ":delete");
+        publish(objectIdOf(createObject(mark, null)));
+        long first = createNamed(mark, mark + "a_x甲");
+        long second = createNamed(mark, mark + "ab_y乙");
+        try {
+            expectLikeTotal(mark, mark, 2);
+            // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+            expectLikeTotal(mark, mark + "a_", 1);
+            // 不转义时 % 匹配任意串（2）
+            expectLikeTotal(mark, mark + "%", 0);
+        } finally {
+            // 软删 + 彻底删除：已发布的对象没有删除端点，表随内存库销毁
+            for (long id : new long[]{first, second}) {
+                mockMvc.perform(delete("/api/v1/objects/{key}/records/{id}", mark, id).header("X-User-Id", 1))
+                        .andExpect(jsonPath("$.code").value(0));
+                mockMvc.perform(post("/api/v1/objects/{key}/records/{id}/purge", mark, id).header("X-User-Id", 1))
+                        .andExpect(jsonPath("$.code").value(0));
+            }
+        }
+    }
+
+    private long createNamed(String objectKey, String name) throws Exception {
+        String created = mockMvc.perform(post("/api/v1/objects/" + objectKey + "/records").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + name + "\"}"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn().getResponse().getContentAsString();
+        return com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(created).path("data").path("id").asLong();
+    }
+
+    private void expectLikeTotal(String objectKey, String keyword, int expected) throws Exception {
+        mockMvc.perform(get("/api/v1/objects/" + objectKey + "/records").header("X-User-Id", 1)
+                        .param("filter", "name:like:" + keyword))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.total").value(expected));
+    }
+
+    @Test
     @DisplayName("发布规则：未发布不可用 4011 / 引用未发布对象拒绝 3012 / 重复发布 4010")
     void publishRules() throws Exception {
         mockPerms(1L, "meta:manage", "meta:view", "draft_only:view", "ref_target:view",

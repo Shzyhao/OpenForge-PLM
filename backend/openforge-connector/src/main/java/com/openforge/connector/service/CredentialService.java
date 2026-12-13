@@ -3,6 +3,7 @@ package com.openforge.connector.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.common.tenant.TenantContext;
 import com.openforge.connector.crypto.AesGcmCipher;
 import com.openforge.connector.dto.CredentialResponse;
