@@ -157,8 +157,10 @@ export function fetchExecLogs(id: number, page = 1, pageSize = 20): Promise<Page
   return get(`/api/v1/connectors/${id}/exec-logs?page=${page}&pageSize=${pageSize}`)
 }
 
-export function fetchCredentials(page = 1, pageSize = 100): Promise<PageData<Credential>> {
-  return get(`/api/v1/connector-credentials?page=${page}&pageSize=${pageSize}`)
+/** 凭据列表（服务端分页，id 倒序）。keyword 非空时按编码 / 名称模糊匹配。 */
+export function fetchCredentials(page = 1, pageSize = 20, keyword?: string): Promise<PageData<Credential>> {
+  return get(`/api/v1/connector-credentials?page=${page}&pageSize=${pageSize}`
+    + (keyword ? `&keyword=${encodeURIComponent(keyword)}` : ''))
 }
 
 export function createCredential(body: {
@@ -197,8 +199,10 @@ export interface ProviderTestResult {
   error: string | null
 }
 
-export function fetchAiProviders(page = 1, pageSize = 50): Promise<PageData<AiProvider>> {
-  return get(`/api/v1/ai-providers?page=${page}&pageSize=${pageSize}`)
+/** AI 供应商列表（服务端分页，降级链顺序）。keyword 非空时按编码 / 名称模糊匹配。 */
+export function fetchAiProviders(page = 1, pageSize = 20, keyword?: string): Promise<PageData<AiProvider>> {
+  return get(`/api/v1/ai-providers?page=${page}&pageSize=${pageSize}`
+    + (keyword ? `&keyword=${encodeURIComponent(keyword)}` : ''))
 }
 
 export function createAiProvider(body: {

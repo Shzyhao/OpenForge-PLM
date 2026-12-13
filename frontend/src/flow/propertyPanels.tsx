@@ -8,7 +8,7 @@ import { Button, Input, Select, Space, Typography } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { NODE_TYPE_META, nodeLabel, type FlowDef, type FlowNode, type RuleDef } from './flowModel'
 import ConnectorConfigPanel, { type ConnectorConfigPanelHandle } from '../components/ConnectorConfigPanel'
-import { fetchCredentials, type ConnType, type Credential } from '../api/connector'
+import type { ConnType } from '../api/connector'
 
 export interface NodePanelProps {
   node: FlowNode
@@ -130,17 +130,10 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
   // 入参 JSON 草稿（子代理实锤：键入非法 JSON 时直接回弹丢失输入；切换节点重置）
   const [paramsDraft, setParamsDraft] = useState<string | null>(null)
   useEffect(() => { setParamsDraft(null) }, [node.id])
-  const [credentials, setCredentials] = useState<Credential[]>([])
   const [applying, setApplying] = useState(false)
 
   const panelRef = useRef<ConnectorConfigPanelHandle>(null)
-  useEffect(() => {
-    let alive = true
-    fetchCredentials(1, 100).then((r) => {
-      if (alive) setCredentials(r.list)
-    }).catch(() => undefined)
-    return () => { alive = false }
-  }, [])
+  // 凭据下拉由配置面板自己远程搜索（凭据库列表是服务端分页的），这里不再预取「前 N 条」
   const stepType = node.stepType ?? 'HTTP_REST'
   const configured = Object.keys(node.stepSpec ?? {}).length > 0
 
@@ -176,7 +169,7 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
       </Typography.Text>
       <ConnectorConfigPanelLazy
         ref={panelRef} connType={stepType as ConnType}
-        spec={(node.stepSpec ?? {}) as Record<string, unknown>} credentials={credentials} />
+        spec={(node.stepSpec ?? {}) as Record<string, unknown>} />
       <Button type="primary" size="small" loading={applying} disabled={readOnly} onClick={applySpec}>
         应用到步骤
       </Button>

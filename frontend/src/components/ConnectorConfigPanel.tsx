@@ -1,7 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo } from 'react'
-import { Button, Form, Input, InputNumber, Select, Space, Switch, Typography, message } from 'antd'
+import type { ComponentRef } from 'react'
+import { Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Typography, message } from 'antd'
+import type { SelectProps } from 'antd'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import type { ConnType, Credential } from '../api/connector'
+import { useCredentialOptions } from './useCredentialOptions'
 
 /**
  * 连接器配置面板（NodeConfigPanel，集成编排器 MVP 设计 §8 关键预留点）：
@@ -22,8 +25,38 @@ export interface ConnectorConfigPanelHandle {
 interface Props {
   connType: ConnType
   spec: Record<string, unknown>
-  credentials: Credential[]
 }
+
+/** 凭据按认证类型分给不同的下拉（后端各连接器类型只认对应的认证类型） */
+const HTTP_CRED = (c: Credential) => c.authType !== 'JDBC_PASSWORD'
+const JDBC_CRED = (c: Credential) => c.authType === 'JDBC_PASSWORD'
+const WEBHOOK_CRED = (c: Credential) => c.authType === 'WEBHOOK_SECRET'
+
+type CredentialOptions = ReturnType<typeof useCredentialOptions>
+
+/**
+ * 凭据下拉：输入即按关键字查列表接口（远程搜索），选项 = 当前搜索结果 ∪ 表单已引用的凭据。
+ * 凭据库列表是服务端分页的，下拉不能再吃页面的「前 N 条」——否则排在后面的凭据选不到。
+ * rest 是 Form.Item 注入给直接子元素的 value / onChange 等，必须原样透传给 Select——
+ * 不透传的话下拉显示与选项都对，只是选了也不进表单（单测「已选凭据保标签」抓到过）。
+ * ref 同理：React 18 下 Form.Item 会往子元素上挂 ref（scrollToField 定位用），函数组件接不住，
+ * 开发态报「Function components cannot be given refs」——用 forwardRef 转给 Select。
+ * 搜索在途期间不给可选项：rc-select 在搜索词变化时把首项设为激活项，此时回车会选中旧列表的第一条。
+ */
+const CredentialSelect = forwardRef<ComponentRef<typeof Select>, {
+  creds: CredentialOptions; fits: (c: Credential) => boolean; placeholder: string; allowClear?: boolean
+} & Omit<SelectProps, 'options' | 'loading' | 'notFoundContent' | 'showSearch' | 'filterOption' | 'onSearch'
+  | 'allowClear' | 'placeholder'>>(function CredentialSelect(
+  { creds, fits, placeholder, allowClear = true, ...rest }, ref,
+) {
+  return (
+    <Select ref={ref} {...rest} allowClear={allowClear} placeholder={placeholder} showSearch filterOption={false}
+      loading={creds.searching} onSearch={(kw) => creds.search(kw)}
+      notFoundContent={creds.searching ? <Spin size="small" />
+        : creds.failed ? '凭据列表加载失败，请重新输入' : '无匹配凭据，可输入关键字搜索'}
+      options={creds.optionsFor(fits)} />
+  )
+})
 
 function paramsOf(spec: Record<string, unknown>): ParamDef[] {
   const schema = spec.parameterSchema as { properties?: Record<string, unknown>; required?: string[] } | undefined
@@ -99,8 +132,16 @@ function parseJsonText(text: string, field: string): unknown {
 }
 
 const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
-  function ConnectorConfigPanel({ connType, spec, credentials }, ref) {
+  function ConnectorConfigPanel({ connType, spec }, ref) {
     const [form] = Form.useForm()
+
+    // 凭据下拉自己远程搜索（凭据库列表是服务端分页的）；表单里引用到的凭据保证有标签
+    const creds = useCredentialOptions()
+    const { ensure } = creds
+    const credentialRef = Form.useWatch('credentialRef', form)
+    const passwordRef = Form.useWatch('passwordRef', form)
+    useEffect(() => { ensure(credentialRef) }, [credentialRef, ensure])
+    useEffect(() => { ensure(passwordRef) }, [passwordRef, ensure])
 
     // 表单初始化按 spec 的「内容」键控，不按对象身份：调用方每次渲染可能传等价的新对象
     // （新建态的 {}、画布未配置步骤的 stepSpec ?? {}），按身份判定会在父组件每次重渲染时
@@ -207,14 +248,10 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
 
     useImperativeHandle(ref, () => ({ collect }), [connType])
 
-    const httpCreds = credentials.filter((c) => c.authType !== 'JDBC_PASSWORD')
-    const jdbcCreds = credentials.filter((c) => c.authType === 'JDBC_PASSWORD')
-    const webhookCreds = credentials.filter((c) => c.authType === 'WEBHOOK_SECRET')
-
     return (
       <Form form={form} layout="vertical">
-        {/* 凭据列表为空可能是无 conn:view 权限（2026-11-30 子代理审查：列表端点已门控，下拉静默空）或尚未创建 */}
-        {credentials.length === 0 && (
+        {/* 凭据列表不可用可能是无 conn:view 权限（2026-11-30 子代理审查：列表端点已门控，下拉静默空）或尚未创建 */}
+        {creds.unavailable && (
           <Typography.Text type="warning" style={{ display: 'block', marginBottom: 12, fontSize: 12 }}>
             凭据列表不可用（无权限或尚未创建）——需要认证的连接器请先在集成页创建凭据。
           </Typography.Text>
@@ -286,8 +323,7 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
             </Form.Item>
             <Space size="large" style={{ display: 'flex' }} wrap>
               <Form.Item name="credentialRef" label="加签密钥凭据（可选）" style={{ minWidth: 220, marginBottom: 0 }}>
-                <Select allowClear placeholder="无加签"
-                  options={webhookCreds.map((c) => ({ value: c.credCode, label: `${c.credName}（${c.credCode}）` }))} />
+                <CredentialSelect creds={creds} fits={WEBHOOK_CRED} placeholder="无加签" />
               </Form.Item>
               <Form.Item name="notifyTimeoutMs" label="超时(ms)" style={{ marginBottom: 0 }}>
                 <InputNumber min={1000} max={30000} style={{ width: 120 }} />
@@ -330,8 +366,7 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
             </Form.Item>
             <Space size="large" style={{ display: 'flex' }} wrap>
               <Form.Item name="credentialRef" label="SMTP 凭据（可选，认证密码）" style={{ minWidth: 220, marginBottom: 0 }}>
-                <Select allowClear placeholder="匿名发送"
-                  options={httpCreds.map((c) => ({ value: c.credCode, label: `${c.credName}（${c.credCode}）` }))} />
+                <CredentialSelect creds={creds} fits={HTTP_CRED} placeholder="匿名发送" />
               </Form.Item>
               <Form.Item name="smtpTimeoutMs" label="超时(ms)" style={{ marginBottom: 0 }}>
                 <InputNumber min={1000} max={30000} style={{ width: 120 }} />
@@ -355,8 +390,7 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
             </Space>
             <Space size="large" style={{ display: 'flex', marginTop: 12 }} wrap>
               <Form.Item name="credentialRef" label="认证凭据（可选）" style={{ minWidth: 220, marginBottom: 0 }}>
-                <Select allowClear placeholder="无认证"
-                  options={httpCreds.map((c) => ({ value: c.credCode, label: `${c.credName}（${c.credCode}）` }))} />
+                <CredentialSelect creds={creds} fits={HTTP_CRED} placeholder="无认证" />
               </Form.Item>
               <Form.Item name="timeoutMs" label="超时(ms)" style={{ marginBottom: 0 }}>
                 <InputNumber min={100} max={30000} style={{ width: 120 }} />
@@ -396,8 +430,8 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
               </Form.Item>
               <Form.Item name="passwordRef" label="密码凭据" rules={[{ required: true, message: '必填' }]}
                 style={{ minWidth: 220, marginBottom: 0 }}>
-                <Select placeholder="选择 JDBC_PASSWORD 凭据"
-                  options={jdbcCreds.map((c) => ({ value: c.credCode, label: `${c.credName}（${c.credCode}）` }))} />
+                <CredentialSelect creds={creds} fits={JDBC_CRED} placeholder="选择 JDBC_PASSWORD 凭据"
+                  allowClear={false} />
               </Form.Item>
             </Space>
             <Form.Item name="tablesText" label="表白名单（逗号分隔；SQL 引用表必须全部命中）"

@@ -28,6 +28,10 @@ const STATUS_COLORS: Record<string, string> = {
   DRAFT: 'default', PUBLISHED: 'green', DISABLED: 'red',
 }
 
+/** 凭据 / AI 供应商列表每页条数（服务端分页） */
+const CRED_PAGE_SIZE = 10
+const PROV_PAGE_SIZE = 10
+
 interface SpecDraft {
   connCode: string
   connName: string
@@ -70,7 +74,15 @@ export default function IntegrationPage() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
+  // 凭据列表（服务端分页 + 关键字）：此前固定只取前 100 条再做客户端分页，超出的在界面上够不着、也没有提示
   const [credentials, setCredentials] = useState<Credential[]>([])
+  const [credTotal, setCredTotal] = useState(0)
+  const [credPage, setCredPage] = useState(1)
+  const [credKeyword, setCredKeyword] = useState('')
+  /** 搜索框里的文字：回车 / 点按钮才生效为 credKeyword（边敲边查会让每次按键都重拉列表）；
+   *  受控是为了新建之后能把框里的旧字一起清掉——只清关键字的话，框里还是旧字、列表却是无过滤的 */
+  const [credInput, setCredInput] = useState('')
+  const [credLoading, setCredLoading] = useState(false)
 
   // 配置抽屉（NodeConfigPanel 承载全部表单；P3 画布直接复用）
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -134,8 +146,13 @@ export default function IntegrationPage() {
   const [logs, setLogs] = useState<ExecLog[]>([])
   const [logsLoading, setLogsLoading] = useState(false)
 
-  // AI 模型（P2-1 AI API 配置器）
+  // AI 模型（P2-1 AI API 配置器）；列表同样是服务端分页 + 关键字（此前固定只取前 50 条）
   const [providers, setProviders] = useState<AiProvider[]>([])
+  const [provTotal, setProvTotal] = useState(0)
+  const [provPage, setProvPage] = useState(1)
+  const [provKeyword, setProvKeyword] = useState('')
+  const [provInput, setProvInput] = useState('')
+  const [provLoading, setProvLoading] = useState(false)
   const [provModalOpen, setProvModalOpen] = useState(false)
   const [provSaving, setProvSaving] = useState(false)
   const [provForm] = Form.useForm<{
@@ -168,14 +185,40 @@ export default function IntegrationPage() {
     }
   }, [page])
 
+  // 凭据 / 供应商列表：页码、关键字变了就重新取；只采纳最后一次请求（先发的慢响应不得盖掉后发的）
+  const credSeq = useRef(0)
+  const provSeq = useRef(0)
   const loadCredentials = useCallback(async () => {
+    if (!canView) return
+    const mine = ++credSeq.current
+    setCredLoading(true)
     try {
-      const result = await fetchCredentials(1, 100)
+      const result = await fetchCredentials(credPage, CRED_PAGE_SIZE, credKeyword.trim() || undefined)
+      if (mine !== credSeq.current) return
+      if (result.list.length === 0 && result.page > 1) {
+        setCredPage(result.page - 1)   // 末页删空了：退回上一页（页码变化会触发重载）
+        return
+      }
       setCredentials(result.list)
+      setCredTotal(result.total)
     } catch (e) {
+      if (mine !== credSeq.current) return
       message.error(e instanceof Error ? e.message : '凭据加载失败')
+    } finally {
+      if (mine === credSeq.current) setCredLoading(false)
     }
-  }, [])
+  }, [canView, credKeyword, credPage])
+  useEffect(() => { void loadCredentials() }, [loadCredentials])
+  /** 新建之后回到第一页、清掉搜索：新行按 id 倒序排在最前，带着搜索条件可能看不到它。 */
+  const resetCredView = () => {
+    setCredInput('')
+    if (credKeyword || credPage !== 1) {
+      setCredKeyword('')
+      setCredPage(1)
+    } else {
+      void loadCredentials()
+    }
+  }
 
   const loadDlq = useCallback(async (targetPage = 1, status = dlqStatus) => {
     setDlqLoading(true)
@@ -192,21 +235,43 @@ export default function IntegrationPage() {
   }, [dlqStatus])
 
   useEffect(() => { void load(1) /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
-  useEffect(() => { if (canView) void loadCredentials() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
   useEffect(() => {
     fetchRoles().then((roles) => setRoleOptions(roles.map((r) => ({ value: r.roleCode, label: r.roleCode }))))
       .catch(() => undefined)
   }, [])
 
   const loadProviders = useCallback(async () => {
+    if (!canManageAi) return
+    const mine = ++provSeq.current
+    setProvLoading(true)
     try {
-      const result = await fetchAiProviders(1, 50)
+      const result = await fetchAiProviders(provPage, PROV_PAGE_SIZE, provKeyword.trim() || undefined)
+      if (mine !== provSeq.current) return
+      if (result.list.length === 0 && result.page > 1) {
+        setProvPage(result.page - 1)
+        return
+      }
       setProviders(result.list)
+      setProvTotal(result.total)
     } catch (e) {
+      if (mine !== provSeq.current) return
       message.error(e instanceof Error ? e.message : 'AI 模型加载失败')
+    } finally {
+      if (mine === provSeq.current) setProvLoading(false)
     }
-  }, [])
-  useEffect(() => { if (canManageAi) void loadProviders() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
+  }, [canManageAi, provKeyword, provPage])
+  useEffect(() => { void loadProviders() }, [loadProviders])
+  /** 新建之后清掉搜索、回到第一页：供应商按优先级升序排，带着搜索条件新行多半不在结果里。
+   *  同优先级的新行排在后面、不一定落在第一页——这里只保证「不带搜索条件」，不保证新行在眼前。 */
+  const resetProvView = () => {
+    setProvInput('')
+    if (provKeyword || provPage !== 1) {
+      setProvKeyword('')
+      setProvPage(1)
+    } else {
+      void loadProviders()
+    }
+  }
 
   const openCreate = () => {
     setEditing(null)
@@ -429,7 +494,7 @@ export default function IntegrationPage() {
       message.success('AI 供应商已创建（key 密文落库）')
       setProvModalOpen(false)
       provForm.resetFields()
-      await loadProviders()
+      resetProvView()
     } catch (e) {
       message.error(e instanceof Error ? e.message : '创建失败')
     } finally {
@@ -465,7 +530,7 @@ export default function IntegrationPage() {
       message.success('凭据已创建（密文落库，不回显）')
       setCredModalOpen(false)
       credForm.resetFields()
-      await loadCredentials()
+      resetCredView()
     } catch (e) {
       message.error(e instanceof Error ? e.message : '凭据创建失败')
     } finally {
@@ -762,11 +827,17 @@ export default function IntegrationPage() {
           children: (
             <Card title={<Typography.Text strong>AI 供应商（降级链按优先级升序；ai-gateway 30s 热加载）</Typography.Text>}
               extra={
-                <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManageAi}
-                  onClick={() => setProvModalOpen(true)}>新建供应商</Button>
+                <Space>
+                  <Input.Search placeholder="按 Code / 名称搜索" allowClear style={{ width: 220 }}
+                    disabled={!canManageAi} value={provInput} onChange={(e) => setProvInput(e.target.value)}
+                    onSearch={(v) => { setProvKeyword(v.trim()); setProvPage(1) }} />
+                  <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManageAi}
+                    onClick={() => setProvModalOpen(true)}>新建供应商</Button>
+                </Space>
               } styles={{ body: { paddingInline: 0 } }}>
-              <Table rowKey="id" size="small" dataSource={providers}
-                pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+              <Table rowKey="id" size="small" dataSource={providers} loading={provLoading}
+                pagination={{ current: provPage, pageSize: PROV_PAGE_SIZE, total: provTotal, showSizeChanger: false,
+                  showTotal: (t) => `共 ${t} 条`, onChange: (p) => setProvPage(p) }}
                 columns={[
                   { title: 'Code', dataIndex: 'providerCode', width: 140 },
                   { title: '名称', dataIndex: 'providerName', width: 160 },
@@ -811,11 +882,17 @@ export default function IntegrationPage() {
           children: (
             <Card title={<Typography.Text strong>凭据（密文落库，仅写不读）</Typography.Text>}
               extra={
-                <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManage}
-                  onClick={() => setCredModalOpen(true)}>新建凭据</Button>
+                <Space>
+                  <Input.Search placeholder="按 Code / 名称搜索" allowClear style={{ width: 220 }}
+                    disabled={!canView} value={credInput} onChange={(e) => setCredInput(e.target.value)}
+                    onSearch={(v) => { setCredKeyword(v.trim()); setCredPage(1) }} />
+                  <Button type="primary" size="small" icon={<PlusOutlined />} disabled={!canManage}
+                    onClick={() => setCredModalOpen(true)}>新建凭据</Button>
+                </Space>
               } styles={{ body: { paddingInline: 0 } }}>
-              <Table rowKey="id" size="small" dataSource={credentials}
-                pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+              <Table rowKey="id" size="small" dataSource={credentials} loading={credLoading}
+                pagination={{ current: credPage, pageSize: CRED_PAGE_SIZE, total: credTotal, showSizeChanger: false,
+                  showTotal: (t) => `共 ${t} 条`, onChange: (p) => setCredPage(p) }}
                 columns={[
                   { title: 'Code', dataIndex: 'credCode', width: 160 },
                   { title: '名称', dataIndex: 'credName', width: 180 },
@@ -981,8 +1058,7 @@ export default function IntegrationPage() {
             ref={panelRef} connType={draft.connType}
             // 新建态=draft.spec 承载当前类型的模板（v1.46 e2e 实锤：此前新建态恒传 {}，
             // 「从模板新建」预填从未进表单；且每次渲染新对象致面板重置——见 ConnectorConfigPanel）
-            spec={draft.spec}
-            credentials={credentials} />
+            spec={draft.spec} />
         </div>
         <Card size="small" title="触发（P2-2：发布后生效；随版本快照不可变）" style={{ marginTop: 16 }}>
           <Space size="large" style={{ display: 'flex' }} wrap>

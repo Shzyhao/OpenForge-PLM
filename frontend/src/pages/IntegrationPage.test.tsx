@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import IntegrationPage from './IntegrationPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
@@ -74,6 +74,100 @@ describe('IntegrationPage', () => {
     fireEvent.click(await screen.findByText('凭据库'))
     expect((await screen.findAllByText('No data')).length).toBeGreaterThan(0)
   })
+
+  it('凭据库列表走服务端分页与搜索：搜索、翻页都重新请求，总数显示接口的 total', async () => {
+    const { fetchCredentials } = await import('../api/connector')
+    vi.mocked(fetchCredentials).mockResolvedValue({
+      list: [{ id: 5, credCode: 'cred_demo', credName: 'ERP 主凭据', authType: 'BEARER', extra: null }],
+      total: 23, page: 1, pageSize: 10,
+    } as never)
+    const { container } = render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('凭据库'))
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(1, 10, undefined))
+    // 总数来自接口的 total——此前固定只取前 100 条再做客户端分页，超出的看不见也没有提示
+    expect(await screen.findByText('共 23 条')).toBeInTheDocument()
+
+    const pane = () => container.querySelector('.ant-tabs-tabpane-active')!
+    fireEvent.change(pane().querySelector('.ant-input-search input')!, { target: { value: 'erp' } })
+    fireEvent.click(pane().querySelector('.ant-input-search-button')!)
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(1, 10, 'erp'))
+
+    fireEvent.click(pane().querySelector('.ant-pagination-item-2')!)
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(2, 10, 'erp'))
+  }, 15000)
+
+  it('AI 模型列表走服务端分页与搜索：搜索、翻页都重新请求，总数显示接口的 total', async () => {
+    const { fetchAiProviders } = await import('../api/connector')
+    vi.mocked(fetchAiProviders).mockResolvedValue({
+      list: [{ id: 3, providerCode: 'a_main', providerName: '主', baseUrl: 'http://127.0.0.1:1/v1', model: 'm', timeoutMs: 60000, enabled: true, priority: 100 }],
+      total: 12, page: 1, pageSize: 10,
+    } as never)
+    const { container } = render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('AI 模型'))
+    await waitFor(() => expect(fetchAiProviders).toHaveBeenCalledWith(1, 10, undefined))
+    expect(await screen.findByText('共 12 条')).toBeInTheDocument()
+
+    const pane = () => container.querySelector('.ant-tabs-tabpane-active')!
+    fireEvent.change(pane().querySelector('.ant-input-search input')!, { target: { value: 'main' } })
+    fireEvent.click(pane().querySelector('.ant-input-search-button')!)
+    await waitFor(() => expect(fetchAiProviders).toHaveBeenCalledWith(1, 10, 'main'))
+
+    fireEvent.click(pane().querySelector('.ant-pagination-item-2')!)
+    await waitFor(() => expect(fetchAiProviders).toHaveBeenCalledWith(2, 10, 'main'))
+  }, 15000)
+
+  it('列表末页被删空后退回上一页：接口返回的页码大于 1 且本页为空时，页码减一并重拉，停在第 1 页', async () => {
+    const { fetchCredentials } = await import('../api/connector')
+    vi.mocked(fetchCredentials).mockImplementation(async (page) => (page === 2
+      ? { list: [], total: 10, page: 2, pageSize: 10 }
+      : { list: [{ id: 5, credCode: 'cred_demo', credName: 'ERP 主凭据', authType: 'BEARER', extra: null }],
+        total: 11, page: 1, pageSize: 10 }) as never)
+    const { container } = render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('凭据库'))
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(1, 10, undefined))
+    fireEvent.click(container.querySelector('.ant-tabs-tabpane-active .ant-pagination-item-2')!)
+    // 第 2 页取回来是空的 → 页码退回 1 并重拉一次；第 1 页有数据就停住，不会来回打转
+    await waitFor(() => {
+      const pages = vi.mocked(fetchCredentials).mock.calls.map((c) => c[0])
+      const second = pages.lastIndexOf(2)
+      expect(second).toBeGreaterThan(0)
+      expect(pages.slice(second + 1)).toEqual([1])
+    })
+  }, 15000)
+
+  it('带搜索条件新建凭据后：回到无过滤的第一页，搜索框里的旧字一起清掉', async () => {
+    const { fetchCredentials, createCredential } = await import('../api/connector')
+    vi.mocked(fetchCredentials).mockResolvedValue(emptyPage() as never)
+    vi.mocked(createCredential).mockResolvedValue({ id: 9 } as never)
+    const { container } = render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('凭据库'))
+    const searchInput = () =>
+      container.querySelector('.ant-tabs-tabpane-active .ant-input-search input') as HTMLInputElement
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(1, 10, undefined))
+    fireEvent.change(searchInput(), { target: { value: 'erp' } })
+    fireEvent.click(container.querySelector('.ant-tabs-tabpane-active .ant-input-search-button')!)
+    await waitFor(() => expect(fetchCredentials).toHaveBeenCalledWith(1, 10, 'erp'))
+
+    fireEvent.click(screen.getByText('新建凭据'))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Code'), { target: { value: 'cred_new_one' } })
+    fireEvent.change(dialog.getByLabelText('名称'), { target: { value: '新建的那条' } })
+    // 认证类型（antd Select：mousedown 开启，选项渲染在弹层）
+    fireEvent.mouseDown(dialog.getByText('认证类型').closest('.ant-form-item')!.querySelector('.ant-select-selector')!)
+    fireEvent.click(await screen.findByText('Basic（填 user:password）', {}, { timeout: 4000 }))
+    fireEvent.change(dialog.getByLabelText(/^凭据值/), { target: { value: 's3cr3t-new' } })
+    const before = vi.mocked(fetchCredentials).mock.calls.length
+    fireEvent.click(dialog.getByRole('button', { name: /^OK$|确\s*定/ }))
+    await waitFor(() => expect(createCredential).toHaveBeenCalledWith({
+      credCode: 'cred_new_one', credName: '新建的那条', authType: 'BASIC', secret: 's3cr3t-new', extra: undefined,
+    }))
+    // 新行按 id 倒序排在最前：新建之后不带关键字重拉第一页。框里的「erp」要一并清掉——
+    // 此前只清了关键字，列表已是无过滤的、框里还是旧字
+    await waitFor(() => {
+      expect(vi.mocked(fetchCredentials).mock.calls.slice(before)).toContainEqual([1, 10, undefined])
+    })
+    expect(searchInput().value).toBe('')
+  }, 20000)
 
   it('编辑凭据：凭据值不回填、留空不带 secret；附加信息清空提交空串', async () => {
     const { fetchCredentials, updateCredential } = await import('../api/connector')
