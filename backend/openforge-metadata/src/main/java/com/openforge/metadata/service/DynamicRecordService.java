@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
 import com.openforge.common.event.EventPublisher;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.common.tenant.TenantContext;
 import com.openforge.metadata.ddl.DdlGenerator;
 import com.openforge.metadata.ddl.FieldType;
@@ -322,8 +323,9 @@ public class DynamicRecordService {
                     params.add(c.values().get(0));
                 }
                 case "like" -> {
+                    // like 只支持 STRING 字段（parseFilter 已校验）；关键字里的 % 与 _ 按字面匹配
                     sql.append("LIKE ?");
-                    params.add("%" + c.values().get(0) + "%");
+                    params.add("%" + LikeEscape.escape((String) c.values().get(0)) + "%");
                 }
                 case "in" -> {
                     sql.append("IN (").append(c.values().stream().map(v -> "?")

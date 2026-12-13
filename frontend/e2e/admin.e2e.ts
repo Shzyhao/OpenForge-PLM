@@ -31,8 +31,8 @@ const modalTitled = (page: Page, title: string | RegExp) =>
 
 /** 开头兜底：清掉历史失败轮次留下的同前缀角色 / 用户（先删用户，角色有成员时删不掉）。 */
 async function sweepLeftovers(page: Page, headers: Record<string, string>) {
-  // 后端的用户名过滤是 LIKE 包含匹配（`_` 是单字符通配符）：`e2e-user` 也可能被 `e2e_u_` 命中——
-  // 删除前再按完整前缀精确过滤一次，只碰本用例自己建的数据
+  // 后端的用户名过滤是 LIKE 包含匹配，关键字里的 `_` 按字面匹配。删除前仍按完整前缀精确过滤一次，
+  // 只碰本用例自己建的数据——不依赖后端的匹配语义
   const users = await apiData(page, 'GET', '/api/v1/users?page=1&pageSize=50&username=e2e_u_', '用户列表', headers)
   for (const u of users.list.filter((x: { username: string }) => x.username.startsWith('e2e_u_'))) {
     await page.request.delete(`/api/v1/users/${u.id}`, { headers, timeout: 5000 }).catch(() => null)

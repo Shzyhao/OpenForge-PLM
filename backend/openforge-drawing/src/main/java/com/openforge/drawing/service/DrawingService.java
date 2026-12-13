@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
 import com.openforge.common.event.EventPublisher;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.common.tenant.TenantContext;
 import com.openforge.drawing.client.NumberClient;
 import com.openforge.drawing.dto.PageResponse;
@@ -116,7 +117,8 @@ public class DrawingService {
         }
         LambdaQueryWrapper<DrawingInfo> wrapper = new LambdaQueryWrapper<DrawingInfo>().orderByDesc(DrawingInfo::getId);
         if (title != null && !title.isBlank()) {
-            wrapper.like(DrawingInfo::getTitle, title.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(DrawingInfo::getTitle, LikeEscape.escape(title.trim()));
         }
         if (state != null && !state.isBlank()) {
             wrapper.eq(DrawingInfo::getLifecycleState, state);

@@ -176,3 +176,29 @@ export async function searchAndPick(page: Page, selector: Locator, keyword: stri
   const dropdown = await dropdownOf(page, selector)
   await dropdown.locator('.ant-select-item-option', { hasText: keyword }).first().click()
 }
+
+/**
+ * 没有搜索框的表格（每页 10 条）里定位目标行：目标不一定在当前页——先回到首页，再在 scope 内的表格里
+ * 逐页向后翻到它所在的页（上限 80 页，防死循环）。行按文本认，text 须能唯一标识这一行。
+ * 翻到底也没有就原样返回空定位器，交给调用方的 toBeVisible 报出清晰失败。
+ * scope 默认取当前激活的 Tab 面板：antd 切走的面板仍挂载，页面级选择器会同时命中各 Tab 的表。
+ */
+export async function pageToRow(
+  page: Page, text: string | RegExp, scope: Locator = page.locator('.ant-tabs-tabpane-active'),
+): Promise<Locator> {
+  const row = scope.locator('tbody tr', { hasText: text }).first()
+  const active = scope.locator('.ant-pagination-item-active')
+  const first = scope.locator('.ant-pagination-item-1')
+  if (await first.count() > 0 && await first.evaluate((el) => !el.classList.contains('ant-pagination-item-active'))) {
+    await first.click()
+    await expect(active).toHaveText('1')   // 首页渲染完成再找
+  }
+  const next = scope.locator('.ant-pagination-next')
+  for (let i = 0; i < 80 && await row.count() === 0; i++) {
+    if (await next.count() === 0 || await next.getAttribute('aria-disabled') === 'true') break
+    const before = (await active.textContent()) ?? ''
+    await next.click()
+    await expect(active).not.toHaveText(before)   // 翻页渲染完成再找
+  }
+  return row
+}

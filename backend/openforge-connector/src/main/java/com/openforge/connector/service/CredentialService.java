@@ -3,6 +3,7 @@ package com.openforge.connector.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.common.tenant.TenantContext;
 import com.openforge.connector.crypto.AesGcmCipher;
 import com.openforge.connector.dto.CredentialResponse;
@@ -14,7 +15,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Set;
+import java.util.List;
 
 /**
  * 凭据服务（集成编排器 MVP 设计 §7）：写时加密、永不回显明文。
@@ -23,8 +24,12 @@ import java.util.Set;
 @Service
 public class CredentialService {
 
-    private static final Set<String> MVP_AUTH_TYPES =
-            Set.of("BASIC", "BEARER", "API_KEY_HEADER", "JDBC_PASSWORD", "SMTP", "WEBHOOK_SECRET");
+    /**
+     * 受支持的凭据认证类型。必须有序：非法类型的报错文案直接由它拼出——手写枚举曾漏改
+     * （扩到六种后文案仍只列三种）；Set.of 的迭代顺序每个 JVM 实例不同，不能拿它拼文案。
+     */
+    private static final List<String> MVP_AUTH_TYPES =
+            List.of("BASIC", "BEARER", "API_KEY_HEADER", "JDBC_PASSWORD", "SMTP", "WEBHOOK_SECRET");
 
     private final ConnCredentialMapper credentialMapper;
     private final AesGcmCipher cipher;
@@ -91,9 +96,19 @@ public class CredentialService {
         return CredentialResponse.from(credential);
     }
 
-    public PageResponse<CredentialResponse> page(long page, long pageSize) {
+    /** 列表（id 倒序）。keyword 非空时按编码 / 名称模糊匹配，关键字里的 LIKE 通配符按字面匹配（见 LikeEscape）。
+     *  两个 LIKE 成组，让「编码或名称」这一组条件与同级的 AND 条件（逻辑删除 / 租户）不相互干扰——
+     *  不依赖框架对 where 片段的自动加括号（实测不成组时软删行也不会漏出，框架确实会加括号；
+     *  成组只是把这层保证写在明处）。 */
+    public PageResponse<CredentialResponse> page(long page, long pageSize, String keyword) {
+        LambdaQueryWrapper<ConnCredential> wrapper = new LambdaQueryWrapper<ConnCredential>()
+                .orderByDesc(ConnCredential::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = LikeEscape.escape(keyword.trim());
+            wrapper.and(w -> w.like(ConnCredential::getCredCode, kw).or().like(ConnCredential::getCredName, kw));
+        }
         Page<ConnCredential> result = credentialMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
-                new LambdaQueryWrapper<ConnCredential>().orderByDesc(ConnCredential::getId));
+                wrapper);
         return PageResponse.from(result, CredentialResponse::from);
     }
 
@@ -130,7 +145,7 @@ public class CredentialService {
     private void checkAuthType(String authType) {
         if (!MVP_AUTH_TYPES.contains(authType)) {
             throw new BizException(ErrorCode.CONN_SPEC_INVALID,
-                    "认证类型仅支持 BASIC/BEARER/API_KEY_HEADER: " + authType);
+                    "认证类型仅支持 " + String.join("/", MVP_AUTH_TYPES) + ": " + authType);
         }
     }
 

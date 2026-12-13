@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,6 +36,8 @@ class MaterialIntegrationTest {
     private PartService partService;
     @Autowired
     private PartMapper partMapper;
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @MockBean
     private NumberClient numberClient;
@@ -99,5 +102,26 @@ class MaterialIntegrationTest {
         CreatePartRequest r = partRequest("幽灵件", 999999L);
         assertThatThrownBy(() -> partService.create(r))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    @DisplayName("列表名称关键字按字面匹配：% 与 _ 不是通配符")
+    void pageKeywordTreatsWildcardsLiterally() {
+        String mark = "kw" + Long.toHexString(System.nanoTime());
+        // 自建分类、独占的物料编码：不与上一条用例的物料和「法兰」关键字互相干扰
+        Long categoryId = createCategory(mark, "通配符转义探针分类", null);
+        when(numberClient.next(anyString(), any())).thenReturn("KW" + mark + "01", "KW" + mark + "02");
+        Part first = partService.create(partRequest(mark + "a_x甲", categoryId));
+        Part second = partService.create(partRequest(mark + "ab_y乙", categoryId));
+        try {
+            assertThat(partService.page(1, 50, null, mark, null, null).total()).isEqualTo(2);
+            // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+            assertThat(partService.page(1, 50, null, mark + "a_", null, null).total()).isEqualTo(1);
+            // 不转义时 % 匹配任意串（2）
+            assertThat(partService.page(1, 50, null, mark + "%", null, null).total()).isZero();
+        } finally {
+            jdbc.update("DELETE FROM part WHERE id IN (?, ?)", first.getId(), second.getId());
+            jdbc.update("DELETE FROM part_category WHERE id = ?", categoryId);
+        }
     }
 }

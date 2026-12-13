@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.material.client.NumberClient;
 import com.openforge.material.dto.CreatePartRequest;
 import com.openforge.material.dto.PageResponse;
@@ -81,7 +82,8 @@ public class PartService {
             wrapper.in(Part::getCategoryId, categoryIds);
         }
         if (name != null && !name.isBlank()) {
-            wrapper.like(Part::getName, name.trim());
+            // 关键字里的 % 与 _ 按字面匹配
+            wrapper.like(Part::getName, LikeEscape.escape(name.trim()));
         }
         if (type != null && !type.isBlank()) {
             wrapper.eq(Part::getType, type);

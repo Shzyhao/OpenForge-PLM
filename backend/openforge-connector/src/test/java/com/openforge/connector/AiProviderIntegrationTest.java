@@ -111,4 +111,84 @@ class AiProviderIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT priority FROM ai_provider WHERE id = " + idA, int.class)).isEqualTo(5);
     }
+
+    @Test
+    @DisplayName("供应商列表：服务端分页 + 关键字（编码 / 名称）；排序仍是优先级升序、同优先级按 id 升序")
+    void listPagingAndKeyword() throws Exception {
+        grantPermissions();
+        // 跨测试类共享 H2：编码带唯一标记；enabled=0 不进降级链（全流程用例断言链上前两位）；收尾物理清掉
+        String mark = "provpg" + Long.toHexString(System.nanoTime());
+        String a = mark + "a", b = mark + "b", c = mark + "c";
+        try {
+            createDisabled(a, "分页供应商甲", 800);
+            createDisabled(b, "备选供应商乙" + mark, 800);
+            createDisabled(c, "分页供应商丙", 900);
+
+            // 按编码搜：a、b 同优先级（先建 a 后建 b），c 靠后 → 每页 2 条：第一页 [a, b] 共 3 条，第二页 [c]
+            mockMvc.perform(listProviders(mark, "1", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.list.length()").value(2))
+                    .andExpect(jsonPath("$.data.list[0].providerCode").value(a))
+                    .andExpect(jsonPath("$.data.list[1].providerCode").value(b))
+                    .andExpect(jsonPath("$.data.list[0].apiKey").doesNotExist());
+            mockMvc.perform(listProviders(mark, "2", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.page").value(2))
+                    .andExpect(jsonPath("$.data.list.length()").value(1))
+                    .andExpect(jsonPath("$.data.list[0].providerCode").value(c));
+
+            // 按名称搜：只命中乙（这段文字不在任何编码上）
+            mockMvc.perform(listProviders("备选供应商乙" + mark, "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.list[0].providerCode").value(b));
+
+            // 关键字里的 LIKE 通配符按字面匹配：不转义的话「provp_」等于「provp 加任意一个字符」，
+            // 把本用例的 3 条全搜出来，「%」更是命中整张表
+            mockMvc.perform(listProviders("provp_", "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+            mockMvc.perform(listProviders("%", "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+
+            // 关键字搜索仍按租户隔离：租户 2 有一个编码也带这个标记的供应商，两边互不可见
+            String t2 = mark + "t2";
+            mockMvc.perform(post("/api/v1/ai-providers").header("X-User-Id", 1).header("X-User-Tenant", 2)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"providerCode":"%s","providerName":"分页供应商租户2","baseUrl":"https://pg.example.com/api",
+                                     "apiKey":"sk-list-%s","model":"glm-4-flash","timeoutMs":30000,"enabled":0,"priority":800}
+                                    """.formatted(t2, t2)))
+                    .andExpect(status().isOk());
+            mockMvc.perform(listProviders(mark, "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.list[?(@.providerCode == '" + t2 + "')]").isEmpty());
+            mockMvc.perform(listProviders(mark, "1", "10").header("X-User-Tenant", 2))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.list[0].providerCode").value(t2));
+        } finally {
+            jdbc.update("DELETE FROM ai_provider WHERE provider_code LIKE ?", mark + "%");
+        }
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder listProviders(
+            String keyword, String page, String pageSize) {
+        return get("/api/v1/ai-providers").header("X-User-Id", 1)
+                .param("keyword", keyword).param("page", page).param("pageSize", pageSize);
+    }
+
+    private void createDisabled(String code, String name, int priority) throws Exception {
+        mockMvc.perform(post("/api/v1/ai-providers").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"providerCode":"%s","providerName":"%s","baseUrl":"https://pg.example.com/api",
+                                 "apiKey":"sk-list-%s","model":"glm-4-flash","timeoutMs":30000,"enabled":0,"priority":%d}
+                                """.formatted(code, name, code, priority)))
+                .andExpect(status().isOk());
+    }
 }

@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -376,5 +377,99 @@ class ConnectorIntegrationTest {
         mockMvc.perform(get("/api/v1/connectors").header("X-User-Id", 1).header("X-User-Tenant", 7))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
+    @DisplayName("凭据列表：服务端分页 + 关键字（编码 / 名称）+ 软删行不计入")
+    void credentialListPagingAndKeyword() throws Exception {
+        grantPermissions();
+        // 跨测试类共享 H2：编码带唯一标记，关键字搜索只命中本用例建的数据，收尾物理清掉
+        String mark = "credpg" + Long.toHexString(System.nanoTime());
+        String a = mark + "a", b = mark + "b", c = mark + "c";
+        try {
+            createCredential(a, "分页凭据甲");
+            createCredential(b, "备选凭据乙" + mark);
+            createCredential(c, "分页凭据丙");
+
+            // 按编码搜：id 倒序，每页 2 条 → 第一页 [丙, 乙] 共 3 条，第二页 [甲] 共 3 条
+            mockMvc.perform(listCredentials(mark, "1", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.page").value(1))
+                    .andExpect(jsonPath("$.data.list.length()").value(2))
+                    .andExpect(jsonPath("$.data.list[0].credCode").value(c))
+                    .andExpect(jsonPath("$.data.list[1].credCode").value(b));
+            mockMvc.perform(listCredentials(mark, "2", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.page").value(2))
+                    .andExpect(jsonPath("$.data.list.length()").value(1))
+                    .andExpect(jsonPath("$.data.list[0].credCode").value(a));
+
+            // 按名称搜：只命中乙（这段文字不在任何编码上）
+            mockMvc.perform(listCredentials("备选凭据乙" + mark, "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.list[0].credCode").value(b));
+
+            // 谁都不匹配：空列表
+            mockMvc.perform(listCredentials(mark + "zz", "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0))
+                    .andExpect(jsonPath("$.data.list.length()").value(0));
+
+            // 关键字里的 LIKE 通配符按字面匹配：不转义的话「credp_」等于「credp 加任意一个字符」，
+            // 把本用例的 3 条全搜出来，「%」更是命中整张表
+            mockMvc.perform(listCredentials("credp_", "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+            mockMvc.perform(listCredentials("%", "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+
+            // 关键字搜索仍按租户隔离：租户 2 有一条编码也带这个标记的凭据，两边互不可见
+            String t2 = mark + "t2";
+            mockMvc.perform(post("/api/v1/connector-credentials").header("X-User-Id", 1).header("X-User-Tenant", 2)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"credCode\":\"%s\",\"credName\":\"分页凭据租户2\",\"authType\":\"BEARER\",\"secret\":\"s3cr3t-list\"}"
+                                    .formatted(t2)))
+                    .andExpect(status().isOk());
+            mockMvc.perform(listCredentials(mark, "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(3))
+                    .andExpect(jsonPath("$.data.list[?(@.credCode == '" + t2 + "')]").isEmpty());
+            mockMvc.perform(listCredentials(mark, "1", "10").header("X-User-Tenant", 2))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.list[0].credCode").value(t2));
+
+            // 软删丙后再按编码搜：共 2 条且不含丙
+            mockMvc.perform(delete("/api/v1/connector-credentials/" + credentialId(c)).header("X-User-Id", 1))
+                    .andExpect(status().isOk());
+            mockMvc.perform(listCredentials(mark, "1", "10"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(2))
+                    .andExpect(jsonPath("$.data.list[?(@.credCode == '" + c + "')]").isEmpty());
+        } finally {
+            jdbc.update("DELETE FROM conn_credential WHERE cred_code LIKE ?", mark + "%");
+        }
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder listCredentials(
+            String keyword, String page, String pageSize) {
+        return get("/api/v1/connector-credentials").header("X-User-Id", 1)
+                .param("keyword", keyword).param("page", page).param("pageSize", pageSize);
+    }
+
+    private void createCredential(String code, String name) throws Exception {
+        mockMvc.perform(post("/api/v1/connector-credentials").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"credCode\":\"%s\",\"credName\":\"%s\",\"authType\":\"BEARER\",\"secret\":\"s3cr3t-list\"}"
+                                .formatted(code, name)))
+                .andExpect(status().isOk());
+    }
+
+    private long credentialId(String code) {
+        return jdbc.queryForObject("SELECT id FROM conn_credential WHERE cred_code = ?", Long.class, code);
     }
 }

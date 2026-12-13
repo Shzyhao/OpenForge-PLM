@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
+import com.openforge.common.sql.LikeEscape;
 import com.openforge.knowledge.dto.PageResponse;
 import com.openforge.knowledge.dto.SearchHit;
 import com.openforge.knowledge.entity.KnowledgeFeedback;
@@ -111,8 +112,10 @@ public class KnowledgeService {
         LambdaQueryWrapper<KnowledgeItem> wrapper = new LambdaQueryWrapper<KnowledgeItem>()
                 .orderByDesc(KnowledgeItem::getId);
         if (keyword != null && !keyword.isBlank()) {
-            wrapper.like(KnowledgeItem::getTitle, keyword.trim())
-                    .or().like(KnowledgeItem::getContent, keyword.trim());
+            // 通配符按字面匹配（LikeEscape）：不转义时「_」「%」被当作通配符，搜索结果偏宽甚至命中整表。
+            // 两个 LIKE 成组，写法与连接器的凭据 / 供应商列表一致（不成组时框架也会给整段加括号，软删行不会漏出）
+            String kw = LikeEscape.escape(keyword.trim());
+            wrapper.and(w -> w.like(KnowledgeItem::getTitle, kw).or().like(KnowledgeItem::getContent, kw));
         }
         Page<KnowledgeItem> result = itemMapper.selectPage(Page.of(page, Math.min(pageSize, 100)), wrapper);
         return new PageResponse<>(result.getRecords(), result.getTotal(), result.getCurrent(), result.getSize());

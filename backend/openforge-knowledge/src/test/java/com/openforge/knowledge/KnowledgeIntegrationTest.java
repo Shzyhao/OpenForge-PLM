@@ -1,15 +1,18 @@
 package com.openforge.knowledge;
 
 import com.openforge.common.api.BizException;
+import com.openforge.knowledge.dto.PageResponse;
 import com.openforge.knowledge.dto.SearchHit;
 import com.openforge.knowledge.entity.KnowledgeItem;
 import com.openforge.knowledge.service.EmbeddingClient;
 import com.openforge.knowledge.service.KnowledgeService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,6 +83,58 @@ class KnowledgeIntegrationTest {
         double ac = dot(a, c);
         assertThat(ab).isGreaterThan(0.5);
         assertThat(ab).isGreaterThan(ac);
+    }
+
+    @Test
+    @DisplayName("列表关键字搜索：LIKE 通配符按字面匹配——「_」不是「任意一个字符」、「%」不是「任意串」")
+    void listKeywordTreatsWildcardsLiterally() {
+        // 跨测试类共享 H2：标题带唯一标记，带标记的关键字只可能命中本用例建的条目（收尾在 @AfterEach 里清掉）
+        String mark = "kw" + Long.toHexString(System.nanoTime());
+        KnowledgeItem underscore = createForWildcardTest(mark + "a_x 标准一", "通配符转义用例");
+        createForWildcardTest(mark + "ab_y 标准二", "通配符转义用例");
+        createForWildcardTest(mark + "c 标准三", "通配符转义用例");
+        // 内容列也要钉：这两条的标题不含「b_」，只有内容含；第二条的内容是「bc」，给不转义的「任意一个字符」当对照
+        KnowledgeItem inContent = createForWildcardTest(mark + "d 标准四", "内容 " + mark + "b_1");
+        createForWildcardTest(mark + "e 标准五", "内容 " + mark + "bc_2");
+        KnowledgeItem withBackslash = createForWildcardTest(mark + "f\\g 标准六", "通配符转义用例");
+
+        // 普通关键字照常模糊匹配
+        assertThat(knowledgeService.page(1, 100, mark).total()).isEqualTo(6);
+        // 标题列：「…a_」按字面匹配，只命中标题里真有这段文字的那条。不转义时「_」等于任意一个字符，第二条也中
+        PageResponse<KnowledgeItem> hit = knowledgeService.page(1, 100, mark + "a_");
+        assertThat(hit.total()).isEqualTo(1);
+        assertThat(hit.list()).extracting(KnowledgeItem::getId).containsExactly(underscore.getId());
+        // 内容列同理：不转义时「b」加任意一个字符，把内容为「bc_2」的那条也搜出来
+        PageResponse<KnowledgeItem> byContent = knowledgeService.page(1, 100, mark + "b_");
+        assertThat(byContent.total()).isEqualTo(1);
+        assertThat(byContent.list()).extracting(KnowledgeItem::getId).containsExactly(inContent.getId());
+        // 「%」按字面匹配：没有标题或内容含百分号 → 0 条。不转义时命中本用例的全部条目
+        assertThat(knowledgeService.page(1, 100, mark + "%").total()).isZero();
+        // 反斜杠本身也转义。反例：「a\b」按字面匹配，没有标题含「a\」→ 0 条；不转义反斜杠时「\b」就是字面 b，
+        // 命中标题为「ab_y」的那条（关键字得让反斜杠后面跟普通字符——跟「_」的话，_ 自己会被补一个反斜杠，钉不住）
+        assertThat(knowledgeService.page(1, 100, mark + "a\\b").total()).isZero();
+        // 正例：标题里真有反斜杠的那条，按「f\g」搜得到
+        PageResponse<KnowledgeItem> backslash = knowledgeService.page(1, 100, mark + "f\\g");
+        assertThat(backslash.total()).isEqualTo(1);
+        assertThat(backslash.list()).extracting(KnowledgeItem::getId).containsExactly(withBackslash.getId());
+    }
+
+    /** 本用例建的条目。测试 H2 跨类共享，收尾软删 + 彻底删除——只软删的话会在回收站里逐轮累积。 */
+    private final List<Long> wildcardTestItems = new ArrayList<>();
+
+    @AfterEach
+    void purgeWildcardTestItems() {
+        for (Long id : wildcardTestItems) {
+            knowledgeService.deleteItem(id);
+            knowledgeService.purgeItem(id);
+        }
+        wildcardTestItems.clear();
+    }
+
+    private KnowledgeItem createForWildcardTest(String title, String content) {
+        KnowledgeItem item = knowledgeService.create(title, content, null, null, null, 1L);
+        wildcardTestItems.add(item.getId());
+        return item;
     }
 
     private double dot(float[] a, float[] b) {
