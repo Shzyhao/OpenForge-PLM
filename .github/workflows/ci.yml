@@ -173,9 +173,12 @@ jobs:
       #         + 回收站七域 / 凭据库与 AI 模型（待发版：回收行经 API 七域各造一条并软删——变更单创建即审批
       #           在途、须先驳回并打开详情触发终态回流才可删；凭据值不回显，「留空不覆盖 / 填写则覆盖」
       #           经引用它的探针连接器试运行、看回显服务收到的出站请求头钉住）
+      # --fail-on-flaky-tests：重试才过即判红。retries 兜住的只该是偶发抖动——「全新库上首跑必红」这类缺陷
+      #   此前被记成一句 1 flaky、job 照绿，靠人读汇总行才发现（v1.50.0 批的骨架16）；判红后下面的产物上传
+      #   步骤随之触发——首跑失败的 trace 与页面快照其实一直留在 test-results 里，绿的轮次只是没上传
       - name: Contract e2e (18 骨架路径：登录/物料取号/ECR 审批/回收站/通知/委托/文档/连接器模板流/BOM/低代码建模/编排画布×3/流程设计器/系统管理×2/回收站七域/凭据库与AI模型)
         working-directory: frontend
-        run: npx playwright test
+        run: npx playwright test --fail-on-flaky-tests
       - name: Upload e2e artifacts (截图/trace/报告)
         if: failure()
         uses: actions/upload-artifact@v4
