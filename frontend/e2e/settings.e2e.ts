@@ -1,13 +1,14 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { expect, test, type Page, type Request } from '@playwright/test'
-import { apiData, authHeaders, formItem, login, okData, optionTexts, pageToRow, pickOption, runSuffix } from './helpers'
+import { expect, test, type Locator, type Page, type Request, type Response, type Route } from '@playwright/test'
+import { apiData, authHeaders, formItem, login, okData, optionTexts, pickOption, runSuffix } from './helpers'
 
 /**
  * 凭据库 / AI 模型 e2e（#144 模式复制）：骨架8 只走了连接器主线，集成页的这两个 Tab——密文落库的两种形态——
  * 没有自动化覆盖。钉的是「写后不可读」这条契约在页面上确实成立：
  * - 凭据：新建 → 列表 / 接口都不回显凭据值；编辑时留空=不覆盖、填写则覆盖；附加信息可清空；删除。
  * - AI 模型：新建 → 测试连通 → 停用 / 启用 → 删除；保存的 key 加密落库、用时原样带出。
+ * 两个列表都是服务端分页 + 关键字搜索（此前固定只取前 100 / 50 条），骨架19 钉分页、搜索与配置面板的远程搜索。
  *
  * 凭据值不回显，单看页面验不了「没被覆盖 / 已被覆盖」——用例经接口建一条引用该凭据的 HTTP 草稿连接器并试运行，
  * 看回显服务收到的出站请求头（凭据的值只在「用」的时候看得见）。
@@ -15,6 +16,10 @@ import { apiData, authHeaders, formItem, login, okData, optionTexts, pageToRow, 
  */
 
 interface Seen { method?: string | undefined; url: string; headers: http.IncomingHttpHeaders }
+interface Cred { id: number; credCode: string; credName: string }
+interface CredPage { list: Cred[]; total: number }
+
+const CRED_LIST = '/api/v1/connector-credentials'
 
 async function startEcho(): Promise<{ port: number; seen: Seen[]; close: () => Promise<void> }> {
   const seen: Seen[] = []
@@ -39,6 +44,28 @@ const confirmBox = (page: Page, text: string) =>
   page.locator('.ant-popconfirm:visible').filter({ hasText: text })
 
 const EDIT_CRED = 'button[title="编辑凭据（secret 留空=不覆盖）"]'
+
+/** 当前激活的列表 Tab 面板（切走的面板仍挂载，页面级选择器会同时命中各 Tab 的表）。 */
+const activePane = (page: Page) => page.locator('.ant-tabs-tabpane-active')
+
+/**
+ * 在列表 Tab 的搜索框里搜一个关键字，等服务端带着这个关键字的列表响应落定（搜索是服务端过滤的，
+ * 不等这次响应，后面的断言可能落在上一次列表上）。
+ */
+async function searchList(page: Page, keyword: string, listPath: string): Promise<Response> {
+  const searched = page.waitForResponse((r) => r.request().method() === 'GET'
+    && r.url().includes(`${listPath}?`) && new URL(r.url()).searchParams.get('keyword') === keyword)
+  const input = activePane(page).getByPlaceholder('按 Code / 名称搜索')
+  await input.fill(keyword)
+  await input.press('Enter')
+  const resp = await searched
+  expect(resp.status(), `搜索「${keyword}」应成功`).toBe(200)
+  return resp
+}
+
+/** 表格数据行的第一列文字（antd 在 tbody 顶部有一行量尺寸用的空行，只取带 ant-table-row 的数据行）。 */
+const firstColumn = (pane: Locator) =>
+  pane.locator('tbody tr.ant-table-row td:first-child').allTextContents().then((ts) => ts.map((t) => t.trim()))
 
 test('骨架18：凭据库——新建（密文落库、不回显）→ 编辑留空不覆盖 / 填写则覆盖 → 清空附加信息 → 删除；AI 模型——新建 → 测试连通 → 停用 / 启用 → 删除', async ({ page }) => {
   test.setTimeout(180_000)
@@ -123,9 +150,12 @@ test('骨架18：凭据库——新建（密文落库、不回显）→ 编辑�
       { credCode, credName, authType: 'API_KEY_HEADER', secret, extra })
     credId = (await okData(created, '新建凭据')).id
     await expect(createModal).toBeHidden()
-    await credListReloaded
     await expect(page.getByText('凭据已创建（密文落库，不回显）')).toBeVisible()
-    const credRow = await pageToRow(page, credCode)
+    await credListReloaded
+    // 搜索是服务端过滤的：按完整编码搜只命中这一条——列表改服务端分页后，新行靠搜索框定位
+    await searchList(page, credCode, CRED_LIST)
+    await expect(activePane(page).getByText('共 1 条')).toBeVisible()
+    const credRow = activePane(page).locator('tbody tr.ant-table-row', { hasText: credCode }).first()
     await expect(credRow).toBeVisible()
     await expect(credRow).toContainText('API_KEY_HEADER')
     await expect(credRow).toContainText('X-E2E-Key')
@@ -250,9 +280,12 @@ test('骨架18：凭据库——新建（密文落库、不回显）→ 编辑�
     })
     provId = (await okData(provCreated, '新建 AI 供应商')).id
     await expect(provModal).toBeHidden()
-    await provListReloaded
     await expect(page.getByText('AI 供应商已创建（key 密文落库）')).toBeVisible()
-    const provRow = await pageToRow(page, provCode)
+    await provListReloaded
+    // 同上：按完整编码搜只命中这一条
+    await searchList(page, provCode, '/api/v1/ai-providers')
+    await expect(activePane(page).getByText('共 1 条')).toBeVisible()
+    const provRow = activePane(page).locator('tbody tr.ant-table-row', { hasText: provCode }).first()
     await expect(provRow).toBeVisible()
     await expect(provRow.locator('.ant-tag', { hasText: /^启用$/ })).toBeVisible()
     await expect(page.locator('body')).not.toContainText(apiKey)
@@ -306,5 +339,106 @@ test('骨架18：凭据库——新建（密文落库、不回显）→ 编辑�
       if (id) await page.request.delete(`${path}/${id}`, { headers, timeout: 5000 }).catch(() => null)
     }
     await echo.close()   // 不关会让 worker 进程挂住
+  }
+})
+
+test('骨架19：凭据库列表服务端分页——超过一页时总数与接口一致、能翻到第 2 页；搜索由服务端过滤（编码 / 名称）；连接器配置面板的凭据下拉按关键字远程搜索', async ({ page }) => {
+  test.setTimeout(180_000)
+  const sfx = runSuffix()
+  const prefix = `e2e_pg_${sfx}_`
+  const count = 12      // 列表每页 10 条：建 12 条才翻得动第二页（CI 每轮全新库，不依赖既有数据）
+  await login(page)
+  const headers = await authHeaders(page)
+  const apiList = async (query: string) => apiData(page, 'GET', `${CRED_LIST}?${query}`, '凭据列表', headers) as Promise<CredPage>
+  const created: number[] = []
+
+  // 开头兜底：清掉历史失败轮次留下的同前缀凭据（用例超时被中断时 finally 的清理发不出去）
+  for (const c of (await apiList('page=1&pageSize=200')).list.filter((x) => x.credCode.startsWith('e2e_pg_'))) {
+    await page.request.delete(`${CRED_LIST}/${c.id}`, { headers, timeout: 5000 }).catch(() => null)
+  }
+
+  try {
+    for (let i = 0; i < count; i++) {
+      const c = await apiData(page, 'POST', CRED_LIST, `建分页凭据 ${i}`, headers, {
+        credCode: `${prefix}${String(i).padStart(2, '0')}`,
+        credName: i === 0 ? `E2E分页独名${sfx}` : `E2E分页${sfx}-${i}`,
+        authType: 'BEARER', secret: `s3cr3t-pg-${i}`,
+      }) as Cred
+      created.push(c.id)
+    }
+    const first = await apiList('page=1&pageSize=10')
+    const second = await apiList('page=2&pageSize=10')
+    expect(first.total, '接口总数应不少于本轮建的条数').toBeGreaterThanOrEqual(count)
+    const codesOf = (r: CredPage) => r.list.map((c) => c.credCode)
+
+    await page.goto('/integration')
+    await page.getByRole('tab', { name: '凭据库' }).click()
+    const pane = activePane(page)
+    // 总数来自接口——此前固定只取前 100 条再做客户端分页，表格底部显示的只是取回来的条数
+    await expect(pane.getByText(`共 ${first.total} 条`)).toBeVisible()
+    await expect.poll(() => firstColumn(pane)).toEqual(codesOf(first))
+
+    // 翻到第 2 页：行换成接口第 2 页的内容
+    const page2 = page.waitForResponse((r) => r.request().method() === 'GET'
+      && r.url().includes(`${CRED_LIST}?`) && new URL(r.url()).searchParams.get('page') === '2')
+    await pane.locator('.ant-pagination-item-2').click()
+    expect((await page2).status(), '第 2 页应可取').toBe(200)
+    await expect.poll(() => firstColumn(pane)).toEqual(codesOf(second))
+
+    // 搜索由服务端过滤：按编码片段搜命中两条（_10 与 _11），id 倒序
+    await searchList(page, `${prefix}1`, CRED_LIST)
+    await expect(pane.getByText('共 2 条')).toBeVisible()
+    await expect.poll(() => firstColumn(pane)).toEqual([`${prefix}11`, `${prefix}10`])
+
+    // 按名称搜：这段文字只在一个名称上
+    await searchList(page, `E2E分页独名${sfx}`, CRED_LIST)
+    await expect(pane.getByText('共 1 条')).toBeVisible()
+    await expect.poll(() => firstColumn(pane)).toEqual([`${prefix}00`])
+
+    // 连接器配置面板的凭据下拉：输入即按关键字查列表接口（凭据库分页后，下拉不能再只拿页面的前 N 条）
+    await page.getByRole('tab', { name: '连接器' }).click()
+    await page.getByRole('button', { name: '新建连接器' }).click()
+    const drawer = page.locator('.ant-drawer-content')
+    await expect(drawer).toBeVisible()
+    const credSelect = formItem(drawer, '认证凭据（可选）').locator('.ant-select')
+    // 点选择器本体而不是输入框：已选中时，选中的文字盖在输入框上，点输入框会被它拦下
+    const openPicker = () => credSelect.locator('.ant-select-selector').click()
+
+    // 键入后立刻回车：搜索在途期间不给可选项。rc-select 在搜索词变化时把首项设为激活项——在途期间还摆着
+    // 旧选项（未过滤的首页）的话，这一下回车选中的就是列表里最新的那条。把这次搜索的响应扣住 1.5 秒，
+    // 回车一定落在「在途」里（不扣的话本机几十毫秒就落地，钉不到）；故意用搜不到的关键字
+    const missKeyword = `${prefix}07zz`
+    const isMissSearch = (url: URL) => url.pathname === CRED_LIST && url.searchParams.get('keyword') === missKeyword
+    const hold = async (route: Route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue() }
+    await page.route(isMissSearch, hold)
+    await openPicker()
+    await credSelect.locator('input').fill(missKeyword)
+    await credSelect.locator('input').press('Enter')
+    await expect(credSelect.locator('.ant-select-selection-item')).toHaveCount(0)
+    await page.unroute(isMissSearch, hold)
+
+    await openPicker()
+    const pickerSearched = page.waitForResponse((r) => r.request().method() === 'GET'
+      && r.url().includes(`${CRED_LIST}?`) && new URL(r.url()).searchParams.get('keyword') === `${prefix}07`)
+    await credSelect.locator('input').fill(`${prefix}07`)
+    const pickerJson = await (await pickerSearched).json()
+    expect((pickerJson.data.list as Cred[]).map((c) => c.credCode), '下拉的搜索走列表接口、由服务端过滤')
+      .toEqual([`${prefix}07`])
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option', { hasText: `${prefix}07` }).click()
+    await expect(credSelect.locator('.ant-select-selection-item'))
+      .toHaveAttribute('title', `E2E分页${sfx}-7（${prefix}07）`)
+
+    // 选中之后换个关键字再搜：新结果里没有已选的那条，选中项的标签要留着（不退化成裸编码）
+    await openPicker()
+    const nextSearched = page.waitForResponse((r) => r.request().method() === 'GET'
+      && r.url().includes(`${CRED_LIST}?`) && new URL(r.url()).searchParams.get('keyword') === `${prefix}08`)
+    await credSelect.locator('input').fill(`${prefix}08`)
+    await nextSearched
+    await expect(credSelect.locator('.ant-select-selection-item'))
+      .toHaveAttribute('title', `E2E分页${sfx}-7（${prefix}07）`)
+  } finally {
+    for (const id of created) {
+      await page.request.delete(`${CRED_LIST}/${id}`, { headers, timeout: 5000 }).catch(() => null)
+    }
   }
 })
