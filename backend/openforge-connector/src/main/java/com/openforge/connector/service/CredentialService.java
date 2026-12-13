@@ -95,9 +95,19 @@ public class CredentialService {
         return CredentialResponse.from(credential);
     }
 
-    public PageResponse<CredentialResponse> page(long page, long pageSize) {
+    /** 列表（id 倒序）。keyword 非空时按编码 / 名称模糊匹配，关键字里的 LIKE 通配符按字面匹配（见 LikeEscape）。
+     *  两个 LIKE 成组，让「编码或名称」这一组条件与同级的 AND 条件（逻辑删除 / 租户）不相互干扰——
+     *  不依赖框架对 where 片段的自动加括号（实测不成组时软删行也不会漏出，框架确实会加括号；
+     *  成组只是把这层保证写在明处）。 */
+    public PageResponse<CredentialResponse> page(long page, long pageSize, String keyword) {
+        LambdaQueryWrapper<ConnCredential> wrapper = new LambdaQueryWrapper<ConnCredential>()
+                .orderByDesc(ConnCredential::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = LikeEscape.escape(keyword.trim());
+            wrapper.and(w -> w.like(ConnCredential::getCredCode, kw).or().like(ConnCredential::getCredName, kw));
+        }
         Page<ConnCredential> result = credentialMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
-                new LambdaQueryWrapper<ConnCredential>().orderByDesc(ConnCredential::getId));
+                wrapper);
         return PageResponse.from(result, CredentialResponse::from);
     }
 

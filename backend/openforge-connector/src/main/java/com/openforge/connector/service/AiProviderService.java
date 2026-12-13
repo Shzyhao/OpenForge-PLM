@@ -106,11 +106,17 @@ public class AiProviderService {
         return AiProviderResponse.from(provider);
     }
 
-    public PageResponse<AiProviderResponse> page(long page, long pageSize) {
-        Page<AiProvider> result = providerMapper.selectPage(new Page<>(page, Math.min(Math.max(pageSize, 1), 200)),
-                new LambdaQueryWrapper<AiProvider>()
-                        .orderByAsc(AiProvider::getPriority)
-                        .orderByAsc(AiProvider::getId));
+    /** 列表（降级链顺序）。keyword 非空时按编码 / 名称模糊匹配，通配符按字面匹配；两个 LIKE 成组（理由同凭据列表）。 */
+    public PageResponse<AiProviderResponse> page(long page, long pageSize, String keyword) {
+        LambdaQueryWrapper<AiProvider> wrapper = new LambdaQueryWrapper<AiProvider>()
+                .orderByAsc(AiProvider::getPriority)
+                .orderByAsc(AiProvider::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = LikeEscape.escape(keyword.trim());
+            wrapper.and(w -> w.like(AiProvider::getProviderCode, kw).or().like(AiProvider::getProviderName, kw));
+        }
+        Page<AiProvider> result = providerMapper.selectPage(
+                new Page<>(page, Math.min(Math.max(pageSize, 1), 200)), wrapper);
         return PageResponse.from(result, AiProviderResponse::from);
     }
 

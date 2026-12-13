@@ -48,13 +48,15 @@ public class ConnCredentialController {
         return ApiResponse.ok(credentialService.create(request, currentUserId(http)));
     }
 
-    /** 凭据列表读门控（2026-11-29 五域审查）：与连接器列表同用 conn:view；响应不含密钥明文。 */
+    /** 凭据列表读门控（2026-11-29 五域审查）：与连接器列表同用 conn:view；响应不含密钥明文。
+     *  服务端分页 + keyword（编码 / 名称模糊匹配）——页面原先固定只取前 100 条，超出的凭据在界面上够不着。 */
     @GetMapping
     @RequirePermission("conn:view")
     public ApiResponse<PageResponse<CredentialResponse>> page(
             @RequestParam(defaultValue = "1") long page,
-            @RequestParam(defaultValue = "20") long pageSize) {
-        return ApiResponse.ok(credentialService.page(page, pageSize));
+            @RequestParam(defaultValue = "20") long pageSize,
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(credentialService.page(page, pageSize, keyword));
     }
 
     @PutMapping("/{id}")
