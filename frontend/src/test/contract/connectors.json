@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"list": [{"id": 819, "connCode": "contract_sample", "connName": "契约样本连接器", "connType": "HTTP_REST", "status": "DRAFT", "currentVersion": 0, "description": "契约形状快照样本（scripts/contract-snapshot.sh 自播种；勿删、勿发布）", "triggerType": "CRON", "updatedAt": "2026-12-19T18:14:33.996257"}], "total": 1, "page": 1, "pageSize": 200}}
