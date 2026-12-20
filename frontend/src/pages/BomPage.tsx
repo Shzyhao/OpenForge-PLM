@@ -253,11 +253,13 @@ export default function BomPage() {
   const [lines, setLines] = useState<BomLineView[]>([])
   const [loading, setLoading] = useState(false)
   const [tree, setTree] = useState<AntTreeNode[]>([])
-  // 树数据变化即全展开（等价于「每次都是首次挂载的 defaultExpandAll」）；两次数据变化之间用户可手动收起
+  // 树数据变化即全展开（等价于「每次都是首次挂载的 defaultExpandAll」）；两次数据变化之间用户可手动收起。
+  // 展开键与树数据同批落（此前放在副作用里补设：每次数据变化都多一轮整页重渲染，还多一跳异步）
   const [expandedKeys, setExpandedKeys] = useState<Key[]>([])
-  useEffect(() => {
-    setExpandedKeys(parentKeys(tree))
-  }, [tree])
+  const applyTree = useCallback((nodes: AntTreeNode[]) => {
+    setTree(nodes)
+    setExpandedKeys(parentKeys(nodes))
+  }, [])
 
   const [addLineOpen, setAddLineOpen] = useState(false)
   const creatingRef = useRef(false)   // 防双击（审查 P2）
@@ -272,11 +274,11 @@ export default function BomPage() {
   const refreshAfterChange = useCallback(async (id: number) => {
     const [lineRows, treeNodes] = await Promise.allSettled([fetchBomLines(id), fetchTree(id)])
     if (lineRows.status === 'fulfilled') setLines(lineRows.value)
-    if (treeNodes.status === 'fulfilled') setTree(treeNodes.value)
+    if (treeNodes.status === 'fulfilled') applyTree(treeNodes.value)
     if (lineRows.status === 'rejected' || treeNodes.status === 'rejected') {
       message.warning('部分数据加载失败，请点击查询刷新')
     }
-  }, [])
+  }, [applyTree])
 
   const query = async () => {
     if (!bomId) return
@@ -290,7 +292,7 @@ export default function BomPage() {
       ])
       setBom(header.status === 'fulfilled' ? header.value : null)
       setLines(lineRows.status === 'fulfilled' ? lineRows.value : [])
-      setTree(treeNodes.status === 'fulfilled' ? treeNodes.value : [])
+      applyTree(treeNodes.status === 'fulfilled' ? treeNodes.value : [])
       const failed = [header, lineRows, treeNodes].filter(r => r.status === 'rejected') as PromiseRejectedResult[]
       if (failed.length > 0) {
         message.warning(`部分数据加载失败：${failed[0].reason instanceof Error ? failed[0].reason.message : '请稍后重试'}`)
