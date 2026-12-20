@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Button, Card, Descriptions, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space,
+  Alert, Button, Card, Descriptions, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space,
   Table, Tabs, Tag, theme, Typography, message,
 } from 'antd'
 import {
@@ -104,6 +104,16 @@ export default function IntegrationPage() {
     // 无模板的类型（JDBC/CHAIN）回落空 spec——面板按默认值起表单，不残留上一类型的模板值
     setDraft((d) => ({ ...d, spec: preset ? { ...preset.spec } : {} }))
   }
+  /**
+   * 当前 spec 声明的模板变量（{{var}}）及其说明：说明取自该类型的模板（presets.variables），只展示 spec 的
+   * parameterSchema 里确实声明的——直连 API 建的同类连接器没有这些变量，不提示。
+   */
+  const templateVars = useMemo(() => {
+    const declared = new Set(Object.keys(
+      (draft.spec.parameterSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}))
+    const preset = presets.find((x) => x.connType === draft.connType)
+    return (preset?.variables ?? []).filter((v) => declared.has(v.name))
+  }, [draft.spec, draft.connType, presets])
   const [newType, setNewType] = useState<ConnType>('HTTP_REST')
   const [triggerParamsText, setTriggerParamsText] = useState('{}')
   const [saving, setSaving] = useState(false)
@@ -1053,6 +1063,11 @@ export default function IntegrationPage() {
             </Form.Item>
           </Space>
         </Form>
+        {templateVars.length > 0 && (
+          <Alert type="info" showIcon style={{ marginTop: 12 }}
+            message={'模板变量：触发时由触发入参替换（事件载荷 / 定时参数），写法 {{变量名}}'}
+            description={templateVars.map((v) => `{{${v.name}}} ${v.description}`).join('；')} />
+        )}
         <div style={{ marginTop: 20 }}>
           <ConnectorConfigPanel
             ref={panelRef} connType={draft.connType}
