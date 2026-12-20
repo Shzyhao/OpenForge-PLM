@@ -129,6 +129,7 @@ public class KnowledgeController {
     @Data
     public static class CreateItemRequest {
         @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)   // 按列宽校验（knowledge_item.title VARCHAR(255)）：此前超长标题要到落库才被拒
         private String title;
         @NotBlank
         private String content;
