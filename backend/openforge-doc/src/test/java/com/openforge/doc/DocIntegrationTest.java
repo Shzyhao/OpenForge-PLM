@@ -167,19 +167,26 @@ class DocIntegrationTest {
     }
 
     @Test
-    @DisplayName("列表标题关键字按字面匹配：% 与 _ 不是通配符")
+    @DisplayName("列表标题关键字按字面匹配：%、_ 与反斜杠都不是通配符 / 转义符")
     void pageKeywordTreatsWildcardsLiterally() {
         String mark = "kw" + Long.toHexString(System.nanoTime());
         DocInfo first = docService.create(mark + "a_x甲", "SPEC", 1L);
         DocInfo second = docService.create(mark + "ab_y乙", "SPEC", 1L);
+        DocInfo third = docService.create(mark + "a\\b丙", "SPEC", 1L);
         try {
-            assertThat(docService.page(1, 50, mark, null).total()).isEqualTo(2);
-            // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+            assertThat(docService.page(1, 50, mark, null).total()).isEqualTo(3);
+            // 不转义时 a_ 里的下划线匹配任意单字符，另两条也命中（3）
             assertThat(docService.page(1, 50, mark + "a_", null).total()).isEqualTo(1);
-            // 不转义时 % 匹配任意串（2）
+            // 不转义时 % 匹配任意串（3）
             assertThat(docService.page(1, 50, mark + "%", null).total()).isZero();
+            // 反斜杠按字面匹配（转义符自身也各加一层）：不转义时 a\b 里的 \b 被当成 b，命中的是 ab_y 那条；
+            // 多转义一层（a\\b）则一条都搜不到
+            assertThat(docService.page(1, 50, mark + "a\\b", null).list())
+                    .extracting(DocInfo::getTitle).containsExactly(mark + "a\\b丙");
+            // 关键字以反斜杠结尾：不转义时 \ 吃掉框架补在尾部的 %，一条都搜不到
+            assertThat(docService.page(1, 50, mark + "a\\", null).total()).isEqualTo(1);
         } finally {
-            jdbc.update("DELETE FROM doc_info WHERE id IN (?, ?)", first.getId(), second.getId());
+            jdbc.update("DELETE FROM doc_info WHERE id IN (?, ?, ?)", first.getId(), second.getId(), third.getId());
         }
     }
 }
