@@ -27,6 +27,12 @@ public class OpenForgeSecurityAutoConfiguration {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+    public PrincipalQueryClient principalQueryClient(OpenForgeSecurityProperties properties) {
+        return new PrincipalQueryClient(properties);
+    }
+
+    @Bean
     public WebMvcConfigurer openForgePermissionInterceptorRegistrar(PermissionQueryClient client) {
         return new WebMvcConfigurer() {
             @Override

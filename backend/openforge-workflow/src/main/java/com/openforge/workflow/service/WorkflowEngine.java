@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openforge.common.api.BizException;
 import com.openforge.common.api.ErrorCode;
 import com.openforge.security.PermissionQueryClient;
+import com.openforge.security.PrincipalQueryClient;
+import com.openforge.security.PrincipalResolution;
 import com.openforge.common.spel.ExpressionEvaluator;
 import com.openforge.workflow.engine.ProcessDefinition;
 import com.openforge.workflow.entity.WorkflowDef;
@@ -21,7 +23,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +45,7 @@ public class WorkflowEngine {
     private final WorkflowTaskMapper taskMapper;
     private final ExpressionEvaluator evaluator;
     private final PermissionQueryClient permissionQueryClient;
+    private final PrincipalQueryClient principalQueryClient;
     private final ObjectMapper objectMapper;
     private final com.openforge.common.event.EventPublisher eventPublisher;
     private final DelegateService delegateService;
@@ -51,10 +57,15 @@ public class WorkflowEngine {
 
     // ===== 定义 =====
 
-    @Transactional
+    /**
+     * 部署即新版本。不包事务：审批人校验要查 auth（HTTP），事务内不发回环——事务一进方法就占着连接，
+     * mono 形态下内部请求再要一个，连接池吃紧时会互相等；而落库只有一条 insert，取最大版本那一步
+     * 本来也没有加锁保护。校验与落库之间没有别的写入，被拒不落库。
+     */
     public WorkflowDef deploy(String defKey, String name, String definitionJson, Long operatorId) {
         ProcessDefinition definition = parse(definitionJson);
         definition.validate();
+        validateApprovers(definition);
         Integer maxVersion = defMapper.selectList(new LambdaQueryWrapper<WorkflowDef>()
                         .eq(WorkflowDef::getDefKey, defKey)
                         .orderByDesc(WorkflowDef::getVersion).last("LIMIT 1"))
@@ -69,6 +80,109 @@ public class WorkflowEngine {
         def.setCreatedBy(operatorId);
         defMapper.insert(def);
         return def;
+    }
+
+    /** 审批节点上的一处审批人引用：校验时要带着节点回去报错。 */
+    private record RoleRef(ProcessDefinition.NodeDef node, String code) {
+    }
+
+    private record UserRef(ProcessDefinition.NodeDef node, long userId) {
+    }
+
+    /**
+     * 部署前校验审批人引用。设计器里用户 id 与角色编码都是手填的，此前写错照样部署成功，要到实例
+     * 走进该节点才暴露：角色任务落进没人可认领的候选组，用户任务落到不存在 / 已停用的账号上，实例挂死在节点。
+     * 口径与运行期一致——角色任务靠「用户的角色编码里含这个编码」才可认领（停用的角色编码不再下发），
+     * 用户任务按 assignee_id 命中（账号或租户停用后登不进来）。
+     * 逐节点收集，一次报全，免得改一处部署一次才发现下一处。
+     */
+    private void validateApprovers(ProcessDefinition definition) {
+        // 问题按「节点 + 问题」去重（同一节点里重复填的同一个 id 只报一次），不同节点各报各的——同名节点也不合并
+        Map<String, String> problems = new LinkedHashMap<>();
+        Map<String, List<RoleRef>> roleRefs = new LinkedHashMap<>();
+        Map<Long, List<UserRef>> userRefs = new LinkedHashMap<>();
+        for (ProcessDefinition.NodeDef node : definition.nodes()) {
+            if (!"APPROVAL".equals(node.type()) || node.assignee() == null) {
+                continue; // 缺审批人、USERS 人数不足已由 validate() 报出
+            }
+            ProcessDefinition.AssigneeDef assignee = node.assignee();
+            switch (assignee.type() == null ? "" : assignee.type()) {
+                case "ROLE" -> {
+                    // 运行期原样落 candidate_role：空编码没有哪个用户能认领
+                    if (assignee.value() == null || assignee.value().isBlank()) {
+                        report(problems, node, "角色编码不能为空");
+                    } else {
+                        roleRefs.computeIfAbsent(assignee.value(), k -> new ArrayList<>()).add(new RoleRef(node, assignee.value()));
+                    }
+                }
+                case "USER", "USERS" -> {
+                    // 运行期是 Long.valueOf 原值：带空格或非数字要到启动实例时才炸（NumberFormatException → 500）
+                    List<String> values = "USER".equals(assignee.type())
+                            ? Collections.singletonList(assignee.value()) : assignee.values();
+                    for (String value : values) {
+                        if (value == null || value.isBlank()) {
+                            report(problems, node, "用户 id 不能为空");
+                            continue;
+                        }
+                        Long userId = parseUserId(value);
+                        if (userId == null) {
+                            report(problems, node, "用户 id 须为数字: \"" + value + "\"");
+                        } else {
+                            userRefs.computeIfAbsent(userId, k -> new ArrayList<>()).add(new UserRef(node, userId));
+                        }
+                    }
+                }
+                default -> report(problems, node, "未知审批人类型: " + assignee.type());
+            }
+        }
+        if (!roleRefs.isEmpty() || !userRefs.isEmpty()) {
+            PrincipalResolution resolved = principalQueryClient.resolve(roleRefs.keySet(), userRefs.keySet());
+            Map<String, Boolean> enabledByRole = new HashMap<>();
+            Map<Long, PrincipalResolution.ResolvedUser> userById = new HashMap<>();
+            if (resolved != null && resolved.roles() != null) {
+                resolved.roles().forEach(r -> enabledByRole.put(r.roleCode(), r.enabled()));
+            }
+            if (resolved != null && resolved.users() != null) {
+                resolved.users().forEach(u -> userById.put(u.userId(), u));
+            }
+            roleRefs.forEach((code, refs) -> {
+                // 没解析到即不存在；解析到但已停用的角色同样没人能认领
+                if (!enabledByRole.containsKey(code)) {
+                    refs.forEach(r -> report(problems, r.node(), "角色不存在: " + code));
+                } else if (!Boolean.TRUE.equals(enabledByRole.get(code))) {
+                    refs.forEach(r -> report(problems, r.node(), "角色已停用: " + code));
+                }
+            });
+            userRefs.forEach((userId, refs) -> {
+                PrincipalResolution.ResolvedUser user = userById.get(userId);
+                if (user == null) {
+                    refs.forEach(r -> report(problems, r.node(), "用户不存在: " + userId));
+                } else if (!user.active()) {
+                    boolean tenantDisabled = Integer.valueOf(ErrorCode.TENANT_DISABLED.getCode()).equals(user.disabledCode());
+                    refs.forEach(r -> report(problems, r.node(),
+                            (tenantDisabled ? "所属租户已停用: 用户 " : "账号已停用: 用户 ") + userId));
+                }
+            });
+        }
+        if (!problems.isEmpty()) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "审批人校验未通过：" + String.join("；", problems.values()));
+        }
+    }
+
+    private void report(Map<String, String> problems, ProcessDefinition.NodeDef node, String problem) {
+        problems.putIfAbsent(node.id() + "\u0000" + problem, describe(node) + problem);
+    }
+
+    private String describe(ProcessDefinition.NodeDef node) {
+        return "节点「" + (node.name() == null || node.name().isBlank() ? node.id() : node.name()) + "」";
+    }
+
+    private Long parseUserId(String value) {
+        try {
+            return Long.valueOf(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public WorkflowDef latestDef(String defKey) {
@@ -447,7 +561,7 @@ public class WorkflowEngine {
                 "initiatorId", instance.getInitiatorId() == null ? 0 : instance.getInitiatorId(),
                 "action", task.getAction() == null ? "" : task.getAction());
         if (!eventPublisher.publish("openforge-task", eventType, payload)) {
-            // 回退 HTTP 挪出事务（v1.27 P1#2）：act/deploy 路径常在 @Transactional 内，提交后再投递
+            // 回退 HTTP 挪出事务（v1.27 P1#2）：act / 回退路径在 @Transactional 内，提交后再投递
             com.openforge.common.event.AfterCommit.run(() -> notifyClient.deliver(eventType, payload));
         }
     }

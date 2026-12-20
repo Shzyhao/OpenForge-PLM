@@ -3,6 +3,7 @@ package com.openforge.workflow;
 import com.openforge.common.api.BizException;
 import com.openforge.common.tenant.TenantContext;
 import com.openforge.security.PermissionQueryClient;
+import com.openforge.security.PrincipalQueryClient;
 import com.openforge.security.PermissionView;
 import com.openforge.workflow.entity.WorkflowInstance;
 import com.openforge.workflow.service.WorkflowEngine;
@@ -34,6 +35,10 @@ class WorkflowTenantIsolationTest {
     @MockBean
     private PermissionQueryClient permissionQueryClient;
 
+    /** 审批人目录（部署前校验用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
+    @MockBean
+    private PrincipalQueryClient principalQueryClient;
+
     private static final String DEFINITION = """
             {
               "nodes": [
@@ -50,6 +55,7 @@ class WorkflowTenantIsolationTest {
 
     @BeforeEach
     void stubPermissions() {
+        UsableApprovers.stubAll(principalQueryClient);
         when(permissionQueryClient.fetch(7L)).thenReturn(new PermissionView(7L, "NORMAL", List.of("ENGINEER"), List.of()));
     }
 

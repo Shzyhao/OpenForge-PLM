@@ -31,6 +31,7 @@ public class InternalController {
     private final com.openforge.auth.service.ModuleRegistryService moduleRegistryService;
     private final com.openforge.auth.service.SecurityLogService securityLogService;
     private final com.openforge.auth.service.AccountAccessService accountAccessService;
+    private final com.openforge.auth.service.PrincipalResolveService principalResolveService;
     private final jakarta.validation.Validator validator;
     private final String internalToken;
 
@@ -40,6 +41,7 @@ public class InternalController {
                               com.openforge.auth.service.ModuleRegistryService moduleRegistryService,
                               com.openforge.auth.service.SecurityLogService securityLogService,
                               com.openforge.auth.service.AccountAccessService accountAccessService,
+                              com.openforge.auth.service.PrincipalResolveService principalResolveService,
                               jakarta.validation.Validator validator,
                               @Value("${openforge.internal.token:openforge-internal-dev-token}") String internalToken) {
         this.numberRuleService = numberRuleService;
@@ -48,6 +50,7 @@ public class InternalController {
         this.moduleRegistryService = moduleRegistryService;
         this.securityLogService = securityLogService;
         this.accountAccessService = accountAccessService;
+        this.principalResolveService = principalResolveService;
         this.validator = validator;
         this.internalToken = internalToken;
     }
@@ -92,6 +95,19 @@ public class InternalController {
     }
 
     /**
+     * 审批人引用批量解析（流程定义部署前校验）：只回存在的角色与用户并带可用性，不出现的即不存在。
+     * 租户经调用方透传的 X-User-Tenant 解析，按调用者的可见范围收口（别租户的账号 / 角色与不存在同样不回）。
+     */
+    @PostMapping("/principals/resolve")
+    public ApiResponse<com.openforge.auth.dto.PrincipalsResolved> resolvePrincipals(
+            @RequestBody ResolvePrincipalsRequest request,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternal(token);
+        requireValid(request);
+        return ApiResponse.ok(principalResolveService.resolve(request.getRoleCodes(), request.getUserIds()));
+    }
+
+    /**
      * 跨服务操作审计入口（连接器 MVP R8）：各业务域 manage 操作经内部令牌落 sys_audit_log，
      * 供 /api/v1/security/audit-logs 统一检索。尽力而为语义（与 auth 域内审计一致，失败不阻断业务）。
      */
@@ -130,6 +146,14 @@ public class InternalController {
         boolean created = permissionService.ensurePermission(
                 request.getPermCode(), request.getPermName(), request.getBindRoleCodes());
         return ApiResponse.ok(java.util.Map.of("created", created));
+    }
+
+    @lombok.Data
+    public static class ResolvePrincipalsRequest {
+        @jakarta.validation.constraints.Size(max = 200)
+        private java.util.List<String> roleCodes;
+        @jakarta.validation.constraints.Size(max = 1000)
+        private java.util.List<Long> userIds;
     }
 
     @lombok.Data
