@@ -1,6 +1,7 @@
 package com.openforge.workflow;
 
 import com.openforge.security.PermissionQueryClient;
+import com.openforge.security.PrincipalQueryClient;
 import com.openforge.security.PermissionView;
 import com.openforge.workflow.entity.WorkflowInstance;
 import com.openforge.workflow.entity.WorkflowTask;
@@ -27,6 +28,10 @@ class WorkflowAdvancedIntegrationTest {
 
     @MockBean
     private PermissionQueryClient permissionQueryClient;
+
+    /** 审批人目录（部署前校验用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
+    @MockBean
+    private PrincipalQueryClient principalQueryClient;
 
     /** 双人会签节点（任一驳回回退到初审），初审单人 */
     private static final String SIGN_DEFINITION = """
@@ -59,6 +64,7 @@ class WorkflowAdvancedIntegrationTest {
 
     @BeforeEach
     void stubPermissions() {
+        UsableApprovers.stubAll(principalQueryClient);
         when(permissionQueryClient.fetch(7L)).thenReturn(new PermissionView(7L, "NORMAL", List.of("ENGINEER"), List.of()));
         when(permissionQueryClient.fetch(8L)).thenReturn(new PermissionView(8L, "NORMAL", List.of(), List.of()));
         when(permissionQueryClient.fetch(9L)).thenReturn(new PermissionView(9L, "NORMAL", List.of(), List.of()));

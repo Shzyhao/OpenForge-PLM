@@ -10,7 +10,9 @@ import {
  * - 部署前客户端校验挡住空画布（不发请求），部署落库的版本号在既有最高版本上 +1；
  * - 行内「部署新版本」以既有版本为底、流程键不可改；「查看」只读预览还原节点名称与布局；
  * - 示例流程（新流程弹窗的默认画布）的审批人角色必须是现存的——角色编码失效时任务落到无人可见的候选组
- *   （ecr-review v1 角色 ADMIN→ADMINS 漂移同族）。
+ *   （ecr-review v1 角色 ADMIN→ADMINS 漂移同族）；
+ * - 部署入口的审批人校验在服务端：角色编码 / 用户 id 写错时部署被拒、弹窗不关、提示带节点名，且不落新版本
+ *   （客户端校验只镜像结构规则，存在性只有后端查得到）；被拒后确定键回到可点、可访问名回到「部署」。
  */
 
 /** 固定流程键：部署即新版本且没有删除入口——每轮在此键下多两个版本，不新占流程键（v123 探针同款做法）。 */
@@ -70,7 +72,7 @@ async function renameNode(page: Page, canvas: Locator, id: string, name: string)
   await expect(nodeLabel(canvas, id)).toHaveText(name)
 }
 
-test('骨架14：流程定义设计器——空画布不发请求 → JSON 源码往返（无坐标自动布局 / 非法 JSON 不切走）→ 部署 → 部署新版本 → 只读预览', async ({ page }) => {
+test('骨架14：流程定义设计器——空画布不发请求 → JSON 源码往返（无坐标自动布局 / 非法 JSON 不切走）→ 审批人写错部署被拒 → 部署 → 部署新版本 → 只读预览', async ({ page }) => {
   test.setTimeout(150_000)
   const suffix = runSuffix()
   await login(page)
@@ -154,7 +156,41 @@ test('骨架14：流程定义设计器——空画布不发请求 → JSON 源�
   await expect(canvas.locator('rect[data-node-id]')).toHaveCount(4)
   await expectNodesSpread(canvas, ids)
 
-  // 部署：版本号 = 该流程键既有最高版本 + 1；落库定义即画布规范化结果
+  // 审批人写错（服务端校验）：角色编码、用户 id 各写错一处 → 部署被拒、提示逐条带节点名、弹窗不关、不落新版本
+  const badRole = `E2E_NO_SUCH_ROLE_${suffix}`
+  const badUser = '999999999'
+  await modal.getByRole('tab', { name: 'JSON 源码' }).click()
+  await jsonBox.fill(JSON.stringify({
+    nodes: [
+      { id: 'start', type: 'START' },
+      { id: 'a1', type: 'APPROVAL', name: '初审', assignee: { type: 'ROLE', value: badRole } },
+      { id: 'a2', type: 'APPROVAL', name: '复审', assignee: { type: 'USER', value: badUser } },
+      { id: 'end', type: 'END' },
+    ],
+    edges: [{ from: 'start', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'a2', to: 'end' }],
+  }))
+  await modal.getByRole('tab', { name: '可视化设计' }).click()
+  await expect(canvas.locator('rect[data-node-id]')).toHaveCount(4)
+  const rejectedResp = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/workflow/defs') && r.request().method() === 'POST')
+  await deployButton.click()
+  const rejectedText = await (await rejectedResp).text()
+  expect(JSON.parse(rejectedText).code, `审批人写错的部署应被拒: ${rejectedText}`).toBe(1000)
+  expect(JSON.parse(rejectedText).message).toContain(`节点「初审」角色不存在: ${badRole}`)
+  expect(JSON.parse(rejectedText).message).toContain(`节点「复审」用户不存在: ${badUser}`)
+  await expect(page.getByText(new RegExp(`审批人校验未通过.*${badRole}`))).toBeVisible()
+  await expect(modal).toBeVisible()
+  expect(await maxVersion(page, headers), '被拒的部署不应落新版本').toBe(v0)
+  // 被拒之后确定键回到可点、可访问名回到「部署」：服务端很快就拒时按钮的 loading 只亮一瞬，antd 加载图标的
+  // 入场动画被打断后会停在离场态再也不退（节点常驻、可访问名一直是「loading 部 署」）——页面改成在途禁点 +
+  // 延迟 300ms 出转圈；这一步按名字找按钮，图标不退就找不到（修复前循环 12 次红 10 次）
+  await expect(deployButton).toBeEnabled()
+
+  // 改回现存的审批人：照常部署。版本号 = 该流程键既有最高版本 + 1；落库定义即画布规范化结果
+  await modal.getByRole('tab', { name: 'JSON 源码' }).click()
+  await jsonBox.fill(noCoords)
+  await modal.getByRole('tab', { name: '可视化设计' }).click()
+  await expect(canvas.locator('rect[data-node-id]')).toHaveCount(4)
   const deployResp = page.waitForResponse(
     (r) => r.url().endsWith('/api/v1/workflow/defs') && r.request().method() === 'POST')
   await deployButton.click()

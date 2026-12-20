@@ -8,6 +8,7 @@ import com.openforge.doc.entity.DocInfo;
 import com.openforge.doc.service.DocService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -133,6 +134,7 @@ public class DocController {
     @Data
     public static class CreateDocRequest {
         @NotBlank
+        @Size(max = 255)   // 按列宽校验（doc_info.title VARCHAR(255)）：此前超长标题要到落库才被拒
         private String title;
         private String docType;
     }

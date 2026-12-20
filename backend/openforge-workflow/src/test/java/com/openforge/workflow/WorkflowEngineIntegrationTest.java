@@ -2,6 +2,7 @@ package com.openforge.workflow;
 
 import com.openforge.common.api.BizException;
 import com.openforge.security.PermissionQueryClient;
+import com.openforge.security.PrincipalQueryClient;
 import com.openforge.security.PermissionView;
 import com.openforge.workflow.entity.WorkflowDef;
 import com.openforge.workflow.entity.WorkflowInstance;
@@ -34,6 +35,10 @@ class WorkflowEngineIntegrationTest {
     @MockBean
     private PermissionQueryClient permissionQueryClient;
 
+    /** 审批人目录（部署前校验用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
+    @MockBean
+    private PrincipalQueryClient principalQueryClient;
+
     /** 审批人1=用户7，条件节点金额>1000 走角色 ADMIN 审批，否则直达结束 */
     private static final String DEFINITION = """
             {
@@ -55,6 +60,7 @@ class WorkflowEngineIntegrationTest {
 
     @BeforeEach
     void stubPermissions() {
+        UsableApprovers.stubAll(principalQueryClient);
         when(permissionQueryClient.fetch(1L)).thenReturn(new PermissionView(1L, "NORMAL", List.of("ADMIN"), List.of()));
         when(permissionQueryClient.fetch(7L)).thenReturn(new PermissionView(7L, "NORMAL", List.of("ENGINEER"), List.of()));
     }

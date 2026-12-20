@@ -4,7 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import BomPage from './BomPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 
-// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次；当时只放宽到 15s，v1.48.0 收口后同一条用例又抖 1 次——等满 15s 树仍是旧数据）。本机压载实测（CPU 过载约 12 倍）：该用例逻辑上照样走通，但一次 waitFor 的阶段要 13.5s、整条 51s——纯预算问题：等待上限 30s，重用例超时统一 120s（通过时不多等）
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次；当时只放宽到 15s，v1.48.0 收口后同一条用例又抖 1 次——等满 15s 树仍是旧数据）。本机压载实测（CPU 过载约 12 倍）：一次 waitFor 的阶段要 13.5s、整条 51s——预算放宽到 30s，重用例超时统一 120s（通过时不多等）。
+// 后续六次抖动里上限已是 30s 仍被吃满，而同文件的邻居用例速度正常：预算问题可以排除，丢在哪一拍没有查出来（推测是调度器偶发丢了一拍）——末段已改在 act 内同步冲完、不再经过调度器，见用例内注释
 configure({ asyncUtilTimeout: 30000 })
 
 // R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）；
@@ -149,9 +150,17 @@ describe('BomPage', () => {
       ...ROOT,
       children: [{ ...ROOT, id: 101, partNumber: 'P-A', name: '子件1', quantity: 2, children: [], substitutes: [] }],
     })
-    fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
-    // 受控展开：新数据到达即展开全部含子节点的节点
-    await waitFor(() => expect(treeText()).toContain('P-A — 子件1 ×2'))
+    // 受控展开：新数据到达即展开全部含子节点的节点。
+    // 这一段放进同一个 act：「点击 → 请求返回 → 数据落库」之间 React 排的工作在 act 收尾时同步冲完，不经过调度器
+    // （前提是这段链路里只有微任务——mock 的请求立即落定；中间有定时器 / rAF / 真实网络的话，act 收尾时 DOM 还是旧的）。
+    // 此前用 waitFor 轮询等调度器把这段异步续体渲染出来：已知六次抖动（CI 四次、本机两次），等待上限放宽到 30 秒后
+    // 仍被吃满，而同文件其余用例都正常；这一段单跑只有约 40ms 的渲染工作，受控加压到与 CI 同等的争用（整套限 4 核 4 线程）
+    // 也只到 0.1 秒——预算问题可以排除，丢在哪一拍没有查出来（本机约 60 次尝试没能复现，推测是调度器偶发丢了一拍）；
+    // 所以改法是让这一段不走调度器，不是修在根因上（排查记录见交接文档）
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
+    })
+    expect(treeText()).toContain('P-A — 子件1 ×2')
   })
 
   it('升版后页面整体切到新 BOM：输入框显示新 id，行清单与展开树按新 id 拉取', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）

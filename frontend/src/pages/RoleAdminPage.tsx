@@ -46,6 +46,9 @@ export default function RoleAdminPage() {
   const memberOpen = useOpenToken()
   /** 本回打开以来的搜索序号（后到的那次不再写入），以及是否已经应用过搜索结果（初始候选晚到时不覆盖搜索结果） */
   const memberSearches = useRef({ seq: 0, applied: false })
+  /** 成员表回读的序号（自增，跨回打开不重置）：同一回里连续两次变更、或变更撞上还在途的初始加载时，
+   *  后到的旧列表不得盖掉新的（此前只认打开令牌，后到的旧回读会把刚变更的结果盖回去）。 */
+  const memberLoads = useRef(0)
   const [members, setMembers] = useState<RoleMember[]>([])
   const [allUsers, setAllUsers] = useState<{ id: number; username: string }[]>([])
   const [permRole, setPermRole] = useState<Role | null>(null)
@@ -56,6 +59,10 @@ export default function RoleAdminPage() {
   const [saving, setSaving] = useState(false)
   const [permLoading, setPermLoading] = useState(false)
   const [pendingAdd, setPendingAdd] = useState<number[]>([])
+  /** 待添加的最新值：搜索结果合并时按「此刻」已选的用户保留选项——searchUsers 闭包里的 pendingAdd 是发起搜索
+   *  那一刻的，在途期间新选的用户不在其中，会被挤出选项（下拉的标签退化成裸 id）。 */
+  const pendingAddRef = useRef(pendingAdd)
+  pendingAddRef.current = pendingAdd
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -67,6 +74,7 @@ export default function RoleAdminPage() {
   const openMembers = async (role: Role) => {
     const mine = memberOpen.open()
     memberSearches.current = { seq: 0, applied: false }
+    const load = ++memberLoads.current
     setMemberRole(role)
     // 上一个角色的成员表不留在新标题下：加载在途时先清空
     setMembers([])
@@ -75,9 +83,10 @@ export default function RoleAdminPage() {
     // 加载被拒（角色已被别处删除等）：提示并关掉弹窗，不留一个成员表空着的弹窗（此前是未处理的 Promise 拒绝）
     try {
       const list = await fetchRoleMembers(role.id)
-      if (memberOpen.isCurrent(mine)) setMembers(list)
+      if (memberOpen.isCurrent(mine) && memberLoads.current === load) setMembers(list)
     } catch (e) {
-      if (!memberOpen.isCurrent(mine)) return
+      // 弹窗已关 / 换了角色，或加载还在途时已有变更、变更后的回读先到：这次加载的结果作废
+      if (!memberOpen.isCurrent(mine) || memberLoads.current !== load) return
       closeMembers()
       message.error(e instanceof Error ? e.message : '成员加载失败')
       return
@@ -111,15 +120,20 @@ export default function RoleAdminPage() {
     const roleId = memberRole.id
     const detail = (e: unknown) => (e instanceof Error ? e.message : fallback)
     let changed = false
+    let reload = 0
     try {
       await change()
       changed = true
+      reload = ++memberLoads.current
       const list = await fetchRoleMembers(roleId)
-      if (memberOpen.isCurrent(mine)) setMembers(list)
+      if (memberOpen.isCurrent(mine) && memberLoads.current === reload) setMembers(list)
       return memberOpen.isCurrent(mine)
     } catch (e) {
-      // 变更已提交、只是回读失败：如实说「已提交」，别报成「添加失败」让人重复提交
-      message.error(changed ? `已提交，但成员列表刷新失败：${detail(e)}` : detail(e))
+      // 变更已提交、只是回读失败：如实说「已提交」，别报成「添加失败」让人重复提交。
+      // 回读已被之后的一次回读取代（同一回里又做了变更）：成员表的成败由后一次负责，这次不再提示
+      if (!changed || memberLoads.current === reload) {
+        message.error(changed ? `已提交，但成员列表刷新失败：${detail(e)}` : detail(e))
+      }
       return changed && memberOpen.isCurrent(mine)
     }
   }
@@ -136,7 +150,7 @@ export default function RoleAdminPage() {
       if (!memberOpen.isCurrent(mine) || memberSearches.current.seq !== search) return
       memberSearches.current.applied = true
       setAllUsers(prev => {
-        const keep = prev.filter(u => pendingAdd.includes(u.id))
+        const keep = prev.filter(u => pendingAddRef.current.includes(u.id))
         const keepIds = new Set(keep.map(u => u.id))
         return [...keep, ...page.list
           .map(u => ({ id: u.id, username: u.username }))

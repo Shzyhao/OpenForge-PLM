@@ -180,7 +180,6 @@ export default function WorkflowDefsPage() {
       setDeploying(false)
     }
   }
-
   const columns: ColumnsType<WorkflowDef> = [
     { title: '流程键', dataIndex: 'defKey', width: 160 },
     { title: '名称', dataIndex: 'name' },
@@ -213,8 +212,17 @@ export default function WorkflowDefsPage() {
       <Modal
         title={mode === 'create' ? '部署流程定义' : `部署新版本：${defKey}`}
         open={open} onOk={deploy} onCancel={() => setOpen(false)} width={960}
-        confirmLoading={deploying} okText="部署" cancelText="取消"
-        okButtonProps={{ disabled: !defKey.trim() || !name.trim() }}
+        // 不用 confirmLoading：它在加载期间连关闭 / 取消 / Esc 一并忽略（请求卡住时弹窗关不掉）。
+        // 转圈走 okButtonProps.loading 并延迟 300ms 出：服务端很快就拒了（审批人写错、结构校验不过）时
+        // 按钮只亮一瞬，antd 加载图标的入场动画还没真正开始就被打断，之后停在「离场中」再也不退
+        // （真实浏览器实测：图标节点常驻，按钮的可访问名一直是「loading 部 署」）。
+        // 延迟期间按钮靠 disabled 挡重复提交。注意对象写法的含义是「正在加载、延迟 300ms 才出转圈」，
+        // 不在途时要显式给 false——常驻传 { delay } 的话按钮 300ms 后永久 loading（探针实测）
+        okText="部署" cancelText="取消"
+        okButtonProps={{
+          disabled: deploying || !defKey.trim() || !name.trim(),
+          loading: deploying ? { delay: 300 } : false,
+        }}
       >
         <Space direction="vertical" style={{ width: '100%' }} size="middle">
           <Space>

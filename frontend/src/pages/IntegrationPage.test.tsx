@@ -258,6 +258,30 @@ describe('IntegrationPage', () => {
     })
   }, 15000)
 
+  it('从模板新建：spec 声明的模板变量及其说明展示在配置面板上方；spec 未声明的变量不提示', async () => {
+    const { fetchConnectorPresets } = await import('../api/connector')
+    vi.mocked(fetchConnectorPresets).mockResolvedValue([{
+      connType: 'HTTP_REST', name: '通用 Webhook', description: '',
+      variables: [
+        { name: 'title', description: '通知标题' },
+        { name: 'content', description: '通知内容' },
+        { name: 'ghost', description: '模板已不再声明的变量' },
+      ],
+      spec: {
+        schemaVersion: 1, method: 'POST', url: 'https://example.com/hook/openforge',
+        parameterSchema: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string' } } },
+      },
+    }] as never)
+    render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    await waitFor(() => expect(fetchConnectorPresets).toHaveBeenCalled())
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(await screen.findByRole('button', { name: /新建连接器/ }))
+    await screen.findByTestId('config-panel', {}, { timeout: 4000 })
+    expect(await screen.findByText('模板变量：触发时由触发入参替换（事件载荷 / 定时参数），写法 {{变量名}}')).toBeInTheDocument()
+    expect(screen.getByText('{{title}} 通知标题；{{content}} 通知内容')).toBeInTheDocument()
+    expect(screen.queryByText(/ghost/), 'spec 未声明的变量不提示').toBeNull()
+  }, 15000)
+
   it('已发布连接器行内测试入口打开执行面板并可正式调用', async () => {
     const { fetchConnectors, invokeConnector } = await import('../api/connector')
     vi.mocked(fetchConnectors).mockResolvedValue({

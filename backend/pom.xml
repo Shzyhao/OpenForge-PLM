@@ -44,10 +44,22 @@
         <mybatis-plus.version>3.5.7</mybatis-plus.version>
         <jjwt.version>0.12.6</jjwt.version>
         <springdoc.version>2.6.0</springdoc.version>
+        <!-- Spring Boot 3.3.4 管的是 1.19.8（docker-java 3.3.6）：对 Docker Engine 29+（最低 API 1.40）握手返回 400，
+             isDockerAvailable() 为假，容器用例整类静默跳过、报告 Tests run: 0——升到 1.21.x 才能在新版 Docker Desktop 上真跑 -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <!-- 放在 spring-boot-dependencies 之前：import 进来的 BOM 对同一个制品是先声明的生效，靠它盖掉 Boot 管的
+                 Testcontainers 版本（Boot 的 BOM 是 import 方式，在属性里改 testcontainers.version 不起作用） -->
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-bom</artifactId>
+                <version>${testcontainers.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>

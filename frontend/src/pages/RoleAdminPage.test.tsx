@@ -595,4 +595,63 @@ describe('RoleAdminPage', () => {
     })
     expect(document.querySelector('.ant-message-notice:not([class*="-leave"])')).toBeNull()
   })
+
+  it('同一回里连续两次变更：先发出的回读晚到，不盖掉后一次的成员表', { timeout: 120000 }, async () => {
+    const { fetchRoles, fetchRoleMembers, fetchUsers } = await import('../api/user')
+    vi.mocked(fetchRoles).mockResolvedValueOnce([CUSTOM] as never)
+    let resolveFirst!: (v: unknown) => void
+    vi.mocked(fetchRoleMembers)
+      .mockResolvedValueOnce([{ id: 2, username: 'alice', displayName: '爱丽丝' }] as never)   // 打开：成员 alice
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }) as never)     // 移除 alice 后的回读：悬着
+      .mockResolvedValueOnce([{ id: 3, username: 'bob', displayName: null }] as never)        // 添加 bob 后的回读
+    vi.mocked(fetchUsers).mockResolvedValue({
+      list: [{ id: 3, username: 'bob', displayName: null }] as never, total: 1, page: 1, pageSize: 50,
+    })
+    renderPage()
+    fireEvent.click(await screen.findByText('成员'))
+    const item = (await screen.findByText(/爱丽丝/)).closest('.ant-list-item') as HTMLElement
+    fireEvent.click(within(item).getByText('移除'))                 // 移除 alice：变更成功，回读悬着
+    await waitFor(() => expect(fetchRoleMembers).toHaveBeenCalledTimes(2))
+    await pickCandidate('bob')
+    fireEvent.click(screen.getByRole('button', { name: /^添\s*加$/ }))
+    expect(await screen.findByText('bob（-）'), '后一次变更的回读应显示新的成员表').toBeInTheDocument()
+    expect(screen.queryByText(/爱丽丝/)).toBeNull()
+    await act(async () => {
+      resolveFirst([{ id: 2, username: 'alice', displayName: '爱丽丝' }] as never)   // 先发出的回读晚到：旧的成员表
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    // 此前回读只认打开令牌：后到的旧列表把刚变更的结果盖回去，已移除的成员又出现在列表里
+    expect(screen.queryByText(/爱丽丝/), '后到的旧回读不该盖掉新的成员表').toBeNull()
+    expect(screen.getByText('bob（-）')).toBeInTheDocument()
+  })
+  it('搜索在途时又选了一个候选：结果到达后已选的仍在选项里', { timeout: 120000 }, async () => {
+    const { fetchRoles, fetchUsers } = await import('../api/user')
+    vi.mocked(fetchRoles).mockResolvedValueOnce([CUSTOM] as never)
+    let resolveSearch!: (v: unknown) => void
+    vi.mocked(fetchUsers)
+      .mockResolvedValueOnce({                                              // 初始候选
+        list: [{ id: 2, username: 'alice', displayName: null }], total: 1, page: 1, pageSize: 50,
+      } as never)
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSearch = resolve }) as never)   // 搜 "bo"：悬着
+    renderPage()
+    fireEvent.click(await screen.findByText('成员'))
+    // 候选渲染在展开区里：先展开下拉，再在搜索框里输入（搜索在途，下拉里还是初始候选）
+    fireEvent.mouseDown(document.querySelector('.ant-select-selector')!)
+    await screen.findByText('alice')
+    fireEvent.change(document.querySelector('.ant-select-selection-search-input')!, { target: { value: 'bo' } })
+    await waitFor(() => expect(fetchUsers).toHaveBeenCalledTimes(2))
+    // 搜索在途：此时选中 alice（待添加 = [2]）
+    fireEvent.click(screen.getByText('alice'))
+    await waitFor(() => expect(document.querySelector('.ant-select-selection-item')).not.toBeNull())
+    await act(async () => {
+      resolveSearch({ list: [{ id: 3, username: 'bob', displayName: null }], total: 1, page: 1, pageSize: 50 })
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    // 此前：合并搜索结果时用的是发起搜索那一刻的待添加列表（空），在途期间选的 alice 被挤出选项
+    // （rc-select 沿用缓存的标签，裸 id 未必露出来；但下拉里再也找不到这一项）
+    const optionTexts = [...document.querySelectorAll('.ant-select-item-option-content')].map((e) => e.textContent)
+    expect(optionTexts).toEqual(expect.arrayContaining(['alice', 'bob']))
+    expect(document.querySelector('.ant-select-selection-item')?.textContent).toContain('alice')
+  })
+
 })

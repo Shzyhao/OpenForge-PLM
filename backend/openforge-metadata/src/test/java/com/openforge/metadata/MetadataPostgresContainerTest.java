@@ -117,7 +117,7 @@ class MetadataPostgresContainerTest {
     }
 
     @Test
-    @DisplayName("真实 PG：建模→发布（DDL 执行+快照）→CRUD→跨对象引用→过滤分页→软删")
+    @DisplayName("真实 PG：建模→发布（DDL 执行+快照）→CRUD→跨对象引用→过滤分页（含 LIKE 通配符字面匹配）→软删")
     void modelingPublishCrudOnRealPostgres() throws Exception {
         mockPerms(1L, "meta:manage", "meta:view", "site:view", "site:create",
                 "device:view", "device:create", "device:update", "device:delete");
@@ -156,6 +156,23 @@ class MetadataPostgresContainerTest {
         mockMvc.perform(get("/api/v1/objects/device/records").header("X-User-Id", 1)
                         .param("filter", "purchase_price:in:125000.5,999"))
                 .andExpect(jsonPath("$.data.total").value(1));
+
+        // 关键字里的 %、_、\ 在真实 PostgreSQL 上按字面匹配（H2 与 PG 的 LIKE 默认转义符都是反斜杠；这一条钉住 PG 侧）
+        mockMvc.perform(post("/api/v1/objects/device/records").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"CNC_%\\\\03\",\"location\":\"四号车间\",\"ref_peer\":" + siteId + "}"))
+                .andExpect(jsonPath("$.code").value(0));
+        mockMvc.perform(get("/api/v1/objects/device/records").header("X-User-Id", 1)
+                        .param("filter", "name:like:CNC_"))
+                .andExpect(jsonPath("$.data.total").value(1))          // 不转义时 _ 是任意单字符，CNC-01 也命中（2）
+                .andExpect(jsonPath("$.data.items[0].name").value("CNC_%\\03"));
+        mockMvc.perform(get("/api/v1/objects/device/records").header("X-User-Id", 1)
+                        .param("filter", "name:like:CNC%"))
+                .andExpect(jsonPath("$.data.total").value(0));         // 样本名里 % 的前面是下划线，按字面找不到；不转义时 % 是任意串（2）
+        mockMvc.perform(get("/api/v1/objects/device/records").header("X-User-Id", 1)
+                        .param("filter", "name:like:%\\0"))
+                .andExpect(jsonPath("$.data.total").value(1))          // 反斜杠本身也按字面匹配；不转义时 \0 被当成 0，两条全命中
+                .andExpect(jsonPath("$.data.items[0].name").value("CNC_%\\03"));
 
         // 补丁 + 软删
         MvcResult row = mockMvc.perform(get("/api/v1/objects/device/records").header("X-User-Id", 1)

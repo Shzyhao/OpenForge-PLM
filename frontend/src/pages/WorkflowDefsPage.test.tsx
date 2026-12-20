@@ -133,6 +133,37 @@ describe('WorkflowDefsPage', () => {
     expect(def.nodes[1].assignee).toEqual({ type: 'ROLE', value: 'ADMINS' })
   })
 
+  it('部署：在途时确定键禁点挡重复提交；服务端拒绝后弹窗不关、提示原样、确定键恢复可点', { timeout: 120000 }, async () => {
+    const { deployDef } = await import('../api/workflow')
+    await openCreate()
+    fireEvent.change(within(document.body).getByPlaceholderText('流程键（如 part-release）'), { target: { value: 'probe-deploy' } })
+    fireEvent.change(within(document.body).getByPlaceholderText('流程名称'), { target: { value: '部署探针' } })
+    const ok = () => screen.getByRole('button', { name: /^部\s*署$/ })
+
+    // 不在途时确定键就是普通的：转圈是「在途才出、且延迟 300ms」，别写成常驻的 { delay }——那会让按钮 300ms 后永久 loading
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(ok()).toBeEnabled()
+    expect(ok().className).not.toMatch(/ant-btn-loading/)
+
+    // 在途：靠 disabled 挡重复提交（转圈要 300ms 后才出，这段空窗不能只靠它）。
+    // 在途阶段的断言按按钮本身取、不按可访问名——jsdom 里这个页面一次重渲染约 1 秒，waitFor 返回时在途
+    // 往往已过 300ms、转圈合法地出来了，可访问名是「loading 部 署」
+    const okButton = () => document.querySelector('.ant-modal-footer button.ant-btn-primary') as HTMLButtonElement
+    let reject!: (e: Error) => void
+    vi.mocked(deployDef).mockReturnValueOnce(new Promise((_, r) => { reject = r }))
+    fireEvent.click(okButton())
+    expect(okButton()).toBeDisabled()
+    fireEvent.click(okButton())
+    expect(vi.mocked(deployDef)).toHaveBeenCalledTimes(1)
+
+    // 服务端拒绝（如审批人写错）：提示原样带出，弹窗不关，确定键恢复可点、可访问名回到「部署」
+    reject(new Error('审批人校验未通过：节点「初审」角色不存在: NOPE'))
+    expect(await screen.findByText(/审批人校验未通过/)).toBeInTheDocument()
+    await waitFor(() => expect(ok()).toBeEnabled(), { timeout: 3000 })
+    expect(screen.getByText('部署流程定义')).toBeInTheDocument()
+    expect(ok().className).not.toMatch(/ant-btn-loading/)
+  })
+
   it('JSON 源码切回可视化设计：不带坐标的定义自动布局；非法 JSON 不切走、画布不变', { timeout: 120000 }, async () => {
     await openCreate()
     expectLaidOut(canvasFlow())

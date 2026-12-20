@@ -225,22 +225,28 @@ class DynamicRecordIntegrationTest {
     }
 
     @Test
-    @DisplayName("动态数据的 like 筛选按字面匹配：% 与 _ 不是通配符")
+    @DisplayName("动态数据的 like 筛选按字面匹配：%、_ 与反斜杠都不是通配符 / 转义符")
     void likeFilterTreatsWildcardsLiterally() throws Exception {
         String mark = "kw" + Long.toHexString(System.nanoTime());
         mockPerms(1L, "meta:manage", "meta:view", mark + ":view", mark + ":create", mark + ":delete");
         publish(objectIdOf(createObject(mark, null)));
         long first = createNamed(mark, mark + "a_x甲");
         long second = createNamed(mark, mark + "ab_y乙");
+        long third = createNamed(mark, mark + "a\\b丙");
         try {
-            expectLikeTotal(mark, mark, 2);
-            // 不转义时 a_ 里的下划线匹配任意单字符，第二条也命中（2）
+            expectLikeTotal(mark, mark, 3);
+            // 不转义时 a_ 里的下划线匹配任意单字符，另两条也命中（3）
             expectLikeTotal(mark, mark + "a_", 1);
-            // 不转义时 % 匹配任意串（2）
+            // 不转义时 % 匹配任意串（3）
             expectLikeTotal(mark, mark + "%", 0);
+            // 反斜杠按字面匹配：这一处是手拼 JDBC 的 LIKE、不经 MyBatis-Plus；不转义时 a\b 里的 \b 被当成 b，
+            // 命中的是 ab_y 那条
+            expectLikeFirstName(mark, mark + "a\\b", mark + "a\\b丙");
+            // 关键字以反斜杠结尾：不转义时 \ 吃掉拼在尾部的 %，一条都搜不到
+            expectLikeTotal(mark, mark + "a\\", 1);
         } finally {
             // 软删 + 彻底删除：已发布的对象没有删除端点，表随内存库销毁
-            for (long id : new long[]{first, second}) {
+            for (long id : new long[]{first, second, third}) {
                 mockMvc.perform(delete("/api/v1/objects/{key}/records/{id}", mark, id).header("X-User-Id", 1))
                         .andExpect(jsonPath("$.code").value(0));
                 mockMvc.perform(post("/api/v1/objects/{key}/records/{id}/purge", mark, id).header("X-User-Id", 1))
@@ -250,8 +256,10 @@ class DynamicRecordIntegrationTest {
     }
 
     private long createNamed(String objectKey, String name) throws Exception {
+        // 名称按 JSON 转义（反斜杠、引号）：含反斜杠的用例数据靠这里
+        String jsonName = name.replace("\\", "\\\\").replace("\"", "\\\"");
         String created = mockMvc.perform(post("/api/v1/objects/" + objectKey + "/records").header("X-User-Id", 1)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + name + "\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + jsonName + "\"}"))
                 .andExpect(jsonPath("$.code").value(0))
                 .andReturn().getResponse().getContentAsString();
         return com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
@@ -263,6 +271,14 @@ class DynamicRecordIntegrationTest {
                         .param("filter", "name:like:" + keyword))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.total").value(expected));
+    }
+
+    private void expectLikeFirstName(String objectKey, String keyword, String expectedName) throws Exception {
+        mockMvc.perform(get("/api/v1/objects/" + objectKey + "/records").header("X-User-Id", 1)
+                        .param("filter", "name:like:" + keyword))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].name").value(expectedName));
     }
 
     @Test
