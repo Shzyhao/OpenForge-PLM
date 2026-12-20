@@ -82,6 +82,7 @@ export default function MyTasksPage() {
                   title={<Space>{task.nodeName ?? task.nodeId}
                     {task.candidateRole && <Tag color="blue">{task.candidateRole}</Tag>}
                     {task.viaDelegation && <Tag color="purple">来自委托</Tag>}
+                    {task.transferredFrom != null && <Tag color="gold">交接办理</Tag>}
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>#{task.id}</Typography.Text>
                   </Space>}
                   description={<>

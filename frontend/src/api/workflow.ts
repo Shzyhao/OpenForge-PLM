@@ -30,6 +30,8 @@ export interface WorkflowTask {
   comment: string | null
   /** 委托代办原指派人（v1.23，代办办理的历史任务可见） */
   delegatedFrom?: number | null
+  /** 审批交接的原审批人（2026-12-20：审批人停用后待办转给交接人，或之后的任务直接派给交接人） */
+  transferredFrom?: number | null
   /** 查询期标记：经委托规则进入我的待办（v1.23） */
   viaDelegation?: boolean
 }

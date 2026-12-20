@@ -76,7 +76,31 @@ export function createUser(body: { username: string; password: string; displayNa
 }
 
 export function enableUser(id: number): Promise<AdminUser> { return post<AdminUser>(`/api/v1/users/${id}/enable`) }
-export function disableUser(id: number): Promise<AdminUser> { return post<AdminUser>(`/api/v1/users/${id}/disable`) }
+/** 停用；带上交接人 = 名下的审批交给他（待办改派、在途流程之后走到他这一步时任务派给交接人）。 */
+export function disableUser(id: number, handoverUserId?: number): Promise<AdminUser> {
+  return post<AdminUser>(`/api/v1/users/${id}/disable`, handoverUserId === undefined ? undefined : { handoverUserId })
+}
+
+// ===== 审批交接（2026-12-20）：用户停用后，名下的审批要有交接人接手 =====
+
+/** 名下没办完的事（停用 / 指定交接人弹窗的提示用）。 */
+export interface HandoverPending {
+  openTasks: number
+  runningInstances: number
+  handoverTo: number | null
+  handoverName: string | null
+}
+
+export function fetchHandoverPending(id: number): Promise<HandoverPending> {
+  return get<HandoverPending>(`/api/v1/users/${id}/handover-pending`)
+}
+
+export interface HandoverResult { transferredTasks: number; runningInstances: number }
+
+/** 给已停用的用户指定 / 更换交接人（停用时没指定，或当时流程服务不可用没交接成）。 */
+export function handoverUser(id: number, toUserId: number): Promise<HandoverResult> {
+  return post<HandoverResult>(`/api/v1/users/${id}/handover`, { toUserId })
+}
 export function deleteUser(id: number): Promise<void> { return del(`/api/v1/users/${id}`) }
 export function resetUserPassword(id: number, password: string): Promise<void> {
   return post(`/api/v1/users/${id}/reset-password`, { password })
