@@ -16,8 +16,8 @@ import java.util.Collection;
 import java.util.Map;
 
 /**
- * 审批人目录查询客户端（流程定义部署前校验用）：批量解析角色编码与用户 id 是否存在、是否在用。
- * 不缓存——部署是低频写操作，校验必须读到 auth 的当下状态（刚建的角色要立刻可用，刚停用的要立刻拦下）。
+ * 审批人目录查询客户端（流程定义部署前校验、发起 / 办理前的运行期预检共用）：批量解析角色编码与用户 id
+ * 是否存在、是否在用。不缓存——校验必须读到 auth 的当下状态（刚建的角色要立刻可用，刚停用的要立刻拦下）。
  */
 public class PrincipalQueryClient {
 
@@ -43,15 +43,16 @@ public class PrincipalQueryClient {
             response = restClient.post()
                     .uri("/api/v1/internal/principals/resolve")
                     .header("X-Internal-Token", internalToken)
-                    // 透传部署者的租户（内部端点不经网关，由调用方显式注入）：auth 按它的可见范围解析，
-                    // 别租户的账号 / 角色一律按不存在应答——不然部署报错就成了跨租户的账号存在性探针
+                    // 透传调用者的租户（内部端点不经网关，由调用方显式注入）：auth 按它的可见范围解析，
+                    // 别租户的账号 / 角色一律按不存在应答——不然报错就成了跨租户的账号存在性探针
+                    //（部署时是部署者的租户，运行期是办理人 / 发起人的租户）
                     .header(TenantHeaderFilter.HEADER_USER_TENANT, String.valueOf(TenantContext.getTenantId()))
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("roleCodes", roleCodes, "userIds", userIds))
                     .retrieve()
                     .body(TYPE);
         } catch (Exception e) {
-            // fail-closed：auth 不可达（或令牌不对被 401）时部署必须失败，不能把没校验过的审批人放进去
+            // fail-closed：auth 不可达（或令牌不对被 401）时业务动作必须失败，不能把没校验过的审批人放过去
             log.warn("审批人目录查询失败: {}", e.toString());
             throw new BizException(ErrorCode.FORBIDDEN, "权限服务暂不可用，请稍后重试");
         }

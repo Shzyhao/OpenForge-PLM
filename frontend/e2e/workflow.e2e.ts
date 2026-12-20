@@ -1,6 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test'
 import {
-  apiData, authHeaders, closeDrawer, designerIn, login, nodeDrawer, nodeRect, okData, runSuffix, waitMotionDone,
+  apiData, authHeaders, closeDrawer, designerIn, login, nodeDrawer, nodeRect, okData, pickOption, runSuffix,
+  waitMotionDone,
 } from './helpers'
 
 /**
@@ -13,6 +14,11 @@ import {
  *   （ecr-review v1 角色 ADMIN→ADMINS 漂移同族）；
  * - 部署入口的审批人校验在服务端：角色编码 / 用户 id 写错时部署被拒、弹窗不关、提示带节点名，且不落新版本
  *   （客户端校验只镜像结构规则，存在性只有后端查得到）；被拒后确定键回到可点、可访问名回到「部署」。
+ * 骨架14b 接着验运行期那一半：部署校验只管发布那一刻，审批人在发布之后失效（角色停用）时，
+ * 我的待办里点「通过」要被拒、提示点名下一节点与原因、任务还在、实例不动；角色恢复后同一个弹窗再点即通过。
+ * 骨架14c 验审批交接：审批人账号停用（意味着进不来系统）时名下的审批要有交接人接手——停用时可选指定交接人
+ * （名下待办改派并留痕、在途流程之后走到他这一步时任务直接派给交接人），重新启用撤销交接关系，
+ * 停用时没指定的可在用户列表里补指定；名下还有未办结的审批时删除会先提醒，确认后照删（不拦）。
  */
 
 /** 固定流程键：部署即新版本且没有删除入口——每轮在此键下多两个版本，不新占流程键（v123 探针同款做法）。 */
@@ -243,4 +249,227 @@ test('骨架14：流程定义设计器——空画布不发请求 → JSON 源�
   await expect(preview.getByText('新增：')).toHaveCount(0)
   await preview.getByRole('button', { name: /^关\s*闭$/ }).click()
   await expect(preview).toBeHidden()
+})
+
+/** 提交时预检专用流程键：每轮在此键下多一个版本（复审的角色每轮新建，定义随之更新），不新占流程键。 */
+const PRECHECK_KEY = 'e2e_precheck_flow'
+
+test('骨架14b：提交时预检下一节点审批人——发布之后审批人失效，通过被拒、提示点名节点、任务还在；恢复后照常通过', async ({ page }) => {
+  test.setTimeout(150_000)
+  const suffix = runSuffix()
+  await login(page)
+  const headers = await authHeaders(page)
+  // 开头兜底：清掉历史失败轮次留下的同前缀角色（每轮新建一个当「会失效的审批人」）
+  for (const r of (await apiData(page, 'GET', '/api/v1/roles', '角色列表', headers))
+    .filter((x: { roleCode: string }) => x.roleCode.startsWith('E2E_STALE_'))) {
+    await page.request.delete(`/api/v1/roles/${r.id}`, { headers, timeout: 5000 }).catch(() => null)
+  }
+  const adminId = (await apiData(page, 'GET', '/api/v1/users/me', '当前用户', headers)).id as number
+  const roleCode = `E2E_STALE_${suffix}`
+  const role = await apiData(page, 'POST', '/api/v1/roles', '建角色', headers,
+    { roleCode, roleName: `E2E失效审批人${suffix}`, description: 'e2e 提交时预检用' })
+
+  // 初审 = admin 本人，复审 = 上面的角色。角色此刻启用着：部署校验照过，实例照常发起并停在初审
+  await apiData(page, 'POST', '/api/v1/workflow/defs', '部署流程', headers, {
+    defKey: PRECHECK_KEY, name: 'E2E提交时预检',
+    definition: JSON.stringify({
+      nodes: [
+        { id: 'start', type: 'START' },
+        { id: 'a1', type: 'APPROVAL', name: '初审', assignee: { type: 'USER', value: String(adminId) } },
+        { id: 'a2', type: 'APPROVAL', name: '复审', assignee: { type: 'ROLE', value: roleCode } },
+        { id: 'end', type: 'END' },
+      ],
+      edges: [{ from: 'start', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'a2', to: 'end' }],
+    }),
+  })
+  const instance = await apiData(page, 'POST', '/api/v1/workflow/instances', '发起实例', headers,
+    { defKey: PRECHECK_KEY, bizType: 'E2E_PRECHECK', bizId: adminId, variables: {} })
+  expect(instance.currentNode).toBe('a1')
+  const task = (await apiData(page, 'GET', '/api/v1/workflow/tasks/my', '我的待办', headers))
+    .find((t: { instanceId: number; nodeId: string }) => t.instanceId === instance.id && t.nodeId === 'a1')
+  expect(task, '初审任务应派给 admin').toBeTruthy()
+
+  // 发布之后审批人失效：复审的角色被停用——编码不再下发给成员，没人能认领
+  await apiData(page, 'POST', `/api/v1/roles/${role.id}/disable`, '停用角色', headers)
+
+  await page.goto('/tasks')
+  const item = page.locator('.ant-list-item', { hasText: `#${task.id}` })
+  await expect(item).toBeVisible({ timeout: 30_000 })
+  await item.getByRole('button', { name: /通\s*过$/ }).click()
+  const modal = page.locator('.ant-modal:visible').filter({ hasText: `#${task.id}` })
+  const isAct = (r: Response) =>
+    r.url().includes(`/workflow/tasks/${task.id}/act`) && r.request().method() === 'POST'
+  let actResp = page.waitForResponse(isAct)
+  await page.locator('.ant-modal-footer').getByRole('button', { name: /通\s*过$/ }).click()
+  const rejected = await (await actResp).json()
+  expect(rejected.code, `审批人失效时通过应被拒: ${JSON.stringify(rejected)}`).toBe(3007)
+  expect(rejected.message)
+    .toBe(`下一节点的审批人现在没人能办理，无法通过：节点「复审」角色已停用: ${roleCode}`)
+  await expect(page.getByText(new RegExp(`下一节点的审批人现在没人能办理.*${roleCode}`))).toBeVisible()
+  // 什么都没动：弹窗不关、列表项还在、实例停在初审
+  await expect(modal).toBeVisible()
+  await expect(item).toBeVisible()
+  const unchanged = await apiData(page, 'GET', `/api/v1/workflow/instances/${instance.id}`, '实例详情', headers)
+  expect(unchanged.state).toBe('RUNNING')
+  expect(unchanged.currentNode).toBe('a1')
+
+  // 角色恢复启用：同一个弹窗再点通过 → 照常推进到复审
+  await apiData(page, 'POST', `/api/v1/roles/${role.id}/enable`, '启用角色', headers)
+  actResp = page.waitForResponse(isAct)
+  await page.locator('.ant-modal-footer').getByRole('button', { name: /通\s*过$/ }).click()
+  const approved = await okData(await actResp, '恢复后通过')
+  expect(approved.currentNode).toBe('a2')
+  await expect(page.getByText('已通过')).toBeVisible()
+  // 收尾：删掉本轮建的角色。实例停在复审等这个角色的成员——角色没有成员，这一单收不了尾（CI 每轮全新库）
+  await page.request.delete(`/api/v1/roles/${role.id}`, { headers, timeout: 5000 }).catch(() => null)
+})
+
+/** 审批交接专用流程键：初审 = admin 本人，复审 = 本轮新建的用户（停用 / 交接都发生在复审之前）。 */
+const HANDOVER_KEY = 'e2e_handover_flow'
+
+test('骨架14c：审批交接——停用时指定交接人，名下待办改派、在途流程之后走到他这一步时派给交接人；重新启用撤销；停用时没指定的可在列表里补；名下有未办结的审批时删除会提醒、确认照删', async ({ page }) => {
+  test.setTimeout(180_000)
+  const suffix = runSuffix()
+  await login(page)
+  const headers = await authHeaders(page)
+  const admin = await apiData(page, 'GET', '/api/v1/users/me', '当前用户', headers)
+  const adminId = admin.id as number
+  const adminLabel = admin.displayName ? `${admin.displayName}（${admin.username}）` : admin.username   // 交接人下拉里的选项
+  // 开头兜底：清掉历史失败轮次留下的同前缀用户——先带交接人停用（名下待办转给 admin，不留在要删的人身上）、
+  // 再启用（顺带撤销交接关系，不留孤儿交接行）、最后删
+  for (const u of (await apiData(page, 'GET', '/api/v1/users?page=1&pageSize=50&username=e2e_hv_', '用户列表', headers))
+    .list.filter((x: { username: string }) => x.username.startsWith('e2e_hv_'))) {
+    await page.request.post(`/api/v1/users/${u.id}/disable`, { headers, data: { handoverUserId: adminId }, timeout: 10_000 })
+      .catch(() => null)
+    await page.request.post(`/api/v1/users/${u.id}/enable`, { headers, timeout: 10_000 }).catch(() => null)
+    await page.request.delete(`/api/v1/users/${u.id}`, { headers, timeout: 5000 }).catch(() => null)
+  }
+  const username = `e2e_hv_leaver_${suffix}`
+  const leaverId = (await apiData(page, 'POST', '/api/v1/users', '建用户', headers, {
+    username, password: 'Probe12345', displayName: `交接探针${suffix}`, roleIds: [],
+  })).id as number
+
+  const pending = async () =>
+    apiData(page, 'GET', `/api/v1/users/${leaverId}/handover-pending`, '名下没办完的事', headers)
+  /** admin 的待办里，某个实例某个节点上的任务（不在就是 undefined——任务不在 admin 名下）。 */
+  const myTask = async (instanceId: number, nodeId: string) =>
+    (await apiData(page, 'GET', '/api/v1/workflow/tasks/my', '我的待办', headers))
+      .find((t: { instanceId: number; nodeId: string }) => t.instanceId === instanceId && t.nodeId === nodeId)
+  const start = async (bizId: number) => apiData(page, 'POST', '/api/v1/workflow/instances', '发起实例', headers,
+    { defKey: HANDOVER_KEY, bizType: 'E2E_HANDOVER', bizId, variables: {} })
+  const approve = async (instanceId: number, nodeId: string) => okData(await page.request.post(
+    `/api/v1/workflow/tasks/${(await myTask(instanceId, nodeId))!.id}/act`, { headers, data: { action: 'APPROVE' } }), '通过')
+
+  let deleted = false
+  try {
+    await apiData(page, 'POST', '/api/v1/workflow/defs', '部署流程', headers, {
+      defKey: HANDOVER_KEY, name: 'E2E审批交接',
+      definition: JSON.stringify({
+        nodes: [
+          { id: 'start', type: 'START' },
+          { id: 'a1', type: 'APPROVAL', name: '初审', assignee: { type: 'USER', value: String(adminId) } },
+          { id: 'a2', type: 'APPROVAL', name: '复审', assignee: { type: 'USER', value: String(leaverId) } },
+          { id: 'end', type: 'END' },
+        ],
+        edges: [{ from: 'start', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'a2', to: 'end' }],
+      }),
+    })
+    const base = Date.now()
+    const stuck = await start(base)       // 停在复审：待办挂在要停用的人名下
+    await approve(stuck.id, 'a1')
+    const running = await start(base + 1) // 停在初审：在途，之后会走到他这一步
+    expect(await myTask(stuck.id, 'a2')).toBeUndefined()   // 此刻任务在复审人名下，admin 看不到
+
+    await page.goto('/system/users')
+    const search = page.getByPlaceholder('按用户名搜索')
+    await search.fill(username)
+    await search.press('Enter')
+    const row = page.locator('tbody tr', { hasText: username })
+    await expect(row).toBeVisible({ timeout: 30_000 })
+    const isCall = (action: string) => (r: Response) =>
+      r.url().includes(`/api/v1/users/${leaverId}/${action}`) && r.request().method() === 'POST'
+
+    // ① 停用并指定交接人：弹窗先报出名下没办完的事（1 个待办、1 个在途流程），确认时带上交接人
+    await row.getByRole('button', { name: /^停\s*用$/ }).click()
+    const disableModal = page.locator('.ant-modal:visible').filter({ hasText: `停用用户 ${username}` })
+    await expect(disableModal.locator('strong')).toHaveText(['1', '1'])
+    await pickOption(page, disableModal.locator('.ant-select'), adminLabel)
+    let resp = page.waitForResponse(isCall('disable'))
+    await disableModal.locator('.ant-modal-footer').getByRole('button', { name: /^停\s*用$/ }).click()
+    const disabled = await resp
+    await okData(disabled, '停用并交接')
+    expect(disabled.request().postDataJSON()).toEqual({ handoverUserId: adminId })
+    await expect(page.getByText(`已停用，${adminLabel} 接手他名下的审批`)).toBeVisible()
+    expect(await pending()).toMatchObject({ openTasks: 0, runningInstances: 1, handoverTo: adminId })
+    // 名下待办改派给交接人，并留痕原审批人
+    expect(await myTask(stuck.id, 'a2')).toMatchObject({ assigneeId: adminId, transferredFrom: leaverId })
+    // 在途的那一单之后走到他这一步：任务直接派给交接人（预检按交接人查，不拦）
+    await approve(running.id, 'a1')
+    expect(await myTask(running.id, 'a2')).toMatchObject({ assigneeId: adminId, transferredFrom: leaverId })
+    await approve(stuck.id, 'a2')
+    await approve(running.id, 'a2')
+
+    // ② 重新启用：交接关系撤销——之后的任务回到他本人
+    resp = page.waitForResponse(isCall('enable'))
+    await row.getByRole('button', { name: /^启\s*用$/ }).click()
+    await okData(await resp, '启用')
+    await expect.poll(async () => (await pending()).handoverTo).toBeNull()
+    const back = await start(base + 2)
+    await approve(back.id, 'a1')
+    expect(await myTask(back.id, 'a2')).toBeUndefined()   // 回到复审人本人名下
+    expect(await pending()).toMatchObject({ openTasks: 1, handoverTo: null })
+
+    // ③ 停用时不指定交接人：只停用（不带请求体），待办留在停用的人名下；之后在列表里补指定
+    resp = page.waitForResponse(isCall('disable'))
+    await row.getByRole('button', { name: /^停\s*用$/ }).click()
+    await disableModal.locator('.ant-modal-footer').getByRole('button', { name: /^停\s*用$/ }).click()
+    const plain = await resp
+    await okData(plain, '只停用')
+    expect(plain.request().postData()).toBeNull()
+    await expect.poll(async () => (await pending()).openTasks).toBe(1)
+    expect((await pending()).handoverTo).toBeNull()
+
+    await row.getByRole('button', { name: '指定交接人' }).click()
+    const handoverModal = page.locator('.ant-modal:visible').filter({ hasText: `给 ${username} 指定交接人` })
+    const confirmHandover = handoverModal.locator('.ant-modal-footer').getByRole('button', { name: '指定交接人' })
+    await expect(confirmHandover).toBeDisabled()   // 没选人不给确认
+    await pickOption(page, handoverModal.locator('.ant-select'), adminLabel)
+    resp = page.waitForResponse(isCall('handover'))
+    await confirmHandover.click()
+    expect(await okData(await resp, '补指定交接人')).toMatchObject({ transferredTasks: 1 })
+    await expect(page.getByText(`已交接给 ${adminLabel}：改派 1 个待办，0 个在途流程之后会派给交接人`)).toBeVisible()
+    expect(await pending()).toMatchObject({ openTasks: 0, handoverTo: adminId })
+    expect(await myTask(back.id, 'a2')).toMatchObject({ assigneeId: adminId, transferredFrom: leaverId })
+    await approve(back.id, 'a2')
+
+    // ④ 删除时提醒（用户定：提醒归提醒，确认要删照删）：启用后待办回到他本人名下，点删除弹窗先点名——确认后照删
+    resp = page.waitForResponse(isCall('enable'))
+    await row.getByRole('button', { name: /^启\s*用$/ }).click()
+    await okData(await resp, '启用')
+    await expect.poll(async () => (await pending()).handoverTo).toBeNull()
+    const last = await start(base + 3)
+    await approve(last.id, 'a1')                       // 停在复审：待办又回到他本人名下
+    expect(await pending()).toMatchObject({ openTasks: 1, runningInstances: 0, handoverTo: null })
+
+    await row.getByRole('button', { name: /^删\s*除$/ }).click()
+    const deleteModal = page.locator('.ant-modal:visible').filter({ hasText: `删除用户 ${username}` })
+    await expect(deleteModal.locator('strong')).toHaveText(['1'])   // 1 个未办理的待办；没有会走到他这一步的在途流程，就不提
+    await expect(deleteModal.getByText(/个未办理的审批待办，删除后没有人能办，界面没有恢复入口。/)).toBeVisible()
+    await expect(deleteModal.getByText('建议先停用并指定交接人，再删除。')).toBeVisible()
+    // 等响应的 Promise 临点确认前再挂：挂早了，断言失败时它在后面超时拒绝，Playwright 当场判红并拆页面，finally 里的收尾请求发不出去
+    const deleteDone = page.waitForResponse((r: Response) =>
+      r.url().endsWith(`/api/v1/users/${leaverId}`) && r.request().method() === 'DELETE')
+    await deleteModal.locator('.ant-modal-footer').getByRole('button', { name: '确认删除' }).click()
+    await okData(await deleteDone, '删除用户')
+    deleted = true
+    await expect(page.getByText(`已删除 ${username}`)).toBeVisible()
+    await expect(row).toHaveCount(0)                   // 列表刷新后这一行没了
+    // 实例 last 停在复审等一个已删除的审批人：本地 dev 库里会留着（CI 每轮全新库），界面没有入口可收尾
+  } finally {
+    // 收尾：④ 之前失败（或没删成）——启用（顺带撤销交接关系，不留孤儿交接行）后删掉本轮建的用户；④ 已删过就不用管
+    if (!deleted) {
+      await apiData(page, 'POST', `/api/v1/users/${leaverId}/enable`, '启用', headers).catch(() => null)
+      await page.request.delete(`/api/v1/users/${leaverId}`, { headers, timeout: 5000 }).catch(() => null)
+    }
+  }
 })

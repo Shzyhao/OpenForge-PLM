@@ -118,8 +118,28 @@ public class UserController {
 
     @org.springframework.web.bind.annotation.PostMapping("/{id}/disable")
     @RequirePermission("user:manage")
-    public ApiResponse<SysUser> disable(@PathVariable Long id, HttpServletRequest httpRequest) {
-        return ApiResponse.ok(userAdminService.changeStatus(id, currentUserId(httpRequest), false));
+    public ApiResponse<SysUser> disable(@PathVariable Long id,
+                                        @RequestBody(required = false) Map<String, Long> body,
+                                        HttpServletRequest httpRequest) {
+        // body 可选：{"handoverUserId": 2}——名下的审批交给交接人（待办改派、在途流程之后走到他这一步时派给交接人）
+        return ApiResponse.ok(userAdminService.changeStatus(id, currentUserId(httpRequest), false,
+                body == null ? null : body.get("handoverUserId")));
+    }
+
+    /** 给已停用的用户指定 / 更换交接人（停用时没指定，或当时流程服务不可用没交接成）。body: {"toUserId": 2} */
+    @org.springframework.web.bind.annotation.PostMapping("/{id}/handover")
+    @RequirePermission("user:manage")
+    public ApiResponse<com.openforge.auth.service.UserAdminService.HandoverSummary> handover(
+            @PathVariable Long id, @RequestBody Map<String, Long> body, HttpServletRequest httpRequest) {
+        return ApiResponse.ok(userAdminService.handover(id, body.get("toUserId"), currentUserId(httpRequest)));
+    }
+
+    /** 名下没办完的事与现任交接人（停用 / 指定交接人弹窗的提示用）。 */
+    @org.springframework.web.bind.annotation.GetMapping("/{id}/handover-pending")
+    @RequirePermission("user:manage")
+    public ApiResponse<com.openforge.auth.service.UserAdminService.HandoverPending> handoverPending(
+            @PathVariable Long id) {
+        return ApiResponse.ok(userAdminService.handoverPending(id));
     }
 
     @org.springframework.web.bind.annotation.PostMapping("/{id}/reset-password")

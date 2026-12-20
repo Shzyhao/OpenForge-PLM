@@ -1,6 +1,7 @@
 package com.openforge.auth.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.openforge.auth.client.WorkflowHandoverClient;
 import com.openforge.auth.dto.CreateUserRequest;
 import com.openforge.auth.entity.SysRole;
 import com.openforge.auth.mapper.RoleMapper;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
@@ -40,6 +42,10 @@ class AccountAccessIntegrationTest {
 
     @Autowired
     private RoleMapper roleMapper;
+
+    /** 启停用会调流程服务撤销 / 建立审批交接（2026-12-20）：这里只关心账号本身，流程侧的调用替掉。 */
+    @MockBean
+    private WorkflowHandoverClient workflowHandoverClient;
 
     private Long createEngineer(String username) {
         SysRole engineer = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()

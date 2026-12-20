@@ -28,6 +28,11 @@ public class WorkflowController {
 
     private final WorkflowEngine engine;
 
+    private final com.openforge.workflow.service.HandoverService handoverService;
+    private final com.openforge.workflow.service.DelegateService delegateService;
+    /** 内部接口的请求体解析：令牌校验过了才用（见 parseBody）。 */
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
     @PostMapping("/defs")
     @RequirePermission("workflow:manage")
     public ApiResponse<WorkflowDef> deploy(@jakarta.validation.Valid @RequestBody DeployRequest request,
@@ -113,10 +118,75 @@ public class WorkflowController {
         return ApiResponse.ok(instance);
     }
 
+    // ===== 审批交接（2026-12-20）：auth 在停用 / 启用用户时调用 =====
+
+    /** 指定 / 更换交接人：名下未办理的待办改派、之后在途流程走到他这一步时任务派给交接人、委托规则失效。 */
+    // 请求体先收原文，令牌校验过了才解析（parseBody）；必填项在服务层判
+    @org.springframework.web.bind.annotation.PostMapping("/internal/handovers")
+    public ApiResponse<com.openforge.workflow.service.HandoverService.Result> internalHandover(
+            @RequestBody(required = false) String body,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternalToken(token);
+        HandoverRequest request = parseBody(body, HandoverRequest.class);
+        return ApiResponse.ok(handoverService.handover(request.getFromUserId(), request.getToUserId(),
+                request.getOperatorId(), request.getReason()));
+    }
+
+    /** 撤销交接关系（用户重新启用时）；已转出去的待办不收回。 */
+    @org.springframework.web.bind.annotation.DeleteMapping("/internal/handovers/{fromUserId}")
+    public ApiResponse<Boolean> internalRevoke(
+            @PathVariable Long fromUserId,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternalToken(token);
+        return ApiResponse.ok(handoverService.revoke(fromUserId));
+    }
+
+    /**
+     * 让某人发出的委托规则全部失效（auth 在停用 / 删除用户时调，停用时不指定交接人的也调）。
+     * 请求体先收原文：令牌校验先于请求体校验；用户 id 必须是整数（字符串 / 小数不认）。
+     */
+    @org.springframework.web.bind.annotation.PostMapping("/internal/delegations/expire")
+    public ApiResponse<Integer> internalExpireDelegations(
+            @RequestBody(required = false) String body,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternalToken(token);
+        com.fasterxml.jackson.databind.JsonNode userId =
+                parseBody(body, com.fasterxml.jackson.databind.JsonNode.class).get("userId");
+        if (userId == null || !userId.isIntegralNumber() || !userId.canConvertToLong()) {
+            throw new com.openforge.common.api.BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT,
+                    userId == null ? "缺少用户 id" : "用户 id 须为整数");
+        }
+        return ApiResponse.ok(delegateService.disableAllFrom(userId.asLong()));
+    }
+
+    /** 名下没办完的事（停用弹窗的提示用）：未办理的待办数、在途流程里之后还要走到他这一步的实例数、现任交接人。 */
+    @org.springframework.web.bind.annotation.GetMapping("/internal/handovers/{fromUserId}/pending")
+    public ApiResponse<com.openforge.workflow.service.HandoverService.Pending> internalPending(
+            @PathVariable Long fromUserId,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Internal-Token", required = false) String token) {
+        requireInternalToken(token);
+        return ApiResponse.ok(handoverService.pending(fromUserId));
+    }
+
     /** 与本模块 yml 及 mono yml 定义的键位一致（2026-11-29 五域审查实锤：原读 openforge.internal.token，
      *  该键仅 auth/mono 的 yml 有定义——独立部署形态下自定义 INTERNAL_TOKEN 后，ECR/图纸提交发起流程恒 401）。 */
     @Value("${openforge.security.internal-token:openforge-internal-dev-token}")
     private String internalToken;
+
+    /**
+     * 内部接口的请求体：先收原文，令牌校验过了再解析。@RequestBody 的对象 / Map 在参数解析阶段就反序列化，
+     * 畸形请求体会赶在令牌校验之前报「请求体 JSON 不合法」——约定是令牌校验先于请求体校验。
+     */
+    private <T> T parseBody(String body, Class<T> type) {
+        if (body == null || body.isBlank()) {
+            throw new com.openforge.common.api.BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "缺少请求体");
+        }
+        try {
+            return objectMapper.readValue(body, type);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new com.openforge.common.api.BizException(com.openforge.common.api.ErrorCode.INVALID_ARGUMENT, "请求体 JSON 不合法");
+        }
+    }
 
     private void requireInternalToken(String token) {
         if (internalToken == null || internalToken.isBlank() || !internalToken.equals(token)) {
@@ -152,5 +222,14 @@ public class WorkflowController {
         @NotBlank
         private String action;  // APPROVE / REJECT
         private String comment;
+    }
+
+    @Data
+    public static class HandoverRequest {
+        private Long fromUserId;
+        private Long toUserId;
+        /** 操作人（内部调用不带 X-User-Id，由调用方透传，留痕用） */
+        private Long operatorId;
+        private String reason;
     }
 }

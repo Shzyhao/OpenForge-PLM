@@ -22,8 +22,12 @@ import java.util.List;
 public class DelegateService {
 
     private final WorkflowDelegateMapper delegateMapper;
+    private final com.openforge.security.PrincipalQueryClient principalQueryClient;
 
-    @Transactional
+    /**
+     * 不带事务：建规则之前要按目录查委托人现在能不能办，那是 HTTP。停用 / 删除即令委托规则失效（用户 2026-12-20 定）——
+     * 网关对账号状态有缓存，刚被停用的人拿着旧令牌还进得来；这里按目录的当下状态拦，不给「停用之后新建的规则」留口子。
+     */
     public WorkflowDelegate create(Long principalId, Long agentId, String defKey,
                                    LocalDateTime startTime, LocalDateTime endTime, String remark) {
         if (principalId == null) {
@@ -41,6 +45,7 @@ public class DelegateService {
         if (endTime != null && endTime.isBefore(startTime)) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "结束时间不能早于开始时间");
         }
+        requireUsablePrincipal(principalId);
         WorkflowDelegate rule = new WorkflowDelegate();
         rule.setTenantId(TenantContext.getTenantId());
         rule.setPrincipalId(principalId);
@@ -52,6 +57,26 @@ public class DelegateService {
         rule.setRemark(remark);
         delegateMapper.insert(rule);
         return rule;
+    }
+
+    /**
+     * 委托人须现在就能办：账号停用 / 所在租户停用 / 不在当前范围内都建不了规则；
+     * 目录不可达同样拒绝（fail-closed，与运行期预检一致）。
+     */
+    private void requireUsablePrincipal(Long principalId) {
+        com.openforge.security.PrincipalResolution resolved =
+                principalQueryClient.resolve(List.of(), List.of(principalId));
+        com.openforge.security.PrincipalResolution.ResolvedUser user =
+                resolved == null || resolved.users() == null ? null
+                        : resolved.users().stream().filter(u -> principalId.equals(u.userId())).findFirst().orElse(null);
+        if (user == null) {
+            throw new BizException(ErrorCode.FORBIDDEN, "账号不存在或不在当前范围内，不能新建委托规则");
+        }
+        if (!user.active()) {
+            boolean tenantDisabled = Integer.valueOf(ErrorCode.TENANT_DISABLED.getCode()).equals(user.disabledCode());
+            throw new BizException(ErrorCode.FORBIDDEN,
+                    tenantDisabled ? "所在租户已停用，不能新建委托规则" : "账号已停用，不能新建委托规则");
+        }
     }
 
     /** 我发出 + 指给我的规则（租户内）。 */
@@ -96,6 +121,20 @@ public class DelegateService {
             wrapper.eq(WorkflowDelegate::getTenantId, tenantId);
         }
         return delegateMapper.selectList(wrapper);
+    }
+
+    /**
+     * 某人发出的委托规则全部失效，返回失效的条数。账号停用 / 删除、审批交接时由 auth 调过来——
+     * 停用即意味着进不来系统，委托不再是兜底（用户 2026-12-20 定）。
+     */
+    public int disableAllFrom(Long principalId) {
+        if (principalId == null) {
+            return 0;
+        }
+        return delegateMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<WorkflowDelegate>()
+                .eq(WorkflowDelegate::getPrincipalId, principalId)
+                .eq(WorkflowDelegate::getEnabled, 1)
+                .set(WorkflowDelegate::getEnabled, 0));
     }
 
     /** 任务代办办理权限：principal→agent 是否有覆盖该 defKey 的生效规则。 */
