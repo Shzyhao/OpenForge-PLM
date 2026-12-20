@@ -8,15 +8,16 @@
 #
 # 判定锚点（保留 vs 清理的边界）：
 #   保留 = 运行中容器引用的镜像/卷/网络 + openforge-* 自建镜像（prod 部署产物）
-#          + KEEP_IMAGES 点名的镜像（默认是 Testcontainers 用例依赖、而本机网络拉不回来的）
+#          + KEEP_IMAGES 点名的镜像（默认是 Testcontainers 用例依赖；本机网络对 Docker Hub 时通时断）
 #   清理 = 停止容器、悬空镜像、构建缓存、无容器挂载的孤儿卷、
 #          非 openforge 前缀且不被任何容器使用的镜像（基础镜像需要时重拉，分钟级）
 set +e
 MODE="${1:-audit}"
 # 额外保留清单（空白分隔的 repo:tag）。默认保 RocketMQ：事件总线的两个容器用例
-# （ConnectorEventBrokerLoopTest / KnowledgeEventBrokerLoopTest）要起它，而本机当前网络拉不回这个镜像——
-# Testcontainers 升到 1.21.x 之后这两个用例在本机是真跑的，清掉镜像后本地 mvn verify 会红在拉镜像那一步
-# （CI 的网络能拉，不受影响）。确认网络能拉了、要连它一起清：KEEP_IMAGES=" " ./scripts/docker-audit.sh clean
+# （ConnectorEventBrokerLoopTest / KnowledgeEventBrokerLoopTest）要起它，而本机网络对 Docker Hub
+# 时通时断——Testcontainers 升到 1.21.x 之后这两个用例在本机是真跑的，镜像不在、又拉不到时
+# 本地 mvn verify 会红在拉镜像那一步（CI 的网络能拉，不受影响）。
+# 动手前先 docker pull 试一下：当前网络能拉、要连它一起清：KEEP_IMAGES=" " ./scripts/docker-audit.sh clean
 KEEP_IMAGES="${KEEP_IMAGES-apache/rocketmq:5.3.1}"
 
 keep_match() { local r; for r in $KEEP_IMAGES; do [ "$r" = "$1" ] && return 0; done; return 1; }
@@ -47,7 +48,7 @@ fi
 PROTECTED=$(docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | while read -r repo size; do
     keep_match "$repo" && echo "    ✓ $repo  $size"
   done)
-[ -n "$PROTECTED" ] && echo "  受保护（KEEP_IMAGES：测试依赖、本机拉不回，clean 不删）：" && echo "$PROTECTED"
+[ -n "$PROTECTED" ] && echo "  受保护（KEEP_IMAGES：测试依赖、防网络拉不到，clean 不删）：" && echo "$PROTECTED"
 DANGLING=$(docker images -f dangling=true -q)
 [ -n "$DANGLING" ] && echo "  悬空镜像（必清）：$(echo "$DANGLING" | wc -l) 个" || echo "  ✓ 无悬空镜像"
 

@@ -206,8 +206,10 @@
   `testcontainers-bom` 且排在 `spring-boot-dependencies` 之前——import 进来的 BOM 对同一个制品先声明的生效，
   Boot 的 BOM 也是 import 方式，只在属性里改 `testcontainers.version` 不起作用。之后不带任何参数，PG 容器用例
   （auth / connector / metadata）与 RocketMQ 容器用例（connector / knowledge 的事件总线回路）在本机真跑；
-  按环境变量门控的 Nacos 用例照旧跳过。`apache/rocketmq:5.3.1` 是事件总线用例的必需镜像、本机网络拉不回，
-  `scripts/docker-audit.sh` 的 clean 模式默认保留它（`KEEP_IMAGES`，置空则一并清）。
+  按环境变量门控的 Nacos 用例照旧跳过。容器用例依赖 `postgres:16-alpine`、`testcontainers/ryuk` 与
+  `apache/rocketmq:5.3.1`，本机网络对 Docker Hub 时通时断——镜像不在、又拉不到时本地 verify 会红在拉镜像那一步。
+  `scripts/docker-audit.sh` 的 clean 模式默认保留 rocketmq（`KEEP_IMAGES`，置空则一并清）；动手前先 `docker pull`
+  试一下这三个能不能拉，能拉就一并清，拉不到就留着。
   2026-12-19 实纱：PostgreSQL 容器用例在本机因此一直没真跑，一跑就翻出新写的断言设计错了（样本名里 `CNC`
   后面是下划线，按字面搜 `CNC%` 本就该是 0 条，却写成期望 1）——「不转义时会命中几条」的推理要对着样本数据核。
 - 断言失败先看 surefire 报告实值再改断言——多次「失败」其实是测试构造错，不是实现问题。
