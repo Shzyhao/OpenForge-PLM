@@ -35,7 +35,7 @@ class WorkflowEngineIntegrationTest {
     @MockBean
     private PermissionQueryClient permissionQueryClient;
 
-    /** 审批人目录（部署前校验用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
+    /** 审批人目录（部署前校验 / 运行期预检用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
     @MockBean
     private PrincipalQueryClient principalQueryClient;
 

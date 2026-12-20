@@ -5,6 +5,7 @@ import com.openforge.common.api.ErrorCode;
 import com.openforge.security.PermissionQueryClient;
 import com.openforge.security.PrincipalQueryClient;
 import com.openforge.security.PermissionView;
+import com.openforge.security.PrincipalResolution;
 import com.openforge.workflow.client.WorkflowNotifyClient;
 import com.openforge.workflow.entity.WorkflowDelegate;
 import com.openforge.workflow.entity.WorkflowInstance;
@@ -27,6 +28,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.when;
 
 /**
@@ -51,7 +53,7 @@ class DelegateIntegrationTest {
     @MockBean
     private PermissionQueryClient permissionQueryClient;
 
-    /** 审批人目录（部署前校验用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
+    /** 审批人目录（部署前校验 / 运行期预检用）：角色与账号在 auth 侧，这里一律按「存在且在用」应答。 */
     @MockBean
     private PrincipalQueryClient principalQueryClient;
 
@@ -110,6 +112,32 @@ class DelegateIntegrationTest {
                 .isInstanceOf(BizException.class).hasMessageContaining("结束时间不能早于开始时间");
         assertThatThrownBy(() -> rule(7L, 1L, null, null, null, null))
                 .isInstanceOf(BizException.class).hasMessageContaining("开始时间必填");
+    }
+
+    @Test
+    @DisplayName("委托人账号已停用 / 所在租户已停用 / 不在范围内 / 目录不可达：建不了委托规则（按目录的当下状态拦，不看网关的账号缓存）")
+    void unusablePrincipalCannotCreateRules() {
+        when(principalQueryClient.resolve(anyCollection(), org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(7L))))
+                .thenReturn(new PrincipalResolution(List.of(), List.of(new PrincipalResolution.ResolvedUser(7L, false, 2003))));
+        assertThatThrownBy(() -> rule(7L, 1L, null, LocalDateTime.now(), null, null))
+                .isInstanceOf(BizException.class).hasMessage("账号已停用，不能新建委托规则");
+        when(principalQueryClient.resolve(anyCollection(), org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(7L))))
+                .thenReturn(new PrincipalResolution(List.of(), List.of(new PrincipalResolution.ResolvedUser(7L, false, 2007))));
+        assertThatThrownBy(() -> rule(7L, 1L, null, LocalDateTime.now(), null, null))
+                .isInstanceOf(BizException.class).hasMessage("所在租户已停用，不能新建委托规则");
+        when(principalQueryClient.resolve(anyCollection(), org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(7L))))
+                .thenReturn(new PrincipalResolution(List.of(), List.of()));
+        assertThatThrownBy(() -> rule(7L, 1L, null, LocalDateTime.now(), null, null))
+                .isInstanceOf(BizException.class).hasMessage("账号不存在或不在当前范围内，不能新建委托规则");
+        when(principalQueryClient.resolve(anyCollection(), org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(7L))))
+                .thenThrow(new BizException(ErrorCode.FORBIDDEN, "权限服务暂不可用，请稍后重试"));
+        assertThatThrownBy(() -> rule(7L, 1L, null, LocalDateTime.now(), null, null))
+                .isInstanceOf(BizException.class).hasMessage("权限服务暂不可用，请稍后重试");
+        assertThat(delegateMapper.selectCount(null)).isZero();
+
+        when(principalQueryClient.resolve(anyCollection(), org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(7L))))
+                .thenReturn(new PrincipalResolution(List.of(), List.of(new PrincipalResolution.ResolvedUser(7L, true, null))));
+        assertThat(rule(7L, 1L, null, LocalDateTime.now(), null, null).getEnabled()).isEqualTo(1); // 账号在用照常建
     }
 
     @Test
