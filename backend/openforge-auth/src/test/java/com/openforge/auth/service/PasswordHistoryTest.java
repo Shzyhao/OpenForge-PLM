@@ -40,7 +40,8 @@ class PasswordHistoryTest {
 
     @BeforeEach
     void setUp() {
-        service = new UserAdminService(userMapper, null, null, null, encoder, historyMapper, securityLogService);
+        service = new UserAdminService(userMapper, null, null, null, encoder, historyMapper, securityLogService,
+                null, null, null);
         ReflectionTestUtils.setField(service, "passwordExpiryDays", 180);
     }
 

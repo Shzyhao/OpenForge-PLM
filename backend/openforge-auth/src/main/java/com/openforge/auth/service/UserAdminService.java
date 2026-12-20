@@ -2,6 +2,7 @@ package com.openforge.auth.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.openforge.auth.client.WorkflowHandoverClient;
 import com.openforge.auth.dto.CreateUserRequest;
 import com.openforge.auth.dto.PageResponse;
 import com.openforge.auth.entity.SysUser;
@@ -18,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,6 +28,8 @@ import java.util.List;
  * 用户管理（方案 D 组 + A3 admin 保护矩阵）。
  * 保护规则：目标为 SUPER（固定 admin）时——除 admin 本人外的任何操作一律拒绝；
  * admin 永不可停用/删除；任何用户不可删除自己。
+ * 启停用带审批交接（2026-12-20，用户定）：停用时可指定交接人接手名下的审批，重新启用时撤销交接关系；
+ * 停用 / 删除即令他发出的委托规则失效（失效不了就不停用 / 不删）。
  */
 @Slf4j
 @Service
@@ -39,6 +43,9 @@ public class UserAdminService {
     private final PasswordEncoder passwordEncoder;
     private final com.openforge.auth.mapper.PasswordHistoryMapper passwordHistoryMapper;
     private final SecurityLogService securityLogService;
+    private final HandoverCoordinator handovers;
+    private final TransactionTemplate transactionTemplate;
+    private final com.openforge.auth.mapper.TenantMapper tenantMapper;
 
     @Value("${openforge.security.password-expiry-days:180}")
     private int passwordExpiryDays;
@@ -223,24 +230,133 @@ public class UserAdminService {
                 String.valueOf(userId), "用户 " + user.getUsername() + " 更新了自己的联系邮箱");
     }
 
-    // ===== D4 启停用 =====
+    // ===== D4 启停用（2026-12-20 起带审批交接） =====
 
-    @Transactional
+    /** 不指定交接人的启停：停用不建交接（委托规则照常失效；名下的审批之后可在用户列表里对该用户「指定交接人」）；启用先撤销交接关系。 */
     public SysUser changeStatus(Long id, Long operatorId, boolean enable) {
+        return changeStatus(id, operatorId, enable, null);
+    }
+
+    /**
+     * 启停用。不带事务：启用要先撤销交接关系、停用要（可选）把名下的审批交给交接人，都是调流程服务的 HTTP，
+     * 按约定放在事务之外；状态与审计落库那一小段自己开事务。
+     * - 停用：先让他发出的委托规则失效（用户 2026-12-20 定：停用即失效，不管有没有交接人；失效不了就不停用），
+     *   再落停用；指定了交接人的，停用之后交接，交接没做成如实报错——人已经停了，可在用户列表里对该用户重试。
+     * - 启用：先撤销交接关系，撤不掉就不启用（否则启用之后他的审批还会派给交接人）；已转出去的待办不收回。
+     */
+    public SysUser changeStatus(Long id, Long operatorId, boolean enable, Long handoverUserId) {
         SysUser target = require(id);
+        assertCanChangeStatus(id, operatorId, target);
+        if (enable) {
+            handovers.revokeBeforeEnable(id, target.getTenantId());
+        } else {
+            if (handoverUserId != null) {
+                assertUsableHandoverTarget(target, handoverUserId);
+            }
+            // 停用即令他发出的委托规则失效：放在停用之前，失效不了就不停用（指定了交接人的，交接时会再失效一遍，幂等）
+            handovers.expireDelegations(id, target.getTenantId());
+        }
+        transactionTemplate.executeWithoutResult(status -> doChangeStatus(id, operatorId, enable, target));
+        if (!enable && handoverUserId != null) {
+            try {
+                handovers.handover(id, handoverUserId, operatorId, "停用时指定交接人", target.getTenantId());
+            } catch (BizException e) {
+                throw new BizException(ErrorCode.HANDOVER_INCOMPLETE, "用户已停用，但交接没有完成：" + e.getMessage()
+                        + "；可在用户列表里对该用户「指定交接人」重试");
+            }
+        }
+        return target;
+    }
+
+    private void assertCanChangeStatus(Long id, Long operatorId, SysUser target) {
         if ("SUPER".equals(target.getUserType())) {
             throw new BizException(ErrorCode.FORBIDDEN, "固定管理员账号不可停用");
         }
         if (id.equals(operatorId)) {
             throw new BizException(ErrorCode.FORBIDDEN, "不能停用自己的账号");
         }
+    }
+
+    /** 状态与审计落库（原来 changeStatus 的方法体），调用方负责事务。 */
+    private void doChangeStatus(Long id, Long operatorId, boolean enable, SysUser target) {
         target.setStatus(enable ? "ACTIVE" : "DISABLED");
         userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
                 .eq(SysUser::getId, id)
                 .set(SysUser::getStatus, target.getStatus()));
         securityLogService.audit(operatorId, enable ? "USER_ENABLE" : "USER_DISABLE", "USER",
                 String.valueOf(id), (enable ? "启用" : "停用") + "用户 " + target.getUsername());
-        return target;
+    }
+
+    // ===== 审批交接（2026-12-20，用户定）：给已停用的用户指定 / 更换交接人 =====
+
+    public record HandoverSummary(int transferredTasks, long runningInstances) {
+    }
+
+    /** 停用 / 指定交接人弹窗的提示用：他名下没办完的事与现任交接人。 */
+    public record HandoverPending(long openTasks, long runningInstances, Long handoverTo, String handoverName) {
+    }
+
+    /**
+     * 给已停用的用户指定 / 更换交接人：名下未办理的待办改派、在途流程之后走到他这一步时任务派给交接人、
+     * 他的委托规则失效。在用的用户不走这里（停用时指定）。
+     */
+    public HandoverSummary handover(Long fromUserId, Long toUserId, Long operatorId) {
+        if (toUserId == null) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "请选择交接人");
+        }
+        SysUser from = require(fromUserId);
+        if (!"DISABLED".equals(from.getStatus())) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "该用户没有停用，无需交接（停用时可直接指定交接人）");
+        }
+        SysUser to = assertUsableHandoverTarget(from, toUserId);
+        WorkflowHandoverClient.Result result = handovers.handover(fromUserId, toUserId, operatorId, "指定交接人",
+                from.getTenantId());
+        int transferred = result == null ? 0 : result.transferredTasks();
+        securityLogService.audit(operatorId, "USER_HANDOVER", "USER", String.valueOf(fromUserId),
+                "指定交接人：" + from.getUsername() + " 的审批交给 " + to.getUsername()
+                        + "（改派待办 " + transferred + " 个）");
+        log.info("handover: user {} -> {} by operator {}, transferred {}", fromUserId, toUserId, operatorId, transferred);
+        return new HandoverSummary(transferred, result == null ? 0 : result.runningInstances());
+    }
+
+    public HandoverPending handoverPending(Long id) {
+        SysUser user = require(id);
+        WorkflowHandoverClient.Pending pending = handovers.pending(id, user.getTenantId());
+        Long handoverTo = pending == null ? null : pending.handoverTo();
+        String handoverName = null;
+        if (handoverTo != null) {
+            SysUser current = userMapper.selectById(handoverTo);
+            handoverName = current == null ? null
+                    : (current.getDisplayName() == null || current.getDisplayName().isBlank()
+                            ? current.getUsername() : current.getDisplayName());
+        }
+        return new HandoverPending(pending == null ? 0 : pending.openTasks(),
+                pending == null ? 0 : pending.runningInstances(), handoverTo, handoverName);
+    }
+
+    /**
+     * 交接人必须是与被交接人同租户、在用的账号，且不能是本人；所在租户也须在用（与登录口径一致，平台租户不校验）。
+     * 在 auth 这边就拦下：等到流程侧按目录再查时才被拒，人已经停了。同租户——实例按租户隔离，
+     * 别的租户的人接了手也打不开那一单。不存在 / 超出操作者可见范围一律按「用户不存在」应答。
+     */
+    private SysUser assertUsableHandoverTarget(SysUser from, Long handoverUserId) {
+        if (handoverUserId.equals(from.getId())) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "交接人不能是本人");
+        }
+        SysUser handover = require(handoverUserId);
+        if (!java.util.Objects.equals(handover.getTenantId(), from.getTenantId())) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "交接人必须是同一租户的账号");
+        }
+        if (!"ACTIVE".equals(handover.getStatus())) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "交接人账号已停用，不能作为交接人");
+        }
+        if (handover.getTenantId() != null && handover.getTenantId() != 0L) {
+            com.openforge.auth.entity.SysTenant tenant = tenantMapper.selectById(handover.getTenantId());
+            if (tenant == null || !Integer.valueOf(1).equals(tenant.getEnabled())) {
+                throw new BizException(ErrorCode.INVALID_ARGUMENT, "交接人所属租户已停用，不能作为交接人");
+            }
+        }
+        return handover;
     }
 
     // ===== D5 重置密码 =====
@@ -273,7 +389,10 @@ public class UserAdminService {
 
     // ===== D6 删除 =====
 
-    @Transactional
+    /**
+     * 删除用户。不带事务：删之前先让他发出的委托规则失效（与停用同理，用户 2026-12-20 定），那是调流程服务的 HTTP；
+     * 失效不了就不删。名下有未办结的审批不拦——界面上提醒，确认后照删（用户定）。
+     */
     public void delete(Long id, Long operatorId) {
         SysUser target = require(id);
         if ("SUPER".equals(target.getUserType())) {
@@ -282,6 +401,12 @@ public class UserAdminService {
         if (id.equals(operatorId)) {
             throw new BizException(ErrorCode.FORBIDDEN, "不能删除自己的账号");
         }
+        handovers.expireDelegations(id, target.getTenantId());
+        transactionTemplate.executeWithoutResult(status -> doDelete(id, operatorId, target));
+    }
+
+    /** 角色绑定与用户行删除 + 审计（原来 delete 的方法体），调用方负责事务。 */
+    private void doDelete(Long id, Long operatorId, SysUser target) {
         userRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getUserId, id));
         userMapper.deleteById(id);
         securityLogService.audit(operatorId, "USER_DELETE", "USER",
@@ -321,10 +446,12 @@ public class UserAdminService {
         log.info("password changed by user {}", user.getUsername());
     }
 
-    /** 批量启停（方案 D9）：逐个走保护矩阵，任一被拒整体回滚（事务内）。 */
-    @Transactional
+    /**
+     * 批量启停（方案 D9）：逐个走保护矩阵，任一被拒整体不变（状态与审计在一个事务里）。
+     * 启用同样先撤销交接关系（HTTP，事务外）：先过完保护矩阵再逐个撤销，免得撤到一半才被拒。
+     */
     public java.util.List<String> changeStatusBatch(java.util.List<Long> ids, Long operatorId, boolean enable) {
-        java.util.List<String> changed = new java.util.ArrayList<>();
+        java.util.List<SysUser> targets = new java.util.ArrayList<>();
         for (Long id : ids) {
             SysUser target = require(id);
             if ("SUPER".equals(target.getUserType())) {
@@ -333,6 +460,62 @@ public class UserAdminService {
             if (id.equals(operatorId)) {
                 throw new BizException(ErrorCode.FORBIDDEN, "不能停用自己的账号: " + target.getUsername());
             }
+            targets.add(target);
+        }
+        if (!enable) {
+            // 批量停用同样先让每个人发出的委托规则失效；有一个人失效不了，整批不执行（此时谁的状态都还没动），
+            // 但排在他前面的人规则已经失效了——提示里点名
+            java.util.List<String> expired = new java.util.ArrayList<>();
+            try {
+                for (SysUser target : targets) {
+                    handovers.expireDelegations(target.getId(), target.getTenantId());
+                    expired.add(target.getUsername());
+                }
+            } catch (RuntimeException e) {
+                if (expired.isEmpty()) {
+                    throw e;
+                }
+                String reason = e.getMessage() == null ? "批量停用没有执行" : e.getMessage();
+                throw new BizException(ErrorCode.INTERNAL_ERROR, reason + "；批量停用没有执行（谁的状态都还没动），"
+                        + "但以下用户发出的委托规则已经失效，重新停用会一并完成，不再停用的话他们的委托不会自动恢复："
+                        + String.join("、", expired));
+            }
+        }
+        java.util.List<String> revoked = new java.util.ArrayList<>();
+        if (enable) {
+            for (SysUser target : targets) {
+                try {
+                    if (handovers.revokeBeforeEnable(target.getId(), target.getTenantId())) {
+                        revoked.add(target.getUsername());
+                    }
+                } catch (RuntimeException e) {
+                    throw batchInterrupted(revoked, e);
+                }
+            }
+        }
+        try {
+            return transactionTemplate.execute(status -> doChangeStatusBatch(targets, operatorId, enable));
+        } catch (RuntimeException e) {
+            throw batchInterrupted(revoked, e);
+        }
+    }
+
+    /** 批量启用走到一半失败：已经撤了交接关系的人还停着，他们的在途流程此刻没人接——提示里点名，让操作者接着处理。 */
+    private RuntimeException batchInterrupted(java.util.List<String> revoked, RuntimeException e) {
+        if (revoked.isEmpty()) {
+            return e;
+        }
+        String reason = e instanceof BizException ? e.getMessage() : String.valueOf(e.getMessage());
+        return new BizException(ErrorCode.INTERNAL_ERROR, (reason == null ? "批量启用没有完成" : reason)
+                + "；以下用户的交接关系已撤销、但仍处于停用状态，请重新启用或对他们「指定交接人」："
+                + String.join("、", revoked));
+    }
+
+    private java.util.List<String> doChangeStatusBatch(java.util.List<SysUser> targets, Long operatorId,
+                                                       boolean enable) {
+        java.util.List<String> changed = new java.util.ArrayList<>();
+        for (SysUser target : targets) {
+            Long id = target.getId();
             target.setStatus(enable ? "ACTIVE" : "DISABLED");
             userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SysUser>()
                     .eq(SysUser::getId, id)

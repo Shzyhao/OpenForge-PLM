@@ -43,6 +43,9 @@ openforge:
     # 接收方键位与调用方（openforge.security.internal-token）双源同 env——
     # 评审实锤：两键全仓无 yml 定义，INTERNAL_TOKEN 轮换曾致回环/注册全 401
     token: ${INTERNAL_TOKEN:openforge-internal-dev-token}
+  workflow:
+    # 审批交接（2026-12-20）：停用 / 启用用户时调流程服务。mono fat jar 遮蔽模块 yml，那边已另行声明
+    base-url: ${WORKFLOW_SERVICE_URI:http://localhost:8084}
   security:
     # 自助注册默认关闭：用户由管理员手动创建（权限完善方案 D8）
     open-registration: ${OPEN_REGISTRATION:false}

@@ -16,6 +16,8 @@ spring:
     password: ""
 
 openforge:
+  workflow:
+    base-url: http://localhost:0   # 测试中 WorkflowHandoverClient 被 MockBean 替换
   security:
     open-registration: true   # 注册逻辑单测需要；默认关闭语义由专项测试验证
   jwt:
