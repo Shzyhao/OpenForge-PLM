@@ -6,7 +6,8 @@ import { apiData, authHeaders, login, okData, runSuffix, searchAndPick } from '.
  * 「权限矩阵 → 新用户 → 菜单与路由 → 后端鉴权」这条链路只有拼起来才能验：
  * - 骨架15 角色：新建（描述要落库）→ 权限矩阵保存与回显 → 成员弹窗（搜索添加 / 移除 / 未提交选择不残留）→
  *   有成员的角色删不掉 → 新用户首登强制改密（改不掉就进不了系统；改完登录页有引导）→ 菜单与路由按授权收敛、
- *   接口越权被拒 → 角色停用即失去权限、启用即恢复 → 主动改密会话延续（换发令牌）→ 删除用户 / 角色须二次确认；
+ *   接口越权被拒 → 角色停用即失去权限、启用即恢复 → 主动改密会话延续（换发令牌）→ 删除用户 / 角色须二次确认
+ *   （删用户先查名下在办的审批；有未办结的提醒、确认照删见骨架14c）；
  * - 骨架16 租户：开通流水线（租户 + 初始管理员单事务）→ 凭据一次性展示 → 租户管理员的平台级操作被拒、
  *   只见本租户用户 → 停用租户后其用户登录被拒 → 启用即恢复。
  *
@@ -314,9 +315,10 @@ test('骨架15：角色权限 → 新用户首登强制改密 → 菜单/路由/
     const deleteUserResp = page.waitForResponse(
       (r) => r.url().includes(`/api/v1/users/${userId}`) && r.request().method() === 'DELETE')
     await userRow.getByRole('button', { name: /^删\s*除$/ }).click()
-    const deleteUserConfirm = confirmTitled(page, new RegExp(`删除用户 ${USERNAME}`))
-    await expect(deleteUserConfirm).toBeVisible()
-    await deleteUserConfirm.getByRole('button', { name: '确认删除' }).click()
+    // 删除弹窗（2026-12-20 改成受控弹窗）：先查名下在办的审批再给确认——这个用户没有在办的审批，报「没有」
+    const deleteUserModal = modalTitled(page, new RegExp(`删除用户 ${USERNAME}`))
+    await expect(deleteUserModal.getByText('他名下没有未办理的审批，也没有在途流程会走到他这一步。')).toBeVisible()
+    await deleteUserModal.getByRole('button', { name: '确认删除' }).click()
     await okData(await deleteUserResp, '删除用户')
     await expect(userRow).toBeHidden()
 
