@@ -36,6 +36,7 @@ public enum ErrorCode {
     META_OBJECT_KEY_EXISTS(3010, "元对象键已存在"),
     META_FIELD_INVALID(3011, "字段定义不合法"),
     META_REF_OBJECT_NOT_FOUND(3012, "引用对象不存在"),
+    HANDOVER_INCOMPLETE(3014, "用户已停用，但交接没有完成"),
 
     // 4xxx 资源状态
     RESOURCE_NOT_FOUND(4001, "资源不存在"),
