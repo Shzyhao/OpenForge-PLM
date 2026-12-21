@@ -311,7 +311,7 @@
   同优先级（`unstable_NormalPriority`）的 8ms 忙等链（`ImmediatePriority` 会把数据渲染一起饿死），数据提交之后停掉
   ——行清单出现时按钮必在加载态，紧接着点必被吞。**偶发复现**（验证修复用）：Node 20 + 整套限 4 核 4 线程的全量 vitest。
   页面一侧 2026-12-19 的改动（展开键与树数据同一次落下，不放进副作用里补设）保留——每次数据变化少一轮整页重渲染、少一跳异步。
-  （`BomPage.test.tsx` 里这处用例修复 2026-12-21 发版前曾因随批带出被撤回，同日用户明确认可后已在 dev 上重新加回，未随 v1.53.0 发版——现行用例即本条写法。）
+  （`BomPage.test.tsx` 里这处用例修复 2026-12-21 发版前曾因随批带出被撤回，同日用户明确认可后重新加回，已随 v1.53.1 发版——现行用例即本条写法。）
 - **Playwright e2e（frontend/e2e/，CI stack-smoke 回归）**：
   - antd Select 用 `dispatchEvent('mousedown')` 开下拉、点
     `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option`
