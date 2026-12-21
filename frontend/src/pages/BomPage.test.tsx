@@ -4,8 +4,9 @@ import { MemoryRouter } from 'react-router-dom'
 import BomPage from './BomPage'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 
-// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时（v1.47.0 收口后 BomPage「展开树随数据自动展开」实锤 1 次；当时只放宽到 15s，v1.48.0 收口后同一条用例又抖 1 次——等满 15s 树仍是旧数据）。本机压载实测（CPU 过载约 12 倍）：一次 waitFor 的阶段要 13.5s、整条 51s——预算放宽到 30s，重用例超时统一 120s（通过时不多等）。
-// 后续六次抖动里上限已是 30s 仍被吃满，而同文件的邻居用例速度正常：预算问题可以排除，丢在哪一拍没有查出来（推测是调度器偶发丢了一拍）——末段已改在 act 内同步冲完、不再经过调度器，见用例内注释
+// 本文件是全量里偏重的 antd 页面：findBy/waitFor 默认只等 1s，CI 慢机在负载下会超时。本机压载实测（CPU 过载约 12 倍）：一次 waitFor 的阶段要 13.5s、整条 51s——预算放宽到 30s，重用例超时统一 120s（通过时不多等）。
+// 注意：「展开树随数据自动展开」这条用例早先在 CI 红过两次（v1.47.0 收口后、v1.48.0 收口后），当时都按预算不足处理——上限先放宽到 15s，v1.48.0 收口后又红一次（等满 15s 树仍是旧数据），再放宽到 30s；后来查明这条用例的红不在预算，见下一条注释。
+// 「展开树随数据自动展开」这条用例的红不在预算：第二次点击落在「查询」按钮仍是加载态的时候被 antd 吞掉——测试环境里该按钮的加载态靠被动副作用复位，晚于数据落库；已改为先等按钮退出加载态再点，见用例内注释
 configure({ asyncUtilTimeout: 30000 })
 
 // R14 第二批（v1.28）：BOM 页初始态；v1.47：行展开/替代组/升版的回归钉子（契约层 e2e 首跑翻红的三处缺陷）；
@@ -151,16 +152,16 @@ describe('BomPage', () => {
       children: [{ ...ROOT, id: 101, partNumber: 'P-A', name: '子件1', quantity: 2, children: [], substitutes: [] }],
     })
     // 受控展开：新数据到达即展开全部含子节点的节点。
-    // 这一段放进同一个 act：「点击 → 请求返回 → 数据落库」之间 React 排的工作在 act 收尾时同步冲完，不经过调度器
-    // （前提是这段链路里只有微任务——mock 的请求立即落定；中间有定时器 / rAF / 真实网络的话，act 收尾时 DOM 还是旧的）。
-    // 此前用 waitFor 轮询等调度器把这段异步续体渲染出来：已知六次抖动（CI 四次、本机两次），等待上限放宽到 30 秒后
-    // 仍被吃满，而同文件其余用例都正常；这一段单跑只有约 40ms 的渲染工作，受控加压到与 CI 同等的争用（整套限 4 核 4 线程）
-    // 也只到 0.1 秒——预算问题可以排除，丢在哪一拍没有查出来（本机约 60 次尝试没能复现，推测是调度器偶发丢了一拍）；
-    // 所以改法是让这一段不走调度器，不是修在根因上（排查记录见交接文档）
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
-    })
-    expect(treeText()).toContain('P-A — 子件1 ×2')
+    // 第二次点击之前先等「查询」按钮退出加载态——行清单出现不等于按钮可点。antd Button 的加载态是它自己的一份 state，
+    // 测试环境下（NODE_ENV=test，rc-util 的 useLayoutEffect 退化为 useEffect）靠被动副作用跟着页面的 loading 复位：
+    // 调度器在数据提交之后让出时，要再等一两轮调度器任务；慢机上测试续体会抢在它前面，此时点击被处于加载态的按钮吞掉——
+    // 第二次查询根本没发出去，断言读到的是上一次的树（此前多次抖动表现与此一致、推断同因，含「包进 act 同步冲完」的绕法：点击没生效，
+    // act 里没有工作可冲）。
+    // 真实浏览器里是 useLayoutEffect、与数据同一拍复位，页面本身没有问题。确定性复现与压载数字见交接文档。
+    const queryButton = screen.getByRole('button', { name: /查\s*询/ })
+    await waitFor(() => expect(queryButton).not.toHaveClass('ant-btn-loading'))
+    fireEvent.click(queryButton)
+    await waitFor(() => expect(treeText()).toContain('P-A — 子件1 ×2'))
   })
 
   it('升版后页面整体切到新 BOM：输入框显示新 id，行清单与展开树按新 id 拉取', { timeout: 120000 }, async () => {   // antd 表格/展开面板/下拉在 jsdom 里首次挂载各约 1.4s（单独 5~7s，全量并行再放大 2~4 倍）
