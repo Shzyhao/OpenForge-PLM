@@ -25,13 +25,26 @@ export default function OrgAdminPage() {
   const [assignUserId, setAssignUserId] = useState<number | null>(null)
   const [form] = Form.useForm()
 
+  const findNode = useCallback((nodes: OrgNode[], id: number): OrgNode | null => {
+    for (const n of nodes) {
+      if (n.id === id) return n
+      const hit = findNode(n.children ?? [], id)
+      if (hit) return hit
+    }
+    return null
+  }, [])
+
   const load = useCallback(async () => {
     try {
-      setTree(await fetchOrgTree())
+      const next = await fetchOrgTree()
+      setTree(next)
+      // 选中节点换成新树里的那一个：重命名后右侧「成员」卡片与「挂入用户」弹窗的标题用的是它的名字，
+      // 沿用旧对象会停在旧名上；节点已不在树上（别处删了）则清空选中
+      setSelected((prev) => (prev ? findNode(next, prev.id) : null))
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败')
     }
-  }, [])
+  }, [findNode])
 
   const loadUsers = useCallback(async (org: OrgNode | null, withChildren: boolean) => {
     if (!org) { setUsers([]); return }
@@ -51,15 +64,6 @@ export default function OrgAdminPage() {
       title: `${n.orgName}（${n.orgCode}）`,
       children: n.children?.length ? toTreeData(n.children) : undefined,
     })), [])
-
-  const findNode = useCallback((nodes: OrgNode[], id: number): OrgNode | null => {
-    for (const n of nodes) {
-      if (n.id === id) return n
-      const hit = findNode(n.children ?? [], id)
-      if (hit) return hit
-    }
-    return null
-  }, [])
 
   const onSelect = (keys: React.Key[]) => {
     setSelected(keys.length ? findNode(tree, keys[0] as number) : null)

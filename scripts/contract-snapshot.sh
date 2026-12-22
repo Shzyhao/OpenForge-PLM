@@ -3,12 +3,17 @@
 # frontend/src/test/contract/，供 contract.test.ts 做「页面 mock 形状 ⊆ 真栈响应形状」对齐断言
 # ——2026-11-24 审查 10 项高严重度契约缺陷的盲区即"页面 mock 自造形状 vs 真实形状"漂移。
 # 2026-12-19 按页扩面：文档页补文件列表；集成页补连接器列表 / 详情 / 模板 / 执行日志 / 死信队列。
+# 2026-12-21 再扩面：集成页的凭据库 / AI 模型、对象建模、流程定义、回收站（物料 / 文档 / 图纸 / 知识 / 项目五个域——BOM / 变更
+# 两个域的样本要发布父件 / 走完审批才造得出，暂未钉）。样本同样自播种、只留样本行，开发库里的真实条目不进仓库：
+# 凭据 / 模型 / 对象各一条 contract_sample（AI 模型建成即停用，不进 ai-gateway 路由；对象是不发布的草稿，不建表）、
+# 流程一版 contract_sample_flow；回收站样本是「建一条再软删」，名称都带「契约样本」——它们是样本不是残留，别清出回收站。
 #
-# 会往目标栈写数据（仅限要抓的那几个域，幂等）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
-# 对它试运行一次落一条执行日志、建文档「契约样本文档」（没有才建）并上传一个文件。所以只对回环地址的栈执行；
+# 会往目标栈写数据（仅限要抓的那几个域，幂等、先查后建）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
+# 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件，以及上面 2026-12-21 那一批样本。所以只对回环地址的栈执行；
 # 确实要对别的地址跑时 ALLOW_REMOTE=1——死信快照取的是栈里真实的一行（入参 / 失败原因会进仓库）。
+# 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号。
 #
-# 刷新 diff：有样本的域（文档、连接器）翻页只留样本行，库内其它数据增减不影响；其余域仍是首页原样，
+# 刷新 diff：有样本的域（文档、连接器与 2026-12-21 新增的各域）只留样本行，库内其它数据增减不影响；其余域仍是首页原样，
 # 死信取最新一条——内容随环境变，这几份每次刷新都会有 diff，看形状别看值。
 # 死信取库里最新的一条（任何状态），没法同步造：库里一条都没有时保留旧快照并提示。
 #
@@ -32,8 +37,11 @@ os.makedirs(out_dir, exist_ok=True)
 failures = []
 SAMPLE_CODE = "contract_sample"
 SAMPLE_DOC = "契约样本文档"
+SAMPLE_FLOW = "contract_sample_flow"
 KNOWN = {"parts", "docs", "doc_files", "drawings", "changes", "tasks", "notifications",
-         "connectors", "connector_detail", "connector_exec_logs", "connector_presets", "connector_dlq"}
+         "connectors", "connector_detail", "connector_exec_logs", "connector_presets", "connector_dlq",
+         "credentials", "ai_providers", "meta_objects", "workflow_defs",
+         "recycle_parts", "recycle_docs", "recycle_drawings", "recycle_knowledge", "recycle_projects"}
 HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒"}
 # 直连，不走系统 / 环境变量里的代理（本脚本只对回环地址执行；开了系统代理的机器上走代理会连不上本机栈）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -44,7 +52,7 @@ if unknown:
     sys.exit("✗ ONLY 里有未知的快照名：%s（可用：%s）" % ("、".join(unknown), " ".join(sorted(KNOWN))))
 host = (urllib.parse.urlparse(gw).hostname or "").lower()
 if host not in ("localhost", "127.0.0.1", "::1") and os.environ.get("ALLOW_REMOTE", "") != "1":
-    sys.exit("✗ 拒绝对非本机栈执行（GW=%s）：本脚本会建连接器 / 文档并上传文件；"
+    sys.exit("✗ 拒绝对非本机栈执行（GW=%s）：本脚本会建样本数据（连接器 / 文档 / 凭据 / AI 模型 / 对象 / 流程 / 回收站样本）并上传文件；"
              "确实要对别的地址跑时带 ALLOW_REMOTE=1" % gw)
 
 
@@ -103,7 +111,8 @@ def find_row(path, pred, what):
         data = payload(call("GET", "%s%spage=%d&pageSize=200" % (path, sep, page), token), what)
         if data is None:
             return None
-        hit = next((r for r in data["list"] if pred(r)), None)
+        rows = data.get("list") if data.get("list") is not None else data.get("items")   # 对象建模的分页壳是 items
+        hit = next((r for r in rows or [] if pred(r)), None)
         if hit or page * data["pageSize"] >= data["total"]:
             return hit
         page += 1
@@ -123,19 +132,24 @@ def fetch(name, path, keep=None, keep_old_on_empty=False):
         if body is None:
             return None
         data = body.get("data")
-        paged = isinstance(data, dict) and "list" in data
+        # 分页壳：多数域是 {list, total, page, pageSize}，对象建模是 {items, total, page, pageSize}
+        list_key = next((k for k in ("list", "items")
+                         if isinstance(data, dict) and isinstance(data.get(k), list)), None)
+        paged = list_key is not None
         if keep == "object":
             rows = [data] if isinstance(data, dict) and data else None
         else:
-            rows = data.get("list") if paged else data
+            rows = data.get(list_key) if paged else data
             if keep:
                 key, value = keep.split("=", 1)
-                rows = [r for r in rows or [] if r.get(key) == value]
+                rows = [r for r in rows or [] if str(r.get(key)) == value]   # 按字符串比：id 这类数值列也能过滤
         if rows or "{page}" not in path or not paged or data["page"] * data["pageSize"] >= data["total"]:
             break
         page += 1
     if paged and keep and keep != "object":
-        data["list"], data["total"] = rows, len(rows)
+        data[list_key], data["total"] = rows, len(rows)
+    elif isinstance(data, list) and data is not rows:
+        data[:] = rows   # 不分页的数组响应（待办 / 回收列表 / 流程定义）：原地换成过滤后的行，写盘的才是样本
     if not rows:
         if keep_old_on_empty and os.path.exists(os.path.join(out_dir, name + ".json")):
             print("  - %s：库里没有样本行，保留旧快照（要有：%s）" % (name, HINTS.get(name, "")))
@@ -200,6 +214,98 @@ if any(wanted(n) for n in ("docs", "doc_files")):
             ok(call("POST", "/api/v1/docs/%d/files" % doc_id, token, raw=raw,
                     content_type="multipart/form-data; boundary=" + boundary), "上传样本文件")
 
+# —— 2026-12-21 扩面的样本（同样只播本次要抓的域）——
+# 凭据库：占位值不是任何真实凭据；列表接口不回显密文
+if wanted("credentials") and not find_row("/api/v1/connector-credentials", lambda r: r.get("credCode") == SAMPLE_CODE, "凭据库") \
+        and "凭据库" not in failures:
+    if payload(call("POST", "/api/v1/connector-credentials", token, {
+            "credCode": SAMPLE_CODE, "credName": "契约样本凭据", "authType": "API_KEY_HEADER",
+            "secret": "contract-sample-placeholder", "extra": '{"headerName":"X-Contract-Sample"}'}), "创建样本凭据"):
+        print("  + 已播种样本凭据 %s" % SAMPLE_CODE)
+
+# AI 模型：建成即停用——启用的供应商会进 ai-gateway 的路由，样本地址没人监听
+if wanted("ai_providers") and not find_row("/api/v1/ai-providers", lambda r: r.get("providerCode") == SAMPLE_CODE, "AI 模型列表") \
+        and "AI 模型列表" not in failures:
+    created = payload(call("POST", "/api/v1/ai-providers", token, {
+        "providerCode": SAMPLE_CODE, "providerName": "契约样本模型（停用）", "baseUrl": "http://127.0.0.1:9/v1",
+        "apiKey": "contract-sample-placeholder", "model": "contract-sample-model", "enabled": 0, "priority": 999}),
+        "创建样本 AI 模型")
+    if created:
+        ok(call("PUT", "/api/v1/ai-providers/%d" % created["id"], token, {"enabled": 0}), "停用样本 AI 模型")
+        print("  + 已播种样本 AI 模型 %s（已停用）" % SAMPLE_CODE)
+
+# 对象建模：不发布的草稿（发布才会建表），只占一行元数据
+if wanted("meta_objects") and not find_row("/api/v1/meta/objects", lambda r: r.get("objectKey") == SAMPLE_CODE, "对象列表") \
+        and "对象列表" not in failures:
+    if payload(call("POST", "/api/v1/meta/objects", token, {
+            "objectKey": SAMPLE_CODE, "displayName": "契约样本对象",
+            "fields": [{"fieldKey": "name", "displayName": "名称", "fieldType": "STRING", "required": True,
+                        "maxLength": 64, "refObject": None, "refField": None}]}), "创建样本对象"):
+        print("  + 已播种样本对象 %s（草稿，不发布）" % SAMPLE_CODE)
+
+# 流程定义：固定一版的最简流程（审批人填平台角色 ADMINS）。e2e 的固定流程键逐轮加版本，不能当样本
+if wanted("workflow_defs") and "流程定义列表" not in failures:
+    defs = payload(call("GET", "/api/v1/workflow/defs", token), "流程定义列表")
+    if defs is not None and not any(d.get("defKey") == SAMPLE_FLOW for d in defs):
+        payload(call("POST", "/api/v1/workflow/defs", token, {
+            "defKey": SAMPLE_FLOW, "name": "契约样本流程", "definition": json.dumps({
+                "nodes": [{"id": "start", "type": "START"},
+                          {"id": "a1", "type": "APPROVAL", "name": "审批",
+                           "assignee": {"type": "ROLE", "value": "ADMINS"}},
+                          {"id": "end", "type": "END"}],
+                "edges": [{"from": "start", "to": "a1"}, {"from": "a1", "to": "end"}]}, ensure_ascii=False)}),
+            "部署样本流程")
+        if "部署样本流程" not in failures:
+            print("  + 已播种样本流程 %s（一版）" % SAMPLE_FLOW)
+
+# 回收站：样本是「建一条再软删」，库里已有同名样本就不重复造
+RECYCLE_SAMPLES = [
+    # 快照名 / 所在域的基础路径（列表 = 基础 + /recycle，软删 = DELETE 基础 /{id}）/ 新建路径 / 列表里认样本的字段 / 域名
+    ("recycle_parts", "/api/v1/parts", "/api/v1/parts", "name", "物料"),
+    ("recycle_docs", "/api/v1/docs", "/api/v1/docs", "title", "文档"),
+    ("recycle_drawings", "/api/v1/drawings", "/api/v1/drawings", "title", "图纸"),
+    # 知识条目的新建在 /items 下，列表 / 软删不在
+    ("recycle_knowledge", "/api/v1/knowledge", "/api/v1/knowledge/items", "title", "知识"),
+    ("recycle_projects", "/api/v1/projects", "/api/v1/projects", "name", "项目"),
+]
+
+
+def first_category_id():
+    """物料建样本要挂在某个分类下：取分类树里遇到的第一个。"""
+    stack = list(payload(call("GET", "/api/v1/part-categories/tree", token), "物料分类树") or [])
+    while stack:
+        node = stack.pop(0)
+        if node.get("id") is not None:
+            return node["id"]
+        stack.extend(node.get("children") or [])
+    return None
+
+
+for name, base, create_path, key, label in RECYCLE_SAMPLES:
+    if not wanted(name):
+        continue
+    sample_name = "契约样本%s（回收站）" % label
+    rows = payload(call("GET", base + "/recycle", token), label + "回收列表")
+    if rows is None or any(r.get(key) == sample_name for r in rows):
+        continue
+    if name == "recycle_parts":
+        category = first_category_id()
+        if category is None:
+            failures.append(name)
+            print("  ✗ %s 库里没有物料分类，建不了样本" % name)
+            continue
+        body = {"name": sample_name, "type": "MADE", "categoryId": category, "unit": "个"}
+    elif name == "recycle_docs":
+        body = {"title": sample_name, "docType": "GENERAL"}
+    elif name == "recycle_knowledge":
+        body = {"title": sample_name, "content": "契约快照样本"}
+    else:
+        body = {key: sample_name}
+    created = payload(call("POST", create_path, token, body), "创建样本" + label)
+    if created:
+        ok(call("DELETE", "%s/%d" % (base, created["id"]), token), "软删样本" + label)
+        print("  + 已播种回收站样本：%s（id=%s）" % (label, created["id"]))
+
 # —— 抓取（留样本行的域：path 带 {page} + keep）——
 fetch("parts", "/api/v1/parts?page=1&pageSize=5")
 fetch("docs", "/api/v1/docs?page={page}&pageSize=200", "title=" + SAMPLE_DOC)
@@ -216,6 +322,13 @@ if conn_id:
 fetch("connector_presets", "/api/v1/connectors/presets")
 # 死信没法同步造：取库里最新的一条（任何状态，形状相同）；库里一条都没有时保留旧快照
 fetch("connector_dlq", "/api/v1/connectors/dlq?page=1&pageSize=1", keep_old_on_empty=True)
+# —— 2026-12-21 扩面：都只留样本行（样本见上面的自播种）——
+fetch("credentials", "/api/v1/connector-credentials?page={page}&pageSize=50", "credCode=" + SAMPLE_CODE)
+fetch("ai_providers", "/api/v1/ai-providers?page={page}&pageSize=50", "providerCode=" + SAMPLE_CODE)
+fetch("meta_objects", "/api/v1/meta/objects?page={page}&pageSize=50", "objectKey=" + SAMPLE_CODE)
+fetch("workflow_defs", "/api/v1/workflow/defs", "defKey=" + SAMPLE_FLOW)
+for _name, _base, _create_path, _key, _label in RECYCLE_SAMPLES:
+    fetch(_name, _base + "/recycle", "%s=契约样本%s（回收站）" % (_key, _label))
 
 if failures:
     sys.exit("✗ 快照未全部完成（%s）；其余已入库，git diff 审阅形状变化" % "、".join(failures))

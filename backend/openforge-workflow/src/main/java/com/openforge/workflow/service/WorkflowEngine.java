@@ -28,8 +28,10 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 流程引擎内核（开发文档第 6 章）：
@@ -56,6 +58,10 @@ public class WorkflowEngine {
     /** 提交人回避（批三-B，默认关）：开启后发起人不能办理自己发起实例的审批任务。 */
     @org.springframework.beans.factory.annotation.Value("${openforge.workflow.submitter-recusal:false}")
     private boolean submitterRecusal;
+
+    /** 审批人目录单次解析的上限，与 auth 内部接口请求体上的 @Size 一致（超限整次拒绝）。 */
+    private static final int DIRECTORY_ROLE_BATCH = 200;
+    private static final int DIRECTORY_USER_BATCH = 1000;
 
     // ===== 定义 =====
 
@@ -96,24 +102,42 @@ public class WorkflowEngine {
      * 走进该节点才暴露：角色任务落进没人可认领的候选组，用户任务落到不存在 / 已停用的账号上，实例挂死在节点。
      * 口径与运行期一致——角色任务靠「用户的角色编码里含这个编码」才可认领（停用的角色编码不再下发），
      * 用户任务按 assignee_id 命中（账号或租户停用后登不进来）。
-     * 两处调用：部署前对定义里的全部审批节点（见 deploy）；发起实例 / 办理通过之前，对引擎马上要给它建任务的那一个
+     * 这套核对有三处用到：部署前对定义里的全部审批节点（见 deploy）；发起实例 / 办理通过之前，对引擎马上要给它建任务的那一个
      * 节点（见 start / precheckNext）——审批人在定义发布之后失效（角色停用、账号删除）时在途实例同样会挂死，
-     * 所以每次推进之前按目录的当下再查一次。存在且启用、只是暂时没有成员的角色照常放行。
+     * 所以每次推进之前按目录的当下再查一次；定义体检对每个流程键最新一版的全部审批节点查一遍，只列问题不拦（见 defHealth）。
+     * 存在且启用、只是暂时没有成员的角色照常放行。
      * 逐节点收集，一次报全，免得改一处部署一次才发现下一处。
      * 不认委托（用户 2026-12-20 定）：账号停用 / 删除就意味着进不来系统，审批人失效要走交接，生效的委托不作为兜底。
-     * 已指定交接人的，运行期那一次按交接人查（待办也是派给交接人的）；部署校验看的是定义里填的那个人，不跟着换。
+     * 已指定交接人的，运行期那一次按交接人查（待办也是派给交接人的）；部署校验与定义体检看的是定义里填的那个人，不跟着换。
      */
     private void checkApprovers(Collection<ProcessDefinition.NodeDef> approvalNodes, ErrorCode errorCode, String prefix) {
         checkApprovers(approvalNodes, errorCode, prefix, false);
     }
 
-    /** @param followHandover 运行期预检传 true：审批人已交接的按交接人查；部署校验传 false */
+    /** @param followHandover 运行期预检传 true：审批人已交接的按交接人查；部署校验与定义体检传 false */
     private void checkApprovers(Collection<ProcessDefinition.NodeDef> approvalNodes, ErrorCode errorCode, String prefix,
                                 boolean followHandover) {
-        // 问题按「节点 + 问题」去重（同一节点里重复填的同一个 id 只报一次），不同节点各报各的——同名节点也不合并
-        Map<String, String> problems = new LinkedHashMap<>();
-        Map<String, List<RoleRef>> roleRefs = new LinkedHashMap<>();
-        Map<Long, List<UserRef>> userRefs = new LinkedHashMap<>();
+        List<String> problems = approverProblems(approvalNodes, followHandover);
+        if (!problems.isEmpty()) {
+            throw new BizException(errorCode, prefix + String.join("；", problems));
+        }
+    }
+
+    /** 一批审批节点按同一口径查一遍，返回全部问题（去重与顺序同 report）；没有问题返回空表。 */
+    private List<String> approverProblems(Collection<ProcessDefinition.NodeDef> approvalNodes, boolean followHandover) {
+        ApproverRefs refs = new ApproverRefs();
+        collectApprovers(approvalNodes, followHandover, refs);
+        boolean askDirectory = !refs.roleRefs().isEmpty() || !refs.userRefs().isEmpty();
+        return judgeApprovers(refs, askDirectory
+                ? resolveApprovers(refs.roleRefs().keySet(), refs.userRefs().keySet()) : null);
+    }
+
+    /**
+     * 收集审批节点上的审批人引用：本地就能判定的问题（缺审批人 / 空值 / 格式）当场记下，要问目录的分组待查。
+     * 问题按「节点 + 问题」去重（同一节点里重复填的同一个 id 只报一次），不同节点各报各的——同名节点也不合并。
+     */
+    private void collectApprovers(Collection<ProcessDefinition.NodeDef> approvalNodes, boolean followHandover,
+                                  ApproverRefs refs) {
         for (ProcessDefinition.NodeDef node : approvalNodes) {
             if (!"APPROVAL".equals(node.type())) {
                 continue;
@@ -121,7 +145,7 @@ public class WorkflowEngine {
             if (node.assignee() == null) {
                 // 部署路径走不到这里（validate() 先报）；运行期拿到的可能是校验上线之前发布的旧定义——
                 // 不拦的话 createTasks 直接空指针 500
-                report(problems, node, "缺少审批人");
+                report(refs.problems(), node, "缺少审批人");
                 continue;
             }
             ProcessDefinition.AssigneeDef assignee = node.assignee();
@@ -129,9 +153,9 @@ public class WorkflowEngine {
                 case "ROLE" -> {
                     // 运行期原样落 candidate_role：空编码没有哪个用户能认领
                     if (assignee.value() == null || assignee.value().isBlank()) {
-                        report(problems, node, "角色编码不能为空");
+                        report(refs.problems(), node, "角色编码不能为空");
                     } else {
-                        roleRefs.computeIfAbsent(assignee.value(), k -> new ArrayList<>()).add(new RoleRef(node, assignee.value()));
+                        refs.roleRefs().computeIfAbsent(assignee.value(), k -> new ArrayList<>()).add(new RoleRef(node, assignee.value()));
                     }
                 }
                 case "USER", "USERS" -> {
@@ -140,53 +164,103 @@ public class WorkflowEngine {
                             ? Collections.singletonList(assignee.value()) : assignee.values();
                     for (String value : values) {
                         if (value == null || value.isBlank()) {
-                            report(problems, node, "用户 id 不能为空");
+                            report(refs.problems(), node, "用户 id 不能为空");
                             continue;
                         }
                         Long userId = parseUserId(value);
                         if (userId == null) {
-                            report(problems, node, "用户 id 须为数字: \"" + value + "\"");
+                            report(refs.problems(), node, "用户 id 须为数字: \"" + value + "\"");
                         } else {
                             Long owner = followHandover ? handoverService.ownerOf(userId) : userId;
-                            userRefs.computeIfAbsent(owner, k -> new ArrayList<>()).add(new UserRef(node, owner));
+                            refs.userRefs().computeIfAbsent(owner, k -> new ArrayList<>()).add(new UserRef(node, owner));
                         }
                     }
                 }
-                default -> report(problems, node, "未知审批人类型: " + assignee.type());
+                default -> report(refs.problems(), node, "未知审批人类型: " + assignee.type());
             }
         }
-        if (!roleRefs.isEmpty() || !userRefs.isEmpty()) {
-            PrincipalResolution resolved = principalQueryClient.resolve(roleRefs.keySet(), userRefs.keySet());
-            Map<String, Boolean> enabledByRole = new HashMap<>();
-            Map<Long, PrincipalResolution.ResolvedUser> userById = new HashMap<>();
-            if (resolved != null && resolved.roles() != null) {
-                resolved.roles().forEach(r -> enabledByRole.put(r.roleCode(), r.enabled()));
-            }
-            if (resolved != null && resolved.users() != null) {
-                resolved.users().forEach(u -> userById.put(u.userId(), u));
-            }
-            roleRefs.forEach((code, refs) -> {
+    }
+
+    /** 收集结果：本地已判定的问题，加上要问目录的角色编码 / 用户 id（各带着出现它们的节点）。 */
+    private record ApproverRefs(Map<String, String> problems, Map<String, List<RoleRef>> roleRefs,
+                                Map<Long, List<UserRef>> userRefs) {
+        ApproverRefs() {
+            this(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
+        }
+    }
+
+    /** 目录的一次解析结果：哪些角色存在且启用、哪些用户存在且在用。 */
+    private record ResolvedApprovers(Map<String, Boolean> enabledByRole,
+                                     Map<Long, PrincipalResolution.ResolvedUser> userById) {
+    }
+
+    /** 问一次目录（HTTP，须在事务外）：没解析到的即不存在。 */
+    private ResolvedApprovers resolveApprovers(Set<String> roleCodes, Set<Long> userIds) {
+        PrincipalResolution resolved = principalQueryClient.resolve(roleCodes, userIds);
+        Map<String, Boolean> enabledByRole = new HashMap<>();
+        Map<Long, PrincipalResolution.ResolvedUser> userById = new HashMap<>();
+        if (resolved != null && resolved.roles() != null) {
+            resolved.roles().forEach(r -> enabledByRole.put(r.roleCode(), r.enabled()));
+        }
+        if (resolved != null && resolved.users() != null) {
+            resolved.users().forEach(u -> userById.put(u.userId(), u));
+        }
+        return new ResolvedApprovers(enabledByRole, userById);
+    }
+
+    /**
+     * 定义体检用的目录查询：全部定义合计引用的审批人可能超过目录单次解析的上限（角色 200 / 用户 1000，见 auth 的
+     * ResolvePrincipalsRequest——超限整次拒绝），按上限分批查再合并；两样都装得下时仍只问一次。
+     * 每一批里没有的那一样传空集（部署校验对「只有角色审批人」的定义本来就这么调）。
+     */
+    private ResolvedApprovers resolveApproversInBatches(Set<String> roleCodes, Set<Long> userIds) {
+        List<Set<String>> roleBatches = batches(roleCodes, DIRECTORY_ROLE_BATCH);
+        List<Set<Long>> userBatches = batches(userIds, DIRECTORY_USER_BATCH);
+        Map<String, Boolean> enabledByRole = new HashMap<>();
+        Map<Long, PrincipalResolution.ResolvedUser> userById = new HashMap<>();
+        for (int i = 0; i < Math.max(roleBatches.size(), userBatches.size()); i++) {
+            ResolvedApprovers part = resolveApprovers(
+                    i < roleBatches.size() ? roleBatches.get(i) : Collections.emptySet(),
+                    i < userBatches.size() ? userBatches.get(i) : Collections.emptySet());
+            enabledByRole.putAll(part.enabledByRole());
+            userById.putAll(part.userById());
+        }
+        return new ResolvedApprovers(enabledByRole, userById);
+    }
+
+    /** 按给定大小切块，保持原迭代顺序。 */
+    private static <T> List<Set<T>> batches(Collection<T> items, int size) {
+        List<T> all = new ArrayList<>(items);
+        List<Set<T>> out = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += size) {
+            out.add(new LinkedHashSet<>(all.subList(i, Math.min(all.size(), i + size))));
+        }
+        return out;
+    }
+
+    /** 按目录的解析结果逐节点判定，返回全部问题；resolved 为 null 表示没有要问目录的引用。 */
+    private List<String> judgeApprovers(ApproverRefs refs, ResolvedApprovers resolved) {
+        if (resolved != null) {
+            refs.roleRefs().forEach((code, list) -> {
                 // 没解析到即不存在；解析到但已停用的角色同样没人能认领
-                if (!enabledByRole.containsKey(code)) {
-                    refs.forEach(r -> report(problems, r.node(), "角色不存在: " + code));
-                } else if (!Boolean.TRUE.equals(enabledByRole.get(code))) {
-                    refs.forEach(r -> report(problems, r.node(), "角色已停用: " + code));
+                if (!resolved.enabledByRole().containsKey(code)) {
+                    list.forEach(r -> report(refs.problems(), r.node(), "角色不存在: " + code));
+                } else if (!Boolean.TRUE.equals(resolved.enabledByRole().get(code))) {
+                    list.forEach(r -> report(refs.problems(), r.node(), "角色已停用: " + code));
                 }
             });
-            userRefs.forEach((userId, refs) -> {
-                PrincipalResolution.ResolvedUser user = userById.get(userId);
+            refs.userRefs().forEach((userId, list) -> {
+                PrincipalResolution.ResolvedUser user = resolved.userById().get(userId);
                 if (user == null) {
-                    refs.forEach(r -> report(problems, r.node(), "用户不存在: " + userId));
+                    list.forEach(r -> report(refs.problems(), r.node(), "用户不存在: " + userId));
                 } else if (!user.active()) {
                     boolean tenantDisabled = Integer.valueOf(ErrorCode.TENANT_DISABLED.getCode()).equals(user.disabledCode());
-                    refs.forEach(r -> report(problems, r.node(),
+                    list.forEach(r -> report(refs.problems(), r.node(),
                             (tenantDisabled ? "所属租户已停用: 用户 " : "账号已停用: 用户 ") + userId));
                 }
             });
         }
-        if (!problems.isEmpty()) {
-            throw new BizException(errorCode, prefix + String.join("；", problems.values()));
-        }
+        return List.copyOf(refs.problems().values());
     }
 
     private void report(Map<String, String> problems, ProcessDefinition.NodeDef node, String problem) {
@@ -218,6 +292,69 @@ public class WorkflowEngine {
     public List<WorkflowDef> listDefs() {
         return defMapper.selectList(new LambdaQueryWrapper<WorkflowDef>()
                 .orderByAsc(WorkflowDef::getDefKey).orderByDesc(WorkflowDef::getVersion));
+    }
+
+    /** 每个流程键最新的一版已发布定义：逐行比版本号取最高的那一版（不依赖列表的排序）。 */
+    private List<WorkflowDef> latestPublishedDefs() {
+        Map<String, WorkflowDef> latest = new LinkedHashMap<>();
+        for (WorkflowDef def : listDefs()) {
+            if ("PUBLISHED".equals(def.getStatus())) {
+                latest.merge(def.getDefKey(), def, (a, b) -> versionOf(b) > versionOf(a) ? b : a);
+            }
+        }
+        return new ArrayList<>(latest.values());
+    }
+
+    private static int versionOf(WorkflowDef def) {
+        return def.getVersion() == null ? 0 : def.getVersion();
+    }
+
+    /**
+     * 定义体检（只读）：每个流程键最新一版里的审批节点，审批人现在已不可达的提前列出来。部署前校验只拦新部署，
+     * 校验上线之前发布的、或发布之后审批人才失效（角色停用 / 改名、账号删除 / 停用）的定义照旧在库里——实例推进到
+     * 该节点之前会被运行期预检拦下、不会挂死，这里把「现在重新部署会被拒」的地方一次报全。
+     * 口径同部署校验（见 collectApprovers）：按定义里填的那个人查，不跟着交接换。
+     * 全部定义的角色编码与用户 id 合成一次目录查询；不包事务（查目录是 HTTP，理由同 deploy）。
+     */
+    public List<DefHealth> defHealth() {
+        record Pending(WorkflowDef def, ApproverRefs refs, String error) {
+        }
+        List<Pending> pending = new ArrayList<>();
+        Set<String> roleCodes = new LinkedHashSet<>();
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (WorkflowDef def : latestPublishedDefs()) {
+            try {
+                ProcessDefinition definition = parse(def.getDefinition());
+                definition.validate();
+                ApproverRefs refs = new ApproverRefs();
+                collectApprovers(definition.nodes(), false, refs);
+                roleCodes.addAll(refs.roleRefs().keySet());
+                userIds.addAll(refs.userRefs().keySet());
+                pending.add(new Pending(def, refs, null));
+            } catch (RuntimeException e) {
+                // 解析不了 / 结构不合法的定义本身就不可用：单独记下，不让一行坏数据拖垮整份体检。
+                // 业务异常带的是给用户看的说明；其余（旧定义触发的空指针之类）只带异常类名、并留一条带堆栈的日志——
+                // 异常原文不回给前端（JDK 的消息里带着内部类名与方法名，与全局异常处理的兜底同口径）
+                if (!(e instanceof BizException)) {
+                    log.warn("定义体检处理定义失败: defKey={} version={}", def.getDefKey(), def.getVersion(), e);
+                }
+                pending.add(new Pending(def, null, e instanceof BizException
+                        ? e.getMessage() : e.getClass().getSimpleName() + "（详见服务日志）"));
+            }
+        }
+        ResolvedApprovers resolved = roleCodes.isEmpty() && userIds.isEmpty()
+                ? null : resolveApproversInBatches(roleCodes, userIds);
+        List<DefHealth> result = new ArrayList<>();
+        for (Pending p : pending) {
+            List<String> problems = p.error() != null
+                    ? List.of("定义不可用: " + p.error()) : judgeApprovers(p.refs(), resolved);
+            result.add(new DefHealth(p.def().getDefKey(), p.def().getName(), p.def().getVersion(), problems));
+        }
+        return result;
+    }
+
+    /** 定义体检的一项：problems 为空即这个定义的审批节点现在都还有人能办。 */
+    public record DefHealth(String defKey, String name, Integer version, List<String> problems) {
     }
 
     // ===== 实例 =====

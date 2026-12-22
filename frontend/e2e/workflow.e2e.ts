@@ -254,7 +254,7 @@ test('骨架14：流程定义设计器——空画布不发请求 → JSON 源�
 /** 提交时预检专用流程键：每轮在此键下多一个版本（复审的角色每轮新建，定义随之更新），不新占流程键。 */
 const PRECHECK_KEY = 'e2e_precheck_flow'
 
-test('骨架14b：提交时预检下一节点审批人——发布之后审批人失效，通过被拒、提示点名节点、任务还在；恢复后照常通过', async ({ page }) => {
+test('骨架14b：提交时预检下一节点审批人——发布之后审批人失效，通过被拒、提示点名节点、任务还在；恢复后照常通过；定义体检把失效的节点提前列出来', async ({ page }) => {
   test.setTimeout(150_000)
   const suffix = runSuffix()
   await login(page)
@@ -282,6 +282,11 @@ test('骨架14b：提交时预检下一节点审批人——发布之后审批�
       edges: [{ from: 'start', to: 'a1' }, { from: 'a1', to: 'a2' }, { from: 'a2', to: 'end' }],
     }),
   })
+  // 定义体检（只读接口，页面没有入口）：每个流程键最新一版的审批人现在都还有人能办时，不列问题
+  const healthProblems = async () =>
+    (await apiData(page, 'GET', '/api/v1/workflow/defs/health', '定义体检', headers))
+      .find((h: { defKey: string }) => h.defKey === PRECHECK_KEY)?.problems
+  expect(await healthProblems(), '审批人都可达时定义体检不应列问题').toEqual([])
   const instance = await apiData(page, 'POST', '/api/v1/workflow/instances', '发起实例', headers,
     { defKey: PRECHECK_KEY, bizType: 'E2E_PRECHECK', bizId: adminId, variables: {} })
   expect(instance.currentNode).toBe('a1')
@@ -291,6 +296,8 @@ test('骨架14b：提交时预检下一节点审批人——发布之后审批�
 
   // 发布之后审批人失效：复审的角色被停用——编码不再下发给成员，没人能认领
   await apiData(page, 'POST', `/api/v1/roles/${role.id}/disable`, '停用角色', headers)
+  // 部署前校验只拦新部署——存量定义里的这一处，体检不改定义就能提前看到
+  expect(await healthProblems(), '定义体检应点名审批人失效的节点').toEqual([`节点「复审」角色已停用: ${roleCode}`])
 
   await page.goto('/tasks')
   const item = page.locator('.ant-list-item', { hasText: `#${task.id}` })
@@ -315,6 +322,7 @@ test('骨架14b：提交时预检下一节点审批人——发布之后审批�
 
   // 角色恢复启用：同一个弹窗再点通过 → 照常推进到复审
   await apiData(page, 'POST', `/api/v1/roles/${role.id}/enable`, '启用角色', headers)
+  expect(await healthProblems(), '审批人恢复后定义体检不再列问题').toEqual([])
   actResp = page.waitForResponse(isAct)
   await page.locator('.ant-modal-footer').getByRole('button', { name: /通\s*过$/ }).click()
   const approved = await okData(await actResp, '恢复后通过')

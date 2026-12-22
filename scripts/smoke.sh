@@ -8,6 +8,8 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GW="${GW:-http://localhost:8080}"
 PASSWORD="${1:-${ADMIN_INITIAL_PASSWORD:-smoke-test-2026}}"
+# 连接器回连的目标是网关自己的健康端点：跟着 GW 走——写死 8080 时，侧端口栈（网关 18080）上 invoke / 链试运行会连到没起的主栈
+CALLBACK="${GW%/}/actuator/health"
 PASS=0; FAIL=0
 
 fail() { echo "  ✗ $1"; FAIL=$((FAIL+1)); }
@@ -73,7 +75,7 @@ else
   fail "凭据创建: $(echo $CR | head -c 100)"
 fi
 
-printf '{"connCode":"%s","connName":"冒烟连接器","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health"}}' "$CONN_CODE" > "$TMPJSON"
+printf '{"connCode":"%s","connName":"冒烟连接器","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s"}}' "$CONN_CODE" "$CALLBACK" > "$TMPJSON"
 CC=$(curl -s -m 5 -X POST "$GW/api/v1/connectors" -H "${AUTH[0]}" -H "Content-Type: application/json"   --data-binary @"$TMPJSON" || true)
 echo "$CC" | grep -q '"code":0' && ok "连接器建模" || fail "连接器建模: $(echo $CC | head -c 100)"
 CONN_ID=$(echo "$CC" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null || true)
@@ -97,14 +99,14 @@ curl -s -m 5 -X DELETE "$GW/api/v1/connectors/$CONN_ID" -H "${AUTH[0]}" >/dev/nu
 echo "=== [5/5] P2-2 触发与死信（CRON 调度 / DLQ 重放丢弃 / manage 审计 R8） ==="
 # CRON 触发：*/5s 打网关健康端点；调度器默认 resync-initial 8s → 36s 轮询窗内必有执行日志
 CRON_CODE="smoke_cron_$(date +%s)"
-printf '{"connCode":"%s","connName":"定时冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health"},"triggerType":"CRON","trigger":{"cron":"*/5 * * * * *"}}' "$CRON_CODE" > "$TMPJSON"
+printf '{"connCode":"%s","connName":"定时冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s"},"triggerType":"CRON","trigger":{"cron":"*/5 * * * * *"}}' "$CRON_CODE" "$CALLBACK" > "$TMPJSON"
 CN=$(curl -s -m 5 -X POST "$GW/api/v1/connectors" -H "${AUTH[0]}" -H "Content-Type: application/json"   --data-binary @"$TMPJSON" || true)
 CRON_ID=$(echo "$CN" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null || true)
 curl -s -m 5 -X POST "$GW/api/v1/connectors/$CRON_ID/publish" -H "${AUTH[0]}" >/dev/null || true
 
 # DLQ：必填参数缺失的 CRON 连接器 → 每次触发失败落死信
 DLQ_CODE="smoke_dlq_$(date +%s)"
-printf '{"connCode":"%s","connName":"死信冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health?x={{p1}}","parameterSchema":{"type":"object","properties":{"p1":{"type":"string"}},"required":["p1"]}},"triggerType":"CRON","trigger":{"cron":"*/5 * * * * *","params":{}}}' "$DLQ_CODE" > "$TMPJSON"
+printf '{"connCode":"%s","connName":"死信冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s?x={{p1}}","parameterSchema":{"type":"object","properties":{"p1":{"type":"string"}},"required":["p1"]}},"triggerType":"CRON","trigger":{"cron":"*/5 * * * * *","params":{}}}' "$DLQ_CODE" "$CALLBACK" > "$TMPJSON"
 DN=$(curl -s -m 5 -X POST "$GW/api/v1/connectors" -H "${AUTH[0]}" -H "Content-Type: application/json"   --data-binary @"$TMPJSON" || true)
 DLQ_CONN_ID=$(echo "$DN" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null || true)
 curl -s -m 5 -X POST "$GW/api/v1/connectors/$DLQ_CONN_ID/publish" -H "${AUTH[0]}" >/dev/null || true
@@ -138,7 +140,7 @@ fi
 
 # material 事件域白名单（v1.16.0）：openforge-material/part.released 可建 EVENT 触发连接器
 MAT_CODE="smoke_mat_$(date +%s)"
-printf '{"connCode":"%s","connName":"物料事件冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health"},"triggerType":"EVENT","trigger":{"topic":"openforge-material","tag":"part.released"}}' "$MAT_CODE" > "$TMPJSON"
+printf '{"connCode":"%s","connName":"物料事件冒烟","connType":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s"},"triggerType":"EVENT","trigger":{"topic":"openforge-material","tag":"part.released"}}' "$MAT_CODE" "$CALLBACK" > "$TMPJSON"
 MN=$(curl -s -m 5 -X POST "$GW/api/v1/connectors" -H "${AUTH[0]}" -H "Content-Type: application/json"   --data-binary @"$TMPJSON" || true)
 echo "$MN" | grep -q '"code":0' && ok "material 事件域触发白名单（part.released 可订阅）" || fail "material 白名单: $(echo $MN | head -c 100)"
 MAT_ID=$(echo "$MN" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null || true)
@@ -146,7 +148,7 @@ curl -s -m 5 -X DELETE "$GW/api/v1/connectors/$MAT_ID" -H "${AUTH[0]}" >/dev/nul
 
 # P3 链引擎（v1.17.0）：CHAIN 连接器两步链（s2 引用 s1 输出）发布 + 整链试运行
 CHAIN_CODE="smoke_chain_$(date +%s)"
-printf '{"connCode":"%s","connName":"链冒烟","connType":"CHAIN","spec":{"schemaVersion":2,"steps":[{"key":"s1","type":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health"}},{"key":"s2","type":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"http://localhost:8080/actuator/health?prev={{steps.s1.status}}","parameterSchema":{"type":"object","properties":{},"required":[]}}}]}}' "$CHAIN_CODE" > "$TMPJSON"
+printf '{"connCode":"%s","connName":"链冒烟","connType":"CHAIN","spec":{"schemaVersion":2,"steps":[{"key":"s1","type":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s"}},{"key":"s2","type":"HTTP_REST","spec":{"schemaVersion":1,"method":"GET","url":"%s?prev={{steps.s1.status}}","parameterSchema":{"type":"object","properties":{},"required":[]}}}]}}' "$CHAIN_CODE" "$CALLBACK" "$CALLBACK" > "$TMPJSON"
 CN2=$(curl -s -m 5 -X POST "$GW/api/v1/connectors" -H "${AUTH[0]}" -H "Content-Type: application/json"   --data-binary @"$TMPJSON" || true)
 CHAIN_ID=$(echo "$CN2" | python -c "import sys,json;print(json.load(sys.stdin).get('data',{}).get('id',''))" 2>/dev/null || true)
 curl -s -m 5 -X POST "$GW/api/v1/connectors/$CHAIN_ID/publish" -H "${AUTH[0]}" >/dev/null || true

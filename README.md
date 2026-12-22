@@ -8,7 +8,7 @@
 
 `Open` 开源开放 ｜ `Forge` 锻造熔炉 ｜ `PLM` 产品全生命周期管理
 
-[![Status](https://img.shields.io/badge/release-v1.53.1-blue)](https://github.com/Shzyhao/OpenForge-PLM/releases)
+[![Status](https://img.shields.io/badge/release-v1.54.0-blue)](https://github.com/Shzyhao/OpenForge-PLM/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 [![Backend](https://img.shields.io/badge/Java%2021-Spring%20Boot%203.3-orange)]()
 [![Frontend](https://img.shields.io/badge/React%2018-TypeScript-61dafb)]()
@@ -59,7 +59,7 @@
 | 🔧 | **通用 PLM 内核** | 物料与多视图 BOM（EBOM/PBOM/MBOM、替代组、where-used 反查）、图纸管理（版本/审签/物料关联/预览）、文档版本与检入检出、三级变更管理（ECR→ECO→ECN）、项目管理 |
 | 🤖 | **内置 AI** | AI 网关统一接入多模型（GLM / Qwen / 私有化 vLLM），供应商降级链可热更新；对话式 AI 助手与文档解析接口；模型生成的 SQL 必须通过安全网关（单语句 · 仅 SELECT · 表白名单 · 强制 LIMIT）才会被返回 |
 | 🧠 | **语义知识库** | 知识条目 + 向量语义检索（pgvector）；动态对象发布时自动沉淀知识条目；支持采纳 / 驳回 / 评分反馈 |
-| ⚙️ | **流程定制化** | 自研 SVG 画布可视化流程设计器（零依赖）+ 低代码表单/列表设计器；会签/或签/驳回回退；流程包版本化 + 在途实例快照 + 灰度发布；提交时预检下一节点审批人 + 审批交接（停用时可指定交接人） |
+| ⚙️ | **流程定制化** | 自研 SVG 画布可视化流程设计器（零依赖）+ 低代码表单/列表设计器；会签/或签/驳回回退；流程包版本化 + 在途实例快照 + 灰度发布；提交时预检下一节点审批人 + 审批交接（停用时可指定交接人）+ 只读的流程定义体检接口（提前列出审批人已失效的节点） |
 | 🧱 | **低代码平台** | 元数据驱动内核：对象建模，表单 / 列表 / 界面 / 流程 / 集成设计器，动态对象运行时。新对象建模发布后，零代码获得 CRUD API 与可配置界面 |
 | 🔌 | **集成编排器** | HTTP/JDBC 连接器 + 多步骤编排链（画布可视化、步骤上下文传参、SpEL 条件分支）+ EVENT/CRON 触发 + 应用级死信队列——"物料发布 → 自动推 ERP"开箱即用 |
 | 🛡️ | **企业级安全** | 多租户全链路隔离（JWT/网关/SQL 行级）、凭据 AES-256-GCM 加密 + 主密钥轮换、出站白名单 + SSRF 固定解析、界面级 RBAC 权限矩阵、跨服务操作审计 |
@@ -125,7 +125,7 @@ AI 能力集中在 **AI 网关**（FastAPI，`:8001`）：统一接入大模型�
 
 ## 🚀 快速开始
 
-当前版本 **v1.53.1**，变更说明见 [Releases](https://github.com/Shzyhao/OpenForge-PLM/releases)。
+当前版本 **v1.54.0**，变更说明见 [Releases](https://github.com/Shzyhao/OpenForge-PLM/releases)。
 
 ```bash
 git clone https://github.com/Shzyhao/OpenForge-PLM.git
