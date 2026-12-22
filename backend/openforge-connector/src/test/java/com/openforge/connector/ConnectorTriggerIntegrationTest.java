@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -244,5 +245,103 @@ class ConnectorTriggerIntegrationTest {
         mockMvc.perform(get("/api/v1/connectors/" + id).header("X-User-Id", 1))
                 .andExpect(jsonPath("$.data.triggerType").value("CRON"))
                 .andExpect(jsonPath("$.data.trigger.cron").value("0 30 1 * * *"));
+    }
+
+    @Test
+    @DisplayName("死信重放投死信行存的入参而非触发器当前配置；目标恢复后 CRON 按当前配置投递")
+    void dlqReplaySendsStoredPayloadWhileNewTriggerUsesCurrentConfig() throws Exception {
+        grant();
+        // 先占一个无监听端口后释放：目标地址初始不可达（连接拒绝），恢复阶段再在同端口起回显
+        java.net.ServerSocket reserved = new java.net.ServerSocket(0);
+        int port = reserved.getLocalPort();
+        reserved.close();
+        String runTag = System.currentTimeMillis() + "_" + port;
+        String stored = "stored-" + runTag;
+        String current = "current-" + runTag;
+        String targetUrl = "http://127.0.0.1:" + port + "/dlq-replay?mark={{mark}}";
+        String schema = ",\"parameterSchema\":{\"type\":\"object\",\"properties\":{\"mark\":{\"type\":\"string\"}}}";
+
+        // v1 发布：CRON 静态 params={mark:stored} —— 这份入参将随失败落进死信
+        long id = createPublished("dlq_replay_" + runTag, targetUrl, "CRON",
+                "{\"cron\":\"*/2 * * * * *\",\"params\":{\"mark\":\"" + stored + "\"}}", schema);
+        HttpServer recovery = null;
+        boolean disabled = false;
+        try {
+            // 目标不可达 → CRON 按发布时配置投递失败落死信，payload_json 即当时的静态入参
+            assertThat(waitFor(() -> jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys_connector_dlq WHERE conn_id=" + id + " AND status='PENDING'",
+                    Integer.class) > 0, 20000))
+                    .as("目标不可达应落死信 PENDING").isTrue();
+            assertThat(jdbc.queryForObject(
+                    "SELECT payload_json FROM sys_connector_dlq WHERE conn_id=" + id + " AND status='PENDING' "
+                            + "ORDER BY id ASC LIMIT 1", String.class))
+                    .as("死信行应存发布时的静态入参").contains(stored);
+
+            // 已发布连接器不可直接改（update 仅 DRAFT/DISABLED）：停用 → 改 trigger.params → 再发布 v2
+            mockMvc.perform(post("/api/v1/connectors/" + id + "/disable").header("X-User-Id", 1))
+                    .andExpect(jsonPath("$.code").value(0));
+            String updateBody = ("{\"connName\":\"触发连接器\",\"connType\":\"HTTP_REST\","
+                    + "\"spec\":{\"schemaVersion\":1,\"method\":\"GET\",\"url\":\"" + targetUrl + "\"" + schema + "},"
+                    + "\"triggerType\":\"CRON\","
+                    + "\"trigger\":{\"cron\":\"*/2 * * * * *\",\"params\":{\"mark\":\"" + current + "\"}}}");
+            mockMvc.perform(put("/api/v1/connectors/" + id).header("X-User-Id", 1)
+                            .contentType(MediaType.APPLICATION_JSON).content(updateBody))
+                    .andExpect(jsonPath("$.code").value(0));
+            mockMvc.perform(post("/api/v1/connectors/" + id + "/publish").header("X-User-Id", 1))
+                    .andExpect(jsonPath("$.code").value(0))
+                    .andExpect(jsonPath("$.data.version").value(2));
+
+            // 换签名的确定性信号：调度器改按当前配置投递后（目标仍未恢复）落的新死信 payload 含 mark=current
+            assertThat(waitFor(() -> jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys_connector_dlq WHERE conn_id=" + id
+                            + " AND payload_json LIKE '%" + current + "%'", Integer.class) > 0, 20000))
+                    .as("重同步后 CRON 应按触发器当前配置投递").isTrue();
+
+            // 目标恢复：同端口起回显，此后 CRON 触发应按当前配置成功投递
+            recovery = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+            recovery.createContext("/", (HttpExchange exchange) -> {
+                HIT_PATHS.add(exchange.getRequestURI().toString());
+                byte[] body = "{\"ok\":true}".getBytes();
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            recovery.start();
+            assertThat(waitFor(() -> HIT_PATHS.stream().anyMatch(p -> p.contains(current)), 20000))
+                    .as("目标恢复后 CRON 触发应按当前配置（mark=current）成功投递").isTrue();
+            assertThat(HIT_PATHS.stream().filter(p -> p.contains(stored)).count())
+                    .as("恢复后触发路径不应再投死信里的旧入参").isZero();
+
+            // 重放存有旧入参的死信：应原样重投 mark=stored（触发器当前配置已是 mark=current）
+            long dlqId = jdbc.queryForObject(
+                    "SELECT id FROM sys_connector_dlq WHERE conn_id=" + id + " AND status='PENDING' "
+                            + "AND payload_json LIKE '%" + stored + "%' ORDER BY id ASC LIMIT 1", Long.class);
+            mockMvc.perform(post("/api/v1/connectors/dlq/" + dlqId + "/replay").header("X-User-Id", 1))
+                    .andExpect(jsonPath("$.code").value(0))
+                    .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+            assertThat(HIT_PATHS.stream().filter(p -> p.contains(stored)).count())
+                    .as("重放应投死信行存的入参而非触发器当前配置").isEqualTo(1);
+            assertThat(jdbc.queryForObject(
+                    "SELECT status FROM sys_connector_dlq WHERE id=" + dlqId, String.class))
+                    .as("重放成功应置 RESOLVED").isEqualTo("RESOLVED");
+
+            // 收尾停用：调度摘除，不再向已关闭端口周期投递
+            mockMvc.perform(post("/api/v1/connectors/" + id + "/disable").header("X-User-Id", 1))
+                    .andExpect(jsonPath("$.code").value(0));
+            disabled = true;
+        } finally {
+            if (recovery != null) {
+                recovery.stop(0);
+            }
+            if (!disabled) {
+                // 中途断言失败时连接器也不能留在 PUBLISHED + 2 秒一次的 CRON 上：共享 H2 的 JVM 余下的时间里，
+                // 它会每轮往已关闭的端口投一次、落一条死信。兜底清理自己失败时不能盖掉原始失败，所以只做不断言
+                try {
+                    mockMvc.perform(post("/api/v1/connectors/" + id + "/disable").header("X-User-Id", 1)).andReturn();
+                } catch (Exception ignored) {
+                    // 兜底：停不了也不改断言结果
+                }
+            }
+        }
     }
 }
