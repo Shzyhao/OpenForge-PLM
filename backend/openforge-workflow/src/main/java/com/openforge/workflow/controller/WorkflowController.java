@@ -47,6 +47,13 @@ public class WorkflowController {
         return ApiResponse.ok(engine.listDefs());
     }
 
+    /** 定义体检（只读）：每个流程键最新一版里审批人现在已不可达的审批节点——部署前校验只拦新部署，这里把存量的提前列出来。 */
+    @GetMapping("/defs/health")
+    @RequirePermission("workflow:view")
+    public ApiResponse<List<WorkflowEngine.DefHealth>> defHealth() {
+        return ApiResponse.ok(engine.defHealth());
+    }
+
     @PostMapping("/instances")
     @RequirePermission("workflow:manage")
     public ApiResponse<WorkflowInstance> start(@jakarta.validation.Valid @RequestBody StartRequest request,
