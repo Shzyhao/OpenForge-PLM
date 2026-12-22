@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"list": [{"id": 40, "providerCode": "contract_sample", "providerName": "契约样本模型（停用）", "baseUrl": "http://127.0.0.1:9/v1", "model": "contract-sample-model", "timeoutMs": 60000, "enabled": false, "priority": 999}], "total": 1, "page": 1, "pageSize": 50}}
