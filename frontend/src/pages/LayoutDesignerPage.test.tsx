@@ -69,8 +69,23 @@ const keysNow = () => rowsNow().map((r) => r.querySelector('td:first-child code'
 const tagTexts = () => [...document.querySelectorAll('.ant-card .ant-tag')].map((e) => e.textContent)
 /** 各行的「自定义标签」输入框当前值 */
 const labelValues = () => rowsNow().map((r) => (r.querySelectorAll('td')[2].querySelector('input') as HTMLInputElement).value)
-const saveBtn = () => screen.getByRole('button', { name: /保\s*存\s*布\s*局$/ })
-const tabOf = (name: '列表布局' | '表单布局') => screen.getByRole('tab', { name: new RegExp(name) })
+/** 页头的键与页签按文字取：jsdom 里按角色名取要给页面上每个按钮算一遍可访问名（一次上百毫秒到 1 秒），
+ *  放进 waitFor 的轮询里会把用例拖过超时（CI 上红过）——轮询本身占着事件循环，页面的更新也跟着慢；按文字取只做文本匹配 */
+const btnByText = (re: RegExp): HTMLButtonElement => screen.getByText(re).closest('button') as HTMLButtonElement
+const saveBtn = () => btnByText(/^保\s*存\s*布\s*局$/)
+const resetBtn = () => btnByText(/^恢\s*复\s*默\s*认$/)
+/** 页签（文字是「列表布局（列序/可见/列宽）」「表单布局（字段序/可见/标签/跨列）」）：在带 tab 角色的元素里按文字认 */
+const tabOf = (name: '列表布局' | '表单布局') =>
+  [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent?.includes(name)) as HTMLElement
+/** 气泡（Popconfirm）里的键：只在还没隐藏的那个气泡里按角色名找——关掉的气泡 DOM 还在（带 ant-popover-hidden），全文按文字找会撞上它 */
+const popBtn = async (re: RegExp): Promise<HTMLButtonElement> => {
+  const pop = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.ant-popover:not(.ant-popover-hidden)')
+    if (!el) throw new Error('气泡还没出来')
+    return el
+  })
+  return within(pop).getByRole('button', { name: re }) as HTMLButtonElement
+}
 /** 在对象下拉里选一项（选项文字 = 显示名（对象键）） */
 const pickObject = async (label: string) => {
   fireEvent.mouseDown(document.querySelector('.ant-select-selector')!)
@@ -258,7 +273,7 @@ describe('LayoutDesignerPage', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     // 此前：列表布局那一次保存的响应把表单页签标成了「已定制」（表单布局其实没存过）
     expect(tagTexts()).toEqual(['默认布局'])
-    expect(screen.getByRole('tab', { name: /表单布局/ }).closest('.ant-tabs-tab'), '仍停在表单页签').toHaveClass('ant-tabs-tab-active')
+    expect(tabOf('表单布局').closest('.ant-tabs-tab'), '仍停在表单页签').toHaveClass('ant-tabs-tab-active')
   })
 
   // ===== 2026-12-26 批（用户拍板项）=====
@@ -282,7 +297,7 @@ describe('LayoutDesignerPage', () => {
     await waitFor(() => expect(fetchMetaObjects).toHaveBeenCalled())
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(fetchLayout).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: '恢复默认' })).toBeDisabled()
+    expect(resetBtn()).toBeDisabled()
   })
 
   it('有未保存修改时切对象 / 切页签先确认：「留在本页」原样不动，「放弃并切换」才切；没有修改时直接切', { timeout: 30_000 }, async () => {
@@ -305,7 +320,7 @@ describe('LayoutDesignerPage', () => {
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     tabClick('列表布局')
     await screen.findByRole('dialog')
-    expect(screen.getByRole('tab', { name: /表单布局/ }).closest('.ant-tabs-tab'), '确认之前仍停在表单页签').toHaveClass('ant-tabs-tab-active')
+    expect(tabOf('表单布局').closest('.ant-tabs-tab'), '确认之前仍停在表单页签').toHaveClass('ant-tabs-tab-active')
     expect(keysNow()).toEqual(['price', 'name', 'date'])
     expect(labelOf(0).value).toBe('设备名称')
     // 留在本页：确认框关掉，修改还在、仍可保存
@@ -343,35 +358,33 @@ describe('LayoutDesignerPage', () => {
     vi.mocked(resetLayout).mockImplementation(() => held.promise)
     renderPage()
     await waitFor(() => expect(tagTexts()).toEqual(['已定制']))
-    const resetBtn = screen.getByRole('button', { name: '恢复默认' })
-    expect(resetBtn).toBeEnabled()
+    expect(resetBtn()).toBeEnabled()
 
     // 取消：什么都不发生
-    fireEvent.click(resetBtn)
-    fireEvent.click(await screen.findByRole('button', { name: /取\s*消$/ }))
+    fireEvent.click(resetBtn())
+    fireEvent.click(await popBtn(/^取\s*消$/))
     expect(resetLayout).not.toHaveBeenCalled()
     expect(tagTexts()).toEqual(['已定制'])
 
     // 恢复：确认后调接口；在途按钮不可点、不出转圈（转圈延迟出）
-    fireEvent.click(resetBtn)
-    fireEvent.click(await screen.findByRole('button', { name: /^恢\s*复$/ }))
+    fireEvent.click(resetBtn())
+    fireEvent.click(await popBtn(/^恢\s*复$/))
     await waitFor(() => expect(resetLayout).toHaveBeenCalledWith(1, 'LIST'))
-    expect(resetBtn).toBeDisabled()
-    expect(resetBtn.className).not.toMatch(/ant-btn-loading/)
+    expect(resetBtn()).toBeDisabled()
+    expect(resetBtn().className).not.toMatch(/ant-btn-loading/)
 
     await act(async () => { held.resolve(layoutOf(1, 'LIST', A_LIST.fields, false)) })
     await waitFor(() => expect(tagTexts(), '回到默认布局').toEqual(['默认布局']))
     expect(keysNow(), '字段回到建模顺序').toEqual(['name', 'price', 'date'])
     expect(labelValues()).toEqual(['', '', ''])
     expect(screen.getByText(/已恢复默认布局，动态数据页即刻生效/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '恢复默认' }), '回到默认后无物可恢复').toBeDisabled()
+    expect(resetBtn(), '回到默认后无物可恢复').toBeDisabled()
   })
 
   it('「恢复默认」丢掉未保存的修改（没定制时也可用）；接口失败时提示原样、表里与标记都不动；没有管理权限不可点', { timeout: 30_000 }, async () => {
     const errorSpy = vi.spyOn(message, 'error')
     renderPage()
     await waitFor(() => expect(keysNow()).toEqual(['name', 'price', 'date']))
-    const resetBtn = () => screen.getByRole('button', { name: '恢复默认' })
     const labelOf = (row: number) => rowsNow()[row].querySelectorAll('td')[2].querySelector('input') as HTMLInputElement
     expect(resetBtn(), '默认布局、没修改：无物可恢复').toBeDisabled()
     fireEvent.change(labelOf(0), { target: { value: '设备名称' } })
@@ -381,14 +394,14 @@ describe('LayoutDesignerPage', () => {
     // 接口失败：提示原样，修改还在
     vi.mocked(resetLayout).mockRejectedValueOnce(new Error('恢复接口不可用'))
     fireEvent.click(resetBtn())
-    fireEvent.click(await screen.findByRole('button', { name: /^恢\s*复$/ }))
+    fireEvent.click(await popBtn(/^恢\s*复$/))
     await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('恢复接口不可用'))
     expect(labelOf(0).value).toBe('设备名称')
     expect(tagTexts()).toEqual(['默认布局', '未保存'])
 
     // 成功：修改一并丢弃
     fireEvent.click(resetBtn())
-    fireEvent.click(await screen.findByRole('button', { name: /^恢\s*复$/ }))
+    fireEvent.click(await popBtn(/^恢\s*复$/))
     await waitFor(() => expect(tagTexts()).toEqual(['默认布局']))
     expect(labelOf(0).value).toBe('')
 
@@ -397,8 +410,8 @@ describe('LayoutDesignerPage', () => {
     cleanup()
     render(<PermContext.Provider value={{ ...permOf(), hasPerm: () => false }}><LayoutDesignerPage /></PermContext.Provider>)
     await waitFor(() => expect(keysNow()).toEqual(['name', 'price', 'date']))
-    expect(screen.getByRole('button', { name: '恢复默认' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /保\s*存\s*布\s*局$/ })).toBeDisabled()
+    expect(resetBtn()).toBeDisabled()
+    expect(saveBtn()).toBeDisabled()
   })
 
   // ===== 2026-12-26 独立审查处置 =====
@@ -419,8 +432,8 @@ describe('LayoutDesignerPage', () => {
     fireEvent.change(labelInputOf(1), { target: { value: '改了一半' } })
     await waitFor(() => expect(saveBtn()).toBeEnabled())
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
-    fireEvent.click(await screen.findByRole('button', { name: /^恢\s*复$/ }))
+    fireEvent.click(resetBtn())
+    fireEvent.click(await popBtn(/^恢\s*复$/))
     await waitFor(() => expect(resetLayout).toHaveBeenCalledTimes(1))
     expect(saveBtn(), '恢复默认在途时保存不可点').toBeDisabled()
     expect(labelInputOf(1).disabled, '在途时表格里的输入框锁住').toBe(true)

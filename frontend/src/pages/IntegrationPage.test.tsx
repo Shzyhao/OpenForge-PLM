@@ -319,7 +319,12 @@ describe('IntegrationPage', () => {
     const reloadButtons = screen.getAllByRole('button').filter((b) => b.querySelector('.anticon-reload'))
     fireEvent.click(reloadButtons[reloadButtons.length - 1])
     await screen.findByText('e2e_dlq_nail')   // 行渲染出来再取按钮
-    const replayBtn = () => screen.getByRole('button', { name: /^重\s*放$/ })
+    // 行里的「重放」键按行内文字取：jsdom 里算可访问名很贵（按角色名取一次近 1 秒，这条用例要取十几次，CI 上因此撞破 30 秒上限）；
+    // 而且转圈图标的可访问名会并进按钮名（「loading 重 放」），按角色名取在在途阶段会落空，按文字取从头到尾都认得
+    const replayBtn = (): HTMLButtonElement => {
+      const tr = screen.getByText('e2e_dlq_nail').closest('tr') as HTMLElement
+      return within(tr).getByText(/^重\s*放$/).closest('button') as HTMLButtonElement
+    }
 
     // 在途（延迟窗口内）：不出转圈，但按钮禁用——转圈要 300ms 后才出，这段空窗靠 disabled 挡重复提交
     fireEvent.click(replayBtn())
@@ -341,16 +346,15 @@ describe('IntegrationPage', () => {
 
     // 慢操作：到点（300ms）才出转圈，结束后收起、可访问名回到「重放」
     vi.mocked(replayDlq).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
-    // 转圈出来后图标的可访问名并进按钮名（「loading 重 放」）：在途阶段按按钮本身取
-    const slow = replayBtn()
-    fireEvent.click(slow)
-    expect(slow.className, '到点之前不出转圈').not.toMatch(/ant-btn-loading/)
-    await waitFor(() => expect(slow.className).toMatch(/ant-btn-loading/))
+    fireEvent.click(replayBtn())
+    expect(replayBtn().className, '到点之前不出转圈').not.toMatch(/ant-btn-loading/)
+    await waitFor(() => expect(replayBtn().className).toMatch(/ant-btn-loading/))
     finish({ status: 'FAILED', retryCount: 2 })
     expect(await screen.findByText(/重放仍失败（第 2 次），保持 PENDING\s*待处理/)).toBeInTheDocument()
-    await waitFor(() => {
-      expect(replayBtn().className).not.toMatch(/ant-btn-loading/)
-      expect(replayBtn()).toBeEnabled()
-    })
+    await waitFor(() => expect(replayBtn().className).not.toMatch(/ant-btn-loading/))
+    expect(replayBtn()).toBeEnabled()
+    // 收起之后按角色名也认得回来（卡离场态时可访问名是「loading 重 放」）；只在行内核对——角色名查询贵，别放到整页范围、别反复做
+    const tr = screen.getByText('e2e_dlq_nail').closest('tr') as HTMLElement
+    await waitFor(() => expect(within(tr).getAllByRole('button', { name: /^重\s*放$/ })).toHaveLength(1), { timeout: 5000 })
   })
 })
