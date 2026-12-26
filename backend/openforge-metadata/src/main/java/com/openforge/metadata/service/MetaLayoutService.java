@@ -76,9 +76,23 @@ public class MetaLayoutService {
         entity.setUpdatedAt(java.time.LocalDateTime.now());
         if (saved == null) {
             layoutMapper.insert(entity);
-        } else {
-            layoutMapper.updateById(entity);
+        } else if (layoutMapper.updateById(entity) == 0) {
+            // 读完到写入之间这份制品被「恢复默认」删掉了：按保存的意图重新建出来（否则改 0 行却提示已保存）
+            layoutMapper.insert(entity);
         }
+        return getLayout(objectId, layoutType);
+    }
+
+    /**
+     * 恢复默认布局：删掉设计器保存的制品，此后按字段定义自动派生（全可见、按建模顺序）。
+     * 没保存过时幂等（结果同样是默认布局）；对象不存在时同 getLayout 报 META_OBJECT_NOT_FOUND。
+     */
+    public Map<String, Object> resetLayout(Long objectId, String layoutType) {
+        requireType(layoutType);
+        fieldsOf(objectId);
+        layoutMapper.delete(new LambdaQueryWrapper<MetaFormLayout>()
+                .eq(MetaFormLayout::getObjectId, objectId)
+                .eq(MetaFormLayout::getLayoutType, layoutType));
         return getLayout(objectId, layoutType);
     }
 

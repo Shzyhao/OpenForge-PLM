@@ -14,6 +14,7 @@ import com.openforge.metadata.service.MetaPublishService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -96,6 +97,14 @@ public class MetaObjectController {
             @PathVariable Long id, @PathVariable String layoutType,
             @jakarta.validation.Valid @RequestBody SaveLayoutRequest request, HttpServletRequest http) {
         return ApiResponse.ok(metaLayoutService.saveLayout(id, layoutType, request.getFields(), currentUserId(http)));
+    }
+
+    /** 恢复默认布局：删掉设计器制品，此后按字段定义自动派生（没保存过时幂等）。返回恢复后的布局（customized=false）。 */
+    @DeleteMapping("/{id}/layouts/{layoutType}")
+    @RequirePermission("meta:manage")
+    public ApiResponse<java.util.Map<String, Object>> resetLayout(
+            @PathVariable Long id, @PathVariable String layoutType) {
+        return ApiResponse.ok(metaLayoutService.resetLayout(id, layoutType));
     }
 
     @lombok.Data
