@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import aiProvidersJson from './contract/ai_providers.json'
+import auditLogsJson from './contract/audit_logs.json'
 import changesJson from './contract/changes.json'
 import connectorDetailJson from './contract/connector_detail.json'
 import connectorDlqJson from './contract/connector_dlq.json'
@@ -12,7 +13,9 @@ import docsJson from './contract/docs.json'
 import drawingsJson from './contract/drawings.json'
 import knowledgeJson from './contract/knowledge.json'
 import knowledgeSearchJson from './contract/knowledge_search.json'
+import loginLogsJson from './contract/login_logs.json'
 import metaObjectsJson from './contract/meta_objects.json'
+import modulesAdminJson from './contract/modules_admin.json'
 import notificationsJson from './contract/notifications.json'
 import numberCountersJson from './contract/number_counters.json'
 import numberPreviewJson from './contract/number_preview.json'
@@ -31,7 +34,7 @@ import workflowDefsJson from './contract/workflow_defs.json'
 
 /**
  * 契约快照对齐（v1.43 契约层回归扩面；2026-12-19 按页扩到文档页与集成页；2026-12-21 扩到集成页的凭据库 / AI 模型、
- * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
+ * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页；2026-12-25 扩到安全日志页与模块管理页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
  * 断言「页面渲染依赖的关键字段 ⊆ 真栈响应形状」——2026-11-24 审查 10 项高严重度契约缺陷的
  * 盲区即"页面 vitest 的 mock 自造形状 vs 真实形状"漂移（ObjectDataPage createdAt/created_at 类）。
  * 形状变化（字段改名/缺失）时本测试先红：刷新快照（GW=<栈> scripts/contract-snapshot.sh）并重跑
@@ -81,6 +84,9 @@ const fixtures: Record<string, unknown> = {
   orgs: orgsJson,
   number_rules: numberRulesJson,
   number_counters: numberCountersJson,
+  login_logs: loginLogsJson,
+  audit_logs: auditLogsJson,
+  modules_admin: modulesAdminJson,
 }
 
 /** 各域页面渲染/交互依赖的关键字段（dataIndex 与前端逻辑读取面，缺一即页面功能破损）。
@@ -131,6 +137,12 @@ const requiredFields: Record<string, readonly string[]> = {
   number_rules: ['id', 'ruleKey', 'ruleName', 'segments', 'resetPolicy', 'status'],
   // 编号计数器水位表（行键是 ruleKey + period）
   number_counters: ['ruleKey', 'period', 'currentValue'],
+  // 登录日志列表（服务端分页 + 用户名筛选）：表格列；结果列按 success === 1 显示成功 / 失败
+  login_logs: ['id', 'username', 'success', 'reason', 'ip', 'createdAt'],
+  // 操作审计列表（服务端分页 + 动作筛选）：表格列；对象列拼 targetType#targetId（系统动作的 operatorId 为空）
+  audit_logs: ['id', 'operatorId', 'action', 'targetType', 'targetId', 'detail', 'createdAt'],
+  // 模块注册表（不分页）：表格列 + 启停键按 moduleType / status 分支；路由前缀与依赖是 JSON 字符串，页面要解析
+  modules_admin: ['id', 'moduleKey', 'displayName', 'moduleType', 'status', 'version', 'routes', 'dependencies', 'serviceUri', 'heartbeatAt'],
 }
 
 describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真栈抓取）', () => {
@@ -197,5 +209,18 @@ describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真�
 
   it('orgs: children 是数组（页面按它递归建树；叶子节点的空数组即没有子组织）', () => {
     expect(Array.isArray(rowsOf(orgsJson)[0].children), 'children 应是数组').toBe(true)
+  })
+
+  it('login_logs: success 是 0 / 1（页面按 === 1 显示成功 / 失败，字符串 "1" 会被显示成失败）', () => {
+    for (const row of rowsOf(loginLogsJson)) expect([0, 1], `id=${String(row.id)} 的 success`).toContain(row.success)
+  })
+
+  it('modules_admin: routes / dependencies 是能解析成数组的 JSON 字符串（页面逐条渲染路由标签、拼依赖；解析不了会显示成「-」）', () => {
+    const row = rowsOf(modulesAdminJson)[0]
+    for (const field of ['routes', 'dependencies'] as const) {
+      const raw = row[field]
+      expect(typeof raw === 'string' && raw.length > 0, `${field} 应是非空字符串`).toBe(true)
+      expect(Array.isArray(JSON.parse(raw as string)), `${field} 解析后应是数组`).toBe(true)
+    }
   })
 })

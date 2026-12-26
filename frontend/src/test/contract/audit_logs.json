@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"list": [{"id": 5, "operatorId": null, "action": "MODULE_REGISTER", "targetType": "MODULE", "targetId": "doc", "detail": "0.1.0", "createdAt": "2026-08-29T14:31:44.293666"}], "total": 1, "page": 1, "pageSize": 200}}
