@@ -14,10 +14,12 @@
 # 2026-12-25 再扩面：安全日志页（登录日志 + 操作审计）、模块管理页（模块注册表全量视图）。登录日志样本是一次「不存在的
 # 账号登录失败」（固定用户名 contract_sample_login：不计失败次数、不会触发锁定，库里已有就不重复造）；审计日志样本取模块 doc
 # 首次注册那一行（MODULE_REGISTER——模块第一次注册时写、行会一直留着，不用造）；模块注册表只留 connector 一行，心跳时刻入库时冻结。
+# 2026-12-26 再扩面：界面设计器页（对象详情 + 列表布局 + 表单布局）。布局样本是给样本对象 contract_sample 设计并保存的
+# 两个布局（标签 / 列宽 / 跨列各带一个，每次抓取都按同一份设计重存）——布局没有「恢复默认」的接口，存过就永远标着「已定制」。
 #
 # 会往目标栈写数据（仅限要抓的那几个域，幂等、先查后建）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
-# 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件、上面 2026-12-21 / 2026-12-22 两批样本，
-# 以及 2026-12-25 的一次失败登录（登录日志样本）。所以只对回环地址的栈执行；
+# 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件、上面 2026-12-21 / 2026-12-22 两批样本、
+# 2026-12-25 的一次失败登录（登录日志样本）、2026-12-26 给样本对象存的两个布局。所以只对回环地址的栈执行；
 # 确实要对别的地址跑时 ALLOW_REMOTE=1——死信快照取的是栈里真实的一行（入参 / 失败原因会进仓库）。
 # 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号；编号规则样本首次创建后取一个号（落计数器）。
 #
@@ -53,7 +55,8 @@ KNOWN = {"parts", "docs", "doc_files", "drawings", "changes", "tasks", "notifica
          "recycle_parts", "recycle_docs", "recycle_drawings", "recycle_knowledge", "recycle_projects",
          "projects", "project_tasks", "knowledge", "knowledge_search", "orgs",
          "number_rules", "number_counters", "number_preview",
-         "login_logs", "audit_logs", "modules_admin"}
+         "login_logs", "audit_logs", "modules_admin",
+         "meta_object", "meta_layout_list", "meta_layout_form"}
 HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒",
          "knowledge_search": "检索的是样本条目正文里的独有词，样本必在结果里——不在多半是内存向量库重启过、样本的向量没了："
                              "把「契约样本知识」软删并彻底删除后重跑，脚本会重建"}
@@ -67,7 +70,7 @@ if unknown:
 host = (urllib.parse.urlparse(gw).hostname or "").lower()
 if host not in ("localhost", "127.0.0.1", "::1") and os.environ.get("ALLOW_REMOTE", "") != "1":
     sys.exit("✗ 拒绝对非本机栈执行（GW=%s）：本脚本会建样本数据（连接器 / 文档 / 凭据 / AI 模型 / 对象 / 流程 / 回收站样本，"
-             "以及项目 / 知识条目 / 组织 / 编号规则样本）、上传文件、制造一次失败登录（登录日志样本）；"
+             "以及项目 / 知识条目 / 组织 / 编号规则样本、样本对象的两个布局）、上传文件、制造一次失败登录（登录日志样本）；"
              "确实要对别的地址跑时带 ALLOW_REMOTE=1" % gw)
 
 
@@ -254,14 +257,31 @@ if wanted("ai_providers") and not find_row("/api/v1/ai-providers", lambda r: r.g
         ok(call("PUT", "/api/v1/ai-providers/%d" % created["id"], token, {"enabled": 0}), "停用样本 AI 模型")
         print("  + 已播种样本 AI 模型 %s（已停用）" % SAMPLE_CODE)
 
-# 对象建模：不发布的草稿（发布才会建表），只占一行元数据
-if wanted("meta_objects") and not find_row("/api/v1/meta/objects", lambda r: r.get("objectKey") == SAMPLE_CODE, "对象列表") \
-        and "对象列表" not in failures:
-    if payload(call("POST", "/api/v1/meta/objects", token, {
+# 对象建模：不发布的草稿（发布才会建表），只占一行元数据。2026-12-26 起界面设计器的三个域（详情 + 两个布局）也拿它当样本
+meta_obj_id = None
+if any(wanted(n) for n in ("meta_objects", "meta_object", "meta_layout_list", "meta_layout_form")) and "对象列表" not in failures:
+    row = find_row("/api/v1/meta/objects", lambda r: r.get("objectKey") == SAMPLE_CODE, "对象列表")
+    if row:
+        meta_obj_id = row["id"]
+    elif "对象列表" not in failures:   # 列表没查成（上面已记未完成）就别建：库里可能已经有
+        created = payload(call("POST", "/api/v1/meta/objects", token, {
             "objectKey": SAMPLE_CODE, "displayName": "契约样本对象",
             "fields": [{"fieldKey": "name", "displayName": "名称", "fieldType": "STRING", "required": True,
-                        "maxLength": 64, "refObject": None, "refField": None}]}), "创建样本对象"):
-        print("  + 已播种样本对象 %s（草稿，不发布）" % SAMPLE_CODE)
+                        "maxLength": 64, "refObject": None, "refField": None}]}), "创建样本对象")
+        if created:
+            meta_obj_id = created["id"]
+            print("  + 已播种样本对象 %s（草稿，不发布）" % SAMPLE_CODE)
+# 布局样本：给样本对象设计两个布局（列表布局带标签 / 列宽，表单布局带跨列）。只播本次要抓的那一类；每次抓取都按同一份
+# 设计重存——PUT 本身是 upsert，样本对象是脚本自有的：有人在设计器里改过它，重抓时也会纠回来（布局没有「恢复默认」的接口，
+# 存过一次就永远标着「已定制」）
+if meta_obj_id:
+    for layout_type, sample_fields in (("LIST", [{"fieldKey": "name", "visible": True, "label": "样本名称", "width": 160}]),
+                                       ("FORM", [{"fieldKey": "name", "visible": True, "colSpan": 2}])):
+        if not wanted("meta_layout_%s" % layout_type.lower()):
+            continue
+        if ok(call("PUT", "/api/v1/meta/objects/%d/layouts/%s" % (meta_obj_id, layout_type), token, {"fields": sample_fields}),
+               "设计样本%s布局" % layout_type):
+            print("  + 已给样本对象 %s 存了 %s 布局（%s）" % (SAMPLE_CODE, layout_type, "标签 / 列宽" if layout_type == "LIST" else "跨列"))
 
 # 流程定义：固定一版的最简流程（审批人填平台角色 ADMINS）。e2e 的固定流程键逐轮加版本，不能当样本
 if wanted("workflow_defs") and "流程定义列表" not in failures:
@@ -413,6 +433,11 @@ fetch("connector_dlq", "/api/v1/connectors/dlq?page=1&pageSize=1", keep_old_on_e
 fetch("credentials", "/api/v1/connector-credentials?page={page}&pageSize=50", "credCode=" + SAMPLE_CODE)
 fetch("ai_providers", "/api/v1/ai-providers?page={page}&pageSize=50", "providerCode=" + SAMPLE_CODE)
 fetch("meta_objects", "/api/v1/meta/objects?page={page}&pageSize=50", "objectKey=" + SAMPLE_CODE)
+if meta_obj_id:
+    # 界面设计器页（2026-12-26）：对象详情（字段的显示名从这里取）与两个布局（单对象响应，整份入库；objectId 随环境变，比形状时剔掉）
+    fetch("meta_object", "/api/v1/meta/objects/%d" % meta_obj_id, "object")
+    fetch("meta_layout_list", "/api/v1/meta/objects/%d/layouts/LIST" % meta_obj_id, "object")
+    fetch("meta_layout_form", "/api/v1/meta/objects/%d/layouts/FORM" % meta_obj_id, "object")
 fetch("workflow_defs", "/api/v1/workflow/defs", "defKey=" + SAMPLE_FLOW)
 for _name, _base, _create_path, _key, _label in RECYCLE_SAMPLES:
     fetch(_name, _base + "/recycle", "%s=契约样本%s（回收站）" % (_key, _label))

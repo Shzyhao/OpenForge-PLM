@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"objectId": 3, "layoutType": "LIST", "customized": true, "fields": [{"fieldKey": "name", "visible": true, "label": "样本名称", "width": 160}]}}

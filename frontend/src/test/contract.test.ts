@@ -14,6 +14,9 @@ import drawingsJson from './contract/drawings.json'
 import knowledgeJson from './contract/knowledge.json'
 import knowledgeSearchJson from './contract/knowledge_search.json'
 import loginLogsJson from './contract/login_logs.json'
+import metaLayoutFormJson from './contract/meta_layout_form.json'
+import metaLayoutListJson from './contract/meta_layout_list.json'
+import metaObjectJson from './contract/meta_object.json'
 import metaObjectsJson from './contract/meta_objects.json'
 import modulesAdminJson from './contract/modules_admin.json'
 import notificationsJson from './contract/notifications.json'
@@ -34,7 +37,8 @@ import workflowDefsJson from './contract/workflow_defs.json'
 
 /**
  * 契约快照对齐（v1.43 契约层回归扩面；2026-12-19 按页扩到文档页与集成页；2026-12-21 扩到集成页的凭据库 / AI 模型、
- * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页；2026-12-25 扩到安全日志页与模块管理页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
+ * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页；2026-12-25 扩到安全日志页与模块管理页；
+ * 2026-12-26 扩到界面设计器页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
  * 断言「页面渲染依赖的关键字段 ⊆ 真栈响应形状」——2026-11-24 审查 10 项高严重度契约缺陷的
  * 盲区即"页面 vitest 的 mock 自造形状 vs 真实形状"漂移（ObjectDataPage createdAt/created_at 类）。
  * 形状变化（字段改名/缺失）时本测试先红：刷新快照（GW=<栈> scripts/contract-snapshot.sh）并重跑
@@ -87,6 +91,9 @@ const fixtures: Record<string, unknown> = {
   login_logs: loginLogsJson,
   audit_logs: auditLogsJson,
   modules_admin: modulesAdminJson,
+  meta_object: metaObjectJson,
+  meta_layout_list: metaLayoutListJson,
+  meta_layout_form: metaLayoutFormJson,
 }
 
 /** 各域页面渲染/交互依赖的关键字段（dataIndex 与前端逻辑读取面，缺一即页面功能破损）。
@@ -143,6 +150,12 @@ const requiredFields: Record<string, readonly string[]> = {
   audit_logs: ['id', 'operatorId', 'action', 'targetType', 'targetId', 'detail', 'createdAt'],
   // 模块注册表（不分页）：表格列 + 启停键按 moduleType / status 分支；路由前缀与依赖是 JSON 字符串，页面要解析
   modules_admin: ['id', 'moduleKey', 'displayName', 'moduleType', 'status', 'version', 'routes', 'dependencies', 'serviceUri', 'heartbeatAt'],
+  // 对象详情（界面设计器 / 数据页）：页头的显示名与物理表；字段的显示名 / 类型 / 必填——设计器的行标题、数据页的列与表单控件都从这里来
+  meta_object: ['id', 'objectKey', 'displayName', 'tableName', 'fields'],
+  // 两类布局（界面设计器的列表 / 表单页签；数据页按它排列）：定制标记按 customized，行顺序与显隐按 fields；
+  // 自定义标签 / 列宽 / 跨列是没设就不出现的可选属性，不在这里钉
+  meta_layout_list: ['objectId', 'layoutType', 'customized', 'fields'],
+  meta_layout_form: ['objectId', 'layoutType', 'customized', 'fields'],
 }
 
 describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真栈抓取）', () => {
@@ -222,5 +235,35 @@ describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真�
       expect(typeof raw === 'string' && raw.length > 0, `${field} 应是非空字符串`).toBe(true)
       expect(Array.isArray(JSON.parse(raw as string)), `${field} 解析后应是数组`).toBe(true)
     }
+  })
+
+  it('meta_object: fields 是数组，每个字段带键 / 显示名 / 类型 / 必填（设计器的行标题、数据页的列与表单控件都从这里来）', () => {
+    const fields = rowsOf(metaObjectJson)[0].fields
+    expect(Array.isArray(fields), 'fields 应是数组').toBe(true)
+    expect(fields as Row[], '样本对象至少有一个字段（空数组时下面的逐项断言是空过的）').toHaveLength(1)
+    for (const f of fields as Row[]) {
+      expect(f).toEqual(expect.objectContaining({ fieldKey: expect.any(String), displayName: expect.any(String), fieldType: expect.any(String), required: expect.any(Boolean) }))
+    }
+  })
+
+  it('meta_layout_list / meta_layout_form: fields 每项带字段键与显隐（布尔）；定制过的项带可选的标签 / 列宽（列表）/ 跨列（表单）', () => {
+    for (const [json, type, extras] of [
+      [metaLayoutListJson, 'LIST', ['label', 'width']], [metaLayoutFormJson, 'FORM', ['colSpan']],
+    ] as const) {
+      const row = rowsOf(json)[0]
+      expect(row.layoutType, 'layoutType 与域一致').toBe(type)
+      expect(row.customized, '样本是设计过的').toBe(true)
+      expect(Array.isArray(row.fields), `${type} 的 fields 应是数组`).toBe(true)
+      const fields = row.fields as Row[]
+      expect(fields.length).toBeGreaterThan(0)
+      for (const f of fields) {
+        expect(f, `${type} 的字段项应带 fieldKey / visible（页面按 visible 显示开关、没设的属性整个不出现）`)
+          .toEqual(expect.objectContaining({ fieldKey: expect.any(String), visible: expect.any(Boolean) }))
+      }
+      // 样本的每一项可选属性至少出现一次（未定制的布局里这些键整个不出现，页面按 ?? 取默认值）
+      for (const key of extras) expect(fields.some((f) => key in f), `${type} 的样本应有一项带 ${key}`).toBe(true)
+    }
+    const width = (rowsOf(metaLayoutListJson)[0].fields as Row[]).find((f) => 'width' in f)!.width
+    expect(typeof width === 'number', '列宽应是数字（页面原样传给表格列）').toBe(true)
   })
 })
