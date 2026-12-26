@@ -34,7 +34,9 @@ try {
   message.success(`创建成功：${project.projectNumber}`)
   setCreateOpen(false)
   form.resetFields()
-  load()
+  // 新建的项目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它
+  if (page !== 1) setPage(1)
+  else load()
 } catch (e) {
   message.error(e instanceof Error ? e.message : '创建失败')
 }
@@ -45,6 +47,16 @@ try {
 
   const [taskTitle, setTaskTitle] = useState('')
   const [form] = Form.useForm()
+  // 任务面板的令牌：只认最后一次打开 / 刷新的那一次——先点甲再点乙，甲的任务响应晚到不能盖掉乙的
+  const tasksSeq = useRef(0)
+  // 写操作的在途判断：慢响应下连点「添加」会建出重复任务（创建不幂等）；连点「结项」「开始」的第二下会被后端以状态不合法拒掉
+  // （按项目 / 按任务记，别用单个开关：甲的在途时乙的入口不该被吞）
+  const addingRef = useRef(new Set<number>())
+  const movingRef = useRef(new Set<number>())
+  const closingRef = useRef(new Set<number>())
+  // 任务面板此刻选着哪个项目：写操作回来时面板还选着它，才重拉它的任务
+  // （不能拿令牌比：提交期间点过刷新令牌就变了，这次重拉会落空、新任务不出来）
+  const selectedRef = useRef<number | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -52,21 +64,84 @@ try {
       const result = await fetchProjects(page)
       setProjects(result.list)
       setTotal(result.total)
-      if (selected && result.list.find(p => p.id === selected.id)) {
-        setTasks(await fetchProjectTasks(selected.id))
-      }
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败')
     } finally {
       setLoading(false)
     }
-  }, [page, selected])
+  }, [page])
 
   useEffect(() => { load() }, [load])
 
-  const openProject = async (project: Project) => {
+  /** 拉某个项目的任务并显示；期间又打开 / 刷新了别的，这次的结果作废（面板已经是别的项目的）。 */
+  const loadTasks = async (project: Project) => {
+    const seq = ++tasksSeq.current
+    try {
+      const rows = await fetchProjectTasks(project.id)
+      if (seq === tasksSeq.current) setTasks(rows)
+    } catch (e) {
+      if (seq === tasksSeq.current) message.error(e instanceof Error ? e.message : '任务加载失败')
+    }
+  }
+
+  const openProject = (project: Project) => {
     setSelected(project)
-    setTasks(await fetchProjectTasks(project.id))
+    selectedRef.current = project.id
+    setTasks([])   // 换了项目：不借新标题显示上一个项目的任务
+    loadTasks(project)
+  }
+
+  const reload = () => {
+    load()
+    if (selected) loadTasks(selected)
+  }
+
+  const close = async (project: Project) => {
+    if (closingRef.current.has(project.id)) return
+    closingRef.current.add(project.id)
+    try {
+      await closeProject(project.id)
+      message.success('已结项')
+      // 列表重绘之前「结项」入口还在：等列表回来再解开在途标记，这中间再点一下不会发出第二次
+      await load()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '结项失败')
+    } finally {
+      closingRef.current.delete(project.id)
+    }
+  }
+
+  const addTask = async () => {
+    if (!selected) return
+    const title = taskTitle.trim()
+    if (!title || addingRef.current.has(selected.id)) return
+    const project = selected
+    addingRef.current.add(project.id)
+    try {
+      await addProjectTask(project.id, title)
+      // 输入框是所有项目共用的：提交期间切到别的项目、改了标题，这次成功不能把它清掉
+      setTaskTitle((current) => (current.trim() === title ? '' : current))
+      if (selectedRef.current === project.id) await loadTasks(project)   // 提交期间换了项目，就不往面板里刷它的任务
+    } catch (e) {
+      // 此前失败是静默的：已结项的项目点「添加」没反应也不提示
+      message.error(e instanceof Error ? e.message : '添加任务失败')
+    } finally {
+      addingRef.current.delete(project.id)
+    }
+  }
+
+  const move = async (task: ProjectTask, next: string) => {
+    if (!selected || movingRef.current.has(task.id)) return
+    movingRef.current.add(task.id)
+    const project = selected
+    try {
+      await moveTask(task.id, next)
+      if (selectedRef.current === project.id) await loadTasks(project)
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '任务流转失败')
+    } finally {
+      movingRef.current.delete(task.id)
+    }
   }
 
   return (
@@ -74,7 +149,7 @@ try {
       title={<Typography.Text strong>项目管理</Typography.Text>}
       extra={
         <Space>
-          <Button icon={<ReloadOutlined />} onClick={load} />
+          <Button icon={<ReloadOutlined />} onClick={reload} />
           <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={() => setCreateOpen(true)}>新建项目</Button>
         </Space>
       }
@@ -90,7 +165,7 @@ try {
                 ...(p.status === 'ACTIVE'
                   ? [<a key="open" onClick={() => openProject(p)}>打开</a>,
                      <a key="close" style={canManage ? undefined : { color: '#bbb', pointerEvents: 'none' }}
-                     onClick={async () => { await closeProject(p.id); message.success('已结项'); load() }}>结项</a>]
+                     onClick={() => close(p)}>结项</a>]
                   : [<Tag key="closed" color="default">已结项</Tag>]),
               ]}
             >
@@ -107,13 +182,7 @@ try {
             <Space.Compact>
               <Input size="small" placeholder="新任务标题" style={{ width: 180 }}
                 value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
-              <Button size="small" type="primary" icon={<PlusOutlined />} disabled={!canManage}
-                onClick={async () => {
-                  if (!taskTitle.trim()) return
-                  await addProjectTask(selected.id, taskTitle.trim())
-                  setTaskTitle('')
-                  setTasks(await fetchProjectTasks(selected.id))
-                }}>添加</Button>
+              <Button size="small" type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={addTask}>添加</Button>
             </Space.Compact>
           }>
             <List<ProjectTask>
@@ -126,7 +195,7 @@ try {
                     actions={action
                       ? [<Button key="move" size="small" disabled={!canManage} type={t.status === 'DOING' ? 'primary' : 'default'}
                           icon={t.status === 'DOING' ? <CheckOutlined /> : <RightOutlined />}
-                          onClick={async () => { await moveTask(t.id, action.next); setTasks(await fetchProjectTasks(selected.id)) }}>
+                          onClick={() => move(t, action.next)}>
                           {action.label}
                         </Button>]
                       : [<Tag key="done" color="success">已完成</Tag>]}

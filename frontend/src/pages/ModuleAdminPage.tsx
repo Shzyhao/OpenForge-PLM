@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Popconfirm, Space, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined } from '@ant-design/icons'
@@ -18,16 +18,37 @@ export default function ModuleAdminPage() {
   const canManage = hasPerm('module:manage')
   const [data, setData] = useState<ModuleInfo[]>([])
   const [loading, setLoading] = useState(false)
+  // 在途的启停按模块键记：谁的请求回来、列表也刷新完，谁才可再点
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const busyRef = useRef(new Set<string>())
+  const setBusy = (key: string, on: boolean) => {
+    if (on) busyRef.current.add(key)
+    else busyRef.current.delete(key)
+    setBusyKeys(new Set(busyRef.current))
+  }
+  // 列表请求序号：只采纳最后一次。停用请求在途时点了刷新，那次刷新的响应是停用之前发出的，晚到会把列表换回旧状态
+  const seqRef = useRef(0)
+  // 最新一次列表请求的落定：load() 被后来的请求超越时会等到那后一次落定才返回——启停靠它判断「列表已经是新的」
+  const latestDoneRef = useRef<Promise<void>>(Promise.resolve())
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
+    let markDone!: () => void
+    const done = new Promise<void>((r) => { markDone = r })
+    latestDoneRef.current = done
     setLoading(true)
+    let superseded = false
     try {
-      setData(await fetchModules())
+      const list = await fetchModules()
+      if (seq !== seqRef.current) superseded = true
+      else setData(list)   // 这里别写 return：后面还有「被超越时等最新那一次」的两步
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '加载失败')
+      if (seq === seqRef.current) message.error(e instanceof Error ? e.message : '加载失败')
     } finally {
-      setLoading(false)
+      if (seq === seqRef.current) setLoading(false)
     }
+    if (superseded) await latestDoneRef.current   // 被超越：等最新那一次落定（连续被超越时它也会等下去）
+    markDone()
   }, [])
 
   useEffect(() => {
@@ -35,17 +56,23 @@ export default function ModuleAdminPage() {
   }, [load])
 
   const toggle = async (row: ModuleInfo, action: 'enable' | 'disable') => {
+    const key = row.moduleKey
+    if (busyRef.current.has(key)) return   // 接口对已启用的模块再启用也放行（多写一行审计）：连点靠这里挡
+    setBusy(key, true)
     try {
       if (action === 'enable') {
-        await enableModule(row.moduleKey)
+        await enableModule(key)
         message.success(`${row.displayName} 已启用`)
       } else {
-        await disableModule(row.moduleKey)
+        await disableModule(key)
         message.success(`${row.displayName} 已停用（路由与菜单将在 30s 内摘除）`)
       }
-      load()
+      // 等列表回来再解在途：状态换成新的之前再点一下会发第二次。重拉若被一次刷新超越，load() 会等那后一次落定
+      await load()
     } catch (e) {
       message.error(e instanceof Error ? e.message : '操作失败')
+    } finally {
+      setBusy(key, false)
     }
   }
 
@@ -88,19 +115,25 @@ export default function ModuleAdminPage() {
       render: (v: string) => (v ?? '').replace('T', ' ').slice(0, 19) },
     {
       title: '操作', width: 110,
-      render: (_, row) => (
-        <Space>
-          {row.moduleType !== 'KERNEL' && row.status !== 'ENABLED' && (
-            <Button size="small" type="primary" disabled={!canManage} onClick={() => toggle(row, 'enable')}>启用</Button>
-          )}
-          {row.moduleType !== 'KERNEL' && row.status !== 'DISABLED' && (
-            <Popconfirm title={`停用 ${row.displayName}？`} description="路由与菜单将摘除；存在启用中的依赖方时会被拒绝。"
-              onConfirm={() => toggle(row, 'disable')} disabled={!canManage}>
-              <Button size="small" danger disabled={!canManage}>停用</Button>
-            </Popconfirm>
-          )}
-        </Space>
-      ),
+      render: (_, row) => {
+        const busy = busyKeys.has(row.moduleKey)
+        const locked = !canManage || busy
+        return (
+          <Space>
+            {row.moduleType !== 'KERNEL' && row.status !== 'ENABLED' && (
+              // 转圈延迟出：接口很快放行时立即出现又消失的加载图标会卡在离场态；这段空窗里靠 disabled 挡重复提交
+              <Button size="small" type="primary" disabled={locked}
+                loading={busy ? { delay: 300 } : false} onClick={() => toggle(row, 'enable')}>启用</Button>
+            )}
+            {row.moduleType !== 'KERNEL' && row.status !== 'DISABLED' && (
+              <Popconfirm title={`停用 ${row.displayName}？`} description="路由与菜单将摘除；存在启用中的依赖方时会被拒绝。"
+                onConfirm={() => toggle(row, 'disable')} disabled={locked}>
+                <Button size="small" danger disabled={locked}>停用</Button>
+              </Popconfirm>
+            )}
+          </Space>
+        )
+      },
     },
   ]
 

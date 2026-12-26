@@ -30,7 +30,9 @@ try {
   message.success('已入库并建立向量索引')
   setCreateOpen(false)
   form.resetFields()
-  load()
+  // 新建的条目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它
+  if (page !== 1) setPage(1)
+  else load()
 } catch (e) {
   message.error(e instanceof Error ? e.message : '创建失败')
 }
@@ -56,23 +58,35 @@ try {
 
   useEffect(() => { load() }, [load])
 
+  // 检索的令牌：只认最后一次发出的那一次——按钮转圈时输入框里回车仍能再发一次，先发的响应晚到不能盖掉后发的结果
+  const searchSeq = useRef(0)
   const search = async () => {
-    if (!query.trim()) return
+    const q = query.trim()
+    if (!q) return
+    const seq = ++searchSeq.current
     setSearching(true)
     try {
-      setHits(await searchKnowledge(query.trim()))
+      const rows = await searchKnowledge(q)
+      if (seq === searchSeq.current) setHits(rows)
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '搜索失败')
+      if (seq === searchSeq.current) message.error(e instanceof Error ? e.message : '搜索失败')
     } finally {
-      setSearching(false)
+      if (seq === searchSeq.current) setSearching(false)
     }
   }
 
+  // 反馈不幂等（「有帮助」每次 +1 引用）：在途时再点不重复提交
+  const feedbackingRef = useRef(new Set<number>())
   const feedback = async (hit: SearchHit, action: 'ADOPT' | 'DISMISS') => {
+    if (feedbackingRef.current.has(hit.itemId)) return
+    feedbackingRef.current.add(hit.itemId)
     try {
       await feedbackKnowledge(hit.itemId, action, query)
       message.success(action === 'ADOPT' ? '已反馈：这条知识有帮助' : '已反馈：将继续优化排序')
-    } catch { /* 静默 */ }
+      load()   // 引用数与星级取自条目：反馈之后重拉列表，它们跟着变（此前停在旧值，要点刷新才变）
+    } catch { /* 静默 */ } finally {
+      feedbackingRef.current.delete(hit.itemId)
+    }
   }
 
   return (

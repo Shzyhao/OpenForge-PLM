@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": [{"id": 21, "ruleKey": "contract_sample_rule", "ruleName": "契约样本编号规则", "segments": "[{\"type\":\"CONST\",\"value\":\"SAMPLE-\",\"pattern\":null,\"length\":null},{\"type\":\"SEQ\",\"value\":null,\"pattern\":null,\"length\":5}]", "resetPolicy": "NONE", "status": "ACTIVE", "tenantId": 0, "createdAt": "2026-12-22T22:55:18.236977"}]}

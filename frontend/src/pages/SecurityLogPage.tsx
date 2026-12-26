@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Input, Space, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined } from '@ant-design/icons'
@@ -13,20 +13,28 @@ export default function SecurityLogPage() {
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
+  // 请求序号：只采纳最后一次发出的那一次。筛选 / 翻页 / 刷新 / 切视图都能在上一次请求回来之前再发一次，
+  // 两个视图又共用一份 total——先发的响应晚到时会连列表带总数盖掉后一次的结果（总数还是另一个视图的）
+  const seqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
     setLoading(true)
     try {
       if (view === 'login') {
         const r = await fetchLoginLogs({ page, pageSize: 15, username: filter })
+        if (seq !== seqRef.current) return
         setLoginData(r.list); setTotal(r.total)
       } else {
         const r = await fetchAuditLogs({ page, pageSize: 15, action: filter })
+        if (seq !== seqRef.current) return
         setAuditData(r.list); setTotal(r.total)
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '加载失败')
-    } finally { setLoading(false) }
+      if (seq === seqRef.current) message.error(e instanceof Error ? e.message : '加载失败')
+    } finally {
+      if (seq === seqRef.current) setLoading(false)   // 被丢弃的那一次不收转圈：当前这一次还在途
+    }
   }, [view, page, filter])
 
   useEffect(() => { load() }, [load])
