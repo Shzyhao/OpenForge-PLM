@@ -15,11 +15,15 @@
 # 账号登录失败」（固定用户名 contract_sample_login：不计失败次数、不会触发锁定，库里已有就不重复造）；审计日志样本取模块 doc
 # 首次注册那一行（MODULE_REGISTER——模块第一次注册时写、行会一直留着，不用造）；模块注册表只留 connector 一行，心跳时刻入库时冻结。
 # 2026-12-26 再扩面：界面设计器页（对象详情 + 列表布局 + 表单布局）。布局样本是给样本对象 contract_sample 设计并保存的
-# 两个布局（标签 / 列宽 / 跨列各带一个，每次抓取都按同一份设计重存）——布局没有「恢复默认」的接口，存过就永远标着「已定制」。
+# 两个布局（标签 / 列宽 / 跨列各带一个，每次抓取都按同一份设计重存）。
+# 2026-12-26（用户拍板项落地批）再扩面：项目编辑、知识编辑、知识上传、布局「恢复默认」四个写端点的响应（都是单对象响应）。
+# 它们的样本是现成的：样本项目 / 样本知识按原值重写一遍（PUT 是整体覆盖，同值重写不改内容）；上传样本每抓一次新建一条、
+# 抓完立刻软删并彻底删除（不留残留）；布局恢复默认抓的是样本对象的列表布局——抓完把样本设计重新存回去。
 #
 # 会往目标栈写数据（仅限要抓的那几个域，幂等、先查后建）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
 # 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件、上面 2026-12-21 / 2026-12-22 两批样本、
-# 2026-12-25 的一次失败登录（登录日志样本）、2026-12-26 给样本对象存的两个布局。所以只对回环地址的栈执行；
+# 2026-12-25 的一次失败登录（登录日志样本）、2026-12-26 给样本对象存的两个布局，以及同日用户拍板项落地批的
+# 样本项目 / 样本知识同值重写、一条上传后即清掉的样本知识、样本对象列表布局的恢复默认与重存。所以只对回环地址的栈执行；
 # 确实要对别的地址跑时 ALLOW_REMOTE=1——死信快照取的是栈里真实的一行（入参 / 失败原因会进仓库）。
 # 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号；编号规则样本首次创建后取一个号（落计数器）。
 #
@@ -56,7 +60,8 @@ KNOWN = {"parts", "docs", "doc_files", "drawings", "changes", "tasks", "notifica
          "projects", "project_tasks", "knowledge", "knowledge_search", "orgs",
          "number_rules", "number_counters", "number_preview",
          "login_logs", "audit_logs", "modules_admin",
-         "meta_object", "meta_layout_list", "meta_layout_form"}
+         "meta_object", "meta_layout_list", "meta_layout_form",
+         "project_update", "knowledge_update", "knowledge_upload", "layout_reset"}
 HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒",
          "knowledge_search": "检索的是样本条目正文里的独有词，样本必在结果里——不在多半是内存向量库重启过、样本的向量没了："
                              "把「契约样本知识」软删并彻底删除后重跑，脚本会重建"}
@@ -136,18 +141,22 @@ def find_row(path, pred, what):
         page += 1
 
 
-def fetch(name, path, keep=None, keep_old_on_empty=False, freeze=None):
+def fetch(name, path, keep=None, keep_old_on_empty=False, freeze=None, method="GET", req=None, raw=None, content_type=None,
+          real=None):
     """抓一个端点入库。path 带 {page} 时翻页找样本（页大小以服务端返回为准），翻完为止。
     keep：None=整份；'object'=单对象响应；'k=v'=只留 k 等于 v 的行（分页壳同步改写）。
     keep_old_on_empty：库里没有样本行、而旧快照已在库时保留旧快照并提示（不算失败）。
     freeze：{字段: 固定值}——心跳时刻这类每次抓取都在变的值，入库时冻结成固定值（只钉形状不钉值，防整行 diff 噪音）。
+    method / req / raw / content_type：抓写端点的响应（2026-12-26 起：编辑 / 上传 / 恢复默认），含义同 call()；
+    写端点都是单对象响应，配 keep='object'。real：传一个 dict 进来时，冻结之前把首行的真实值拷进去
+    （冻结只该影响入库的文件——抓完要按真实 id 清理样本时用它，别拿返回值里的冻结值去删）。
     校验 code==0 且有样本行后剥顶层 traceId（易变值，防整行 diff 噪音），临时文件原子写。"""
     if not wanted(name):
         print("  - %s（ONLY 之外，保留旧快照）" % name)
         return None
     page = 1
     while True:
-        body = ok(call("GET", path.replace("{page}", str(page)), token), name)
+        body = ok(call(method, path.replace("{page}", str(page)), token, req, raw, content_type), name)
         if body is None:
             return None
         data = body.get("data")
@@ -176,6 +185,8 @@ def fetch(name, path, keep=None, keep_old_on_empty=False, freeze=None):
         failures.append(name)
         print("  ✗ %s 无样本数据（%s）" % (name, HINTS.get(name, "先在栈里制造一条该域数据再抓")))
         return None
+    if real is not None and rows and isinstance(rows[0], dict):
+        real.update(rows[0])
     for r in rows:
         for k, v in (freeze or {}).items():
             if isinstance(r, dict) and k in r:
@@ -259,7 +270,8 @@ if wanted("ai_providers") and not find_row("/api/v1/ai-providers", lambda r: r.g
 
 # 对象建模：不发布的草稿（发布才会建表），只占一行元数据。2026-12-26 起界面设计器的三个域（详情 + 两个布局）也拿它当样本
 meta_obj_id = None
-if any(wanted(n) for n in ("meta_objects", "meta_object", "meta_layout_list", "meta_layout_form")) and "对象列表" not in failures:
+if any(wanted(n) for n in ("meta_objects", "meta_object", "meta_layout_list", "meta_layout_form", "layout_reset")) \
+        and "对象列表" not in failures:
     row = find_row("/api/v1/meta/objects", lambda r: r.get("objectKey") == SAMPLE_CODE, "对象列表")
     if row:
         meta_obj_id = row["id"]
@@ -272,12 +284,12 @@ if any(wanted(n) for n in ("meta_objects", "meta_object", "meta_layout_list", "m
             meta_obj_id = created["id"]
             print("  + 已播种样本对象 %s（草稿，不发布）" % SAMPLE_CODE)
 # 布局样本：给样本对象设计两个布局（列表布局带标签 / 列宽，表单布局带跨列）。只播本次要抓的那一类；每次抓取都按同一份
-# 设计重存——PUT 本身是 upsert，样本对象是脚本自有的：有人在设计器里改过它，重抓时也会纠回来（布局没有「恢复默认」的接口，
-# 存过一次就永远标着「已定制」）
+# 设计重存——PUT 本身是 upsert，样本对象是脚本自有的：有人在设计器里改过它，重抓时也会纠回来
 if meta_obj_id:
     for layout_type, sample_fields in (("LIST", [{"fieldKey": "name", "visible": True, "label": "样本名称", "width": 160}]),
                                        ("FORM", [{"fieldKey": "name", "visible": True, "colSpan": 2}])):
-        if not wanted("meta_layout_%s" % layout_type.lower()):
+        # layout_reset 抓的是列表布局的恢复默认：抓之前得先有一份设计，所以它也要播列表布局
+        if not (wanted("meta_layout_%s" % layout_type.lower()) or (layout_type == "LIST" and wanted("layout_reset"))):
             continue
         if ok(call("PUT", "/api/v1/meta/objects/%d/layouts/%s" % (meta_obj_id, layout_type), token, {"fields": sample_fields}),
                "设计样本%s布局" % layout_type):
@@ -351,7 +363,7 @@ for name, base, create_path, key, label in RECYCLE_SAMPLES:
 SAMPLE_PROJECT = "契约样本项目"
 SAMPLE_TASK = "契约样本任务"
 project_id = None
-if any(wanted(n) for n in ("projects", "project_tasks")):
+if any(wanted(n) for n in ("projects", "project_tasks", "project_update")):
     row = find_row("/api/v1/projects", lambda r: r.get("name") == SAMPLE_PROJECT, "项目列表")
     if row:
         project_id = row["id"]
@@ -369,7 +381,7 @@ if project_id and wanted("project_tasks"):
 # 知识条目：正文第二行重复一个只出现在这里的词，检索快照按它查——样本在结果里必排前几
 SAMPLE_KB_TITLE = "契约样本知识"
 SAMPLE_KB_TOKEN = "contractsamplekb"
-if any(wanted(n) for n in ("knowledge", "knowledge_search")) and \
+if any(wanted(n) for n in ("knowledge", "knowledge_search", "knowledge_update")) and \
         not find_row("/api/v1/knowledge/items", lambda r: r.get("title") == SAMPLE_KB_TITLE, "知识条目列表") \
         and "知识条目列表" not in failures:
     if payload(call("POST", "/api/v1/knowledge/items", token, {
@@ -413,6 +425,21 @@ if wanted("login_logs"):
         call("POST", "/api/v1/auth/login", body={"username": SAMPLE_LOGIN, "password": "contract-sample-wrong-password"})
         print("  + 已播种登录日志样本（%s 的一次失败登录）" % SAMPLE_LOGIN)
 
+
+
+def multipart(fields, file_field, filename, content):
+    """上传端点的请求体：普通字段 + 一个文本文件。→ (字节串, Content-Type)"""
+    boundary = "----contractsampleboundary"
+    parts = []
+    for k, v in fields.items():
+        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (boundary, k, v)).encode("utf-8"))
+    parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n"
+                  "Content-Type: text/markdown\r\n\r\n" % (boundary, file_field, filename)).encode("utf-8"))
+    parts.append(content.encode("utf-8"))
+    parts.append(("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+    return b"".join(parts), "multipart/form-data; boundary=%s" % boundary
+
+
 # —— 抓取（留样本行的域：path 带 {page} + keep）——
 fetch("parts", "/api/v1/parts?page=1&pageSize=5")
 fetch("docs", "/api/v1/docs?page={page}&pageSize=200", "title=" + SAMPLE_DOC)
@@ -437,17 +464,51 @@ if meta_obj_id:
     # 界面设计器页（2026-12-26）：对象详情（字段的显示名从这里取）与两个布局（单对象响应，整份入库；objectId 随环境变，比形状时剔掉）
     fetch("meta_object", "/api/v1/meta/objects/%d" % meta_obj_id, "object")
     fetch("meta_layout_list", "/api/v1/meta/objects/%d/layouts/LIST" % meta_obj_id, "object")
+    # 恢复默认（2026-12-26 起有接口）：响应 = 删掉设计制品后返回的默认布局。抓完把样本设计存回去，样本对象的状态不变
+    if wanted("layout_reset"):
+        fetch("layout_reset", "/api/v1/meta/objects/%d/layouts/LIST" % meta_obj_id, "object", method="DELETE")
+        ok(call("PUT", "/api/v1/meta/objects/%d/layouts/LIST" % meta_obj_id, token,
+                {"fields": [{"fieldKey": "name", "visible": True, "label": "样本名称", "width": 160}]}), "重存样本 LIST 布局")
     fetch("meta_layout_form", "/api/v1/meta/objects/%d/layouts/FORM" % meta_obj_id, "object")
 fetch("workflow_defs", "/api/v1/workflow/defs", "defKey=" + SAMPLE_FLOW)
 for _name, _base, _create_path, _key, _label in RECYCLE_SAMPLES:
     fetch(_name, _base + "/recycle", "%s=契约样本%s（回收站）" % (_key, _label))
 # —— 2026-12-22 扩面：项目页 / 知识库页 / 机构页 / 编号规则页，都只留样本行（样本见上面的自播种）——
 if project_id:
+    # 项目编辑（2026-12-26）：样本项目按原值重写一遍（名称 / 描述 / 负责人不动，计划起止给一对固定日期——列表快照里
+    # 的计划区间因此是定值）。只抓 project_update 时项目列表可能还没播：上面按域找 / 建样本时已带上它
+    if wanted("project_update"):
+        current = find_row("/api/v1/projects", lambda r: r.get("id") == project_id, "项目列表")
+        if current:
+            fetch("project_update", "/api/v1/projects/%d" % project_id, "object", method="PUT", req={
+                "name": SAMPLE_PROJECT, "description": current.get("description"), "ownerId": current.get("ownerId"),
+                "plannedStart": "2026-01-01", "plannedEnd": "2026-12-31"})
     fetch("projects", "/api/v1/projects?page={page}&pageSize=50", "name=" + SAMPLE_PROJECT)
     fetch("project_tasks", "/api/v1/projects/%d/tasks" % project_id, "title=" + SAMPLE_TASK)
-fetch("knowledge", "/api/v1/knowledge/items?page={page}&pageSize=50", "title=" + SAMPLE_KB_TITLE)
+# 向量 id 也冻结：下面的 knowledge_update 域每次抓取都重写样本条目，标题 / 正文一旦与播种时不同向量就换 id，
+# 先抓的列表域会跟着出 diff（独立审查指出）。只钉形状不钉值
+fetch("knowledge", "/api/v1/knowledge/items?page={page}&pageSize=50", "title=" + SAMPLE_KB_TITLE,
+      freeze={"vectorId": "<向量 id，入库时冻结>"})
 fetch("knowledge_search", "/api/v1/knowledge/search?q=%s&topK=5" % SAMPLE_KB_TOKEN, "title=" + SAMPLE_KB_TITLE,
       keep_old_on_empty=True)
+# 知识编辑 / 上传（2026-12-26）：编辑按原值重写样本条目（正文 / 标签同播种时）；上传每抓一次新建一条，抓完立刻清掉
+if wanted("knowledge_update"):
+    kb_row = find_row("/api/v1/knowledge/items", lambda r: r.get("title") == SAMPLE_KB_TITLE, "知识条目列表")
+    if kb_row:
+        fetch("knowledge_update", "/api/v1/knowledge/items/%d" % kb_row["id"], "object", method="PUT", req={
+            "title": SAMPLE_KB_TITLE, "content": "契约快照样本\n" + " ".join([SAMPLE_KB_TOKEN] * 6), "tags": "契约样本"},
+            freeze={"vectorId": "<向量 id，入库时冻结>"})
+if wanted("knowledge_upload"):
+    raw, ctype = multipart({"title": "契约样本知识（上传）", "tags": "契约样本"}, "file", "contract_sample.md",
+                           "契约快照样本\n" + " ".join([SAMPLE_KB_TOKEN] * 6))
+    # 每次抓取都新建一条：id 自增、向量 id 每次都是新的——入库时冻结（id 用真实数据够不到的整数占位，保住「整数」的形状）
+    uploaded_real = {}
+    fetch("knowledge_upload", "/api/v1/knowledge/items/upload", "object", method="POST", raw=raw, content_type=ctype,
+          freeze={"id": 1000000000, "vectorId": "<向量 id，入库时冻结>"}, real=uploaded_real)
+    if uploaded_real.get("id") is not None:
+        uploaded_id = uploaded_real["id"]
+        ok(call("DELETE", "/api/v1/knowledge/%d" % uploaded_id, token), "软删上传样本")
+        ok(call("POST", "/api/v1/knowledge/%d/purge" % uploaded_id, token), "彻底删除上传样本")
 fetch("orgs", "/api/v1/orgs/tree", "orgCode=" + SAMPLE_ORG)
 fetch("number_rules", "/api/v1/numbers/rules", "ruleKey=" + SAMPLE_RULE)
 fetch("number_counters", "/api/v1/numbers/counters", "ruleKey=" + SAMPLE_RULE)
