@@ -10,9 +10,17 @@ import credentialsJson from './contract/credentials.json'
 import docFilesJson from './contract/doc_files.json'
 import docsJson from './contract/docs.json'
 import drawingsJson from './contract/drawings.json'
+import knowledgeJson from './contract/knowledge.json'
+import knowledgeSearchJson from './contract/knowledge_search.json'
 import metaObjectsJson from './contract/meta_objects.json'
 import notificationsJson from './contract/notifications.json'
+import numberCountersJson from './contract/number_counters.json'
+import numberPreviewJson from './contract/number_preview.json'
+import numberRulesJson from './contract/number_rules.json'
+import orgsJson from './contract/orgs.json'
 import partsJson from './contract/parts.json'
+import projectTasksJson from './contract/project_tasks.json'
+import projectsJson from './contract/projects.json'
 import recycleDocsJson from './contract/recycle_docs.json'
 import recycleDrawingsJson from './contract/recycle_drawings.json'
 import recycleKnowledgeJson from './contract/recycle_knowledge.json'
@@ -23,7 +31,7 @@ import workflowDefsJson from './contract/workflow_defs.json'
 
 /**
  * 契约快照对齐（v1.43 契约层回归扩面；2026-12-19 按页扩到文档页与集成页；2026-12-21 扩到集成页的凭据库 / AI 模型、
- * 对象建模、流程定义与回收站）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
+ * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
  * 断言「页面渲染依赖的关键字段 ⊆ 真栈响应形状」——2026-11-24 审查 10 项高严重度契约缺陷的
  * 盲区即"页面 vitest 的 mock 自造形状 vs 真实形状"漂移（ObjectDataPage createdAt/created_at 类）。
  * 形状变化（字段改名/缺失）时本测试先红：刷新快照（GW=<栈> scripts/contract-snapshot.sh）并重跑
@@ -66,6 +74,13 @@ const fixtures: Record<string, unknown> = {
   recycle_drawings: recycleDrawingsJson,
   recycle_knowledge: recycleKnowledgeJson,
   recycle_projects: recycleProjectsJson,
+  projects: projectsJson,
+  project_tasks: projectTasksJson,
+  knowledge: knowledgeJson,
+  knowledge_search: knowledgeSearchJson,
+  orgs: orgsJson,
+  number_rules: numberRulesJson,
+  number_counters: numberCountersJson,
 }
 
 /** 各域页面渲染/交互依赖的关键字段（dataIndex 与前端逻辑读取面，缺一即页面功能破损）。
@@ -102,6 +117,20 @@ const requiredFields: Record<string, readonly string[]> = {
   recycle_drawings: ['id', 'drawingNumber', 'title', 'lifecycleState'],
   recycle_knowledge: ['id', 'title', 'status'],
   recycle_projects: ['id', 'projectNumber', 'name', 'status'],
+  // 项目列表：列表项（编号 / 名称 / 描述）+「打开 / 结项」按 status 分支 + 任务面板标题取 name
+  projects: ['id', 'projectNumber', 'name', 'description', 'status'],
+  // 打开项目后的任务列表：状态标签的文案与颜色、流转按钮按 status 分支
+  project_tasks: ['id', 'title', 'status'],
+  // 知识条目列表：标题 / 来源标签 / 星级按 qualityScore / 引用数 / 摘要（没有摘要时回落到正文前 100 字）
+  knowledge: ['id', 'title', 'content', 'summary', 'sourceType', 'qualityScore', 'usageCount'],
+  // 语义检索结果：百分比标签按 score，摘要，反馈按 itemId
+  knowledge_search: ['itemId', 'title', 'summary', 'score'],
+  // 机构树：节点标题（名称 + 编码）、编辑弹窗回填的排序、子节点
+  orgs: ['id', 'orgCode', 'orgName', 'sortOrder', 'children'],
+  // 编号规则列表：表格列 + 段定义的可读描述、停启用按 status
+  number_rules: ['id', 'ruleKey', 'ruleName', 'segments', 'resetPolicy', 'status'],
+  // 编号计数器水位表（行键是 ruleKey + period）
+  number_counters: ['ruleKey', 'period', 'currentValue'],
 }
 
 describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真栈抓取）', () => {
@@ -136,5 +165,37 @@ describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真�
   it('connector_detail: 触发配置是对象（抽屉按 trigger.topic / tag / cron / params 回填）', () => {
     const trigger = rowsOf(connectorDetailJson)[0].trigger
     expect(trigger !== null && typeof trigger === 'object', 'trigger 应为对象').toBe(true)
+  })
+
+  it('number_rules: segments 是能解析成数组的 JSON 字符串，每段带 type（页面要逐段渲染可读描述）', () => {
+    const segments = rowsOf(numberRulesJson)[0].segments
+    expect(typeof segments === 'string' && segments.length > 0, 'segments 应是非空字符串').toBe(true)
+    const parsed = JSON.parse(segments as string) as unknown
+    expect(Array.isArray(parsed), 'segments 解析后应是数组').toBe(true)
+    const segs = parsed as Row[]
+    expect(segs.length, '至少一段').toBeGreaterThan(0)
+    for (const seg of segs) expect(seg, `段 ${JSON.stringify(seg)} 应带 type`).toHaveProperty('type')
+  })
+
+  it('number_preview: 取号预览是字符串响应（页面原样显示在信息框里），与样本规则的段定义、计数器水位对得上', () => {
+    const body = numberPreviewJson as { code?: number; data?: unknown }
+    expect(body.code, '快照应为健康响应').toBe(0)
+    expect(typeof body.data === 'string', '预览应是字符串').toBe(true)
+    // 样本规则 = 常量 SAMPLE- + 5 位流水：预览是计数器水位的下一个号。水位是几不钉（只钉形状与关系）——
+    // 样本规则被经接口多取一次号后重抓快照，两份文件一起变、这条不该红
+    expect(body.data, '预览应是「SAMPLE-」加 5 位流水').toMatch(/^SAMPLE-\d{5}$/)
+    const counter = rowsOf(numberCountersJson)[0]
+    const level = counter.currentValue
+    expect(typeof level === 'number', '计数器水位应是数字（规则建好后取过一个号，计数器才有一行）').toBe(true)
+    expect(Number((body.data as string).slice('SAMPLE-'.length)), '预览的流水应是计数器水位的下一个').toBe((level as number) + 1)
+  })
+
+  it('knowledge: 正文是不为空的字符串（没有摘要的条目回落到正文前 100 字）', () => {
+    const content = rowsOf(knowledgeJson)[0].content
+    expect(typeof content === 'string' && content.length > 0, 'content 应是非空字符串').toBe(true)
+  })
+
+  it('orgs: children 是数组（页面按它递归建树；叶子节点的空数组即没有子组织）', () => {
+    expect(Array.isArray(rowsOf(orgsJson)[0].children), 'children 应是数组').toBe(true)
   })
 })

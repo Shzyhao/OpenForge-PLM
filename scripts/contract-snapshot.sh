@@ -7,13 +7,17 @@
 # 两个域的样本要发布父件 / 走完审批才造得出，暂未钉）。样本同样自播种、只留样本行，开发库里的真实条目不进仓库：
 # 凭据 / 模型 / 对象各一条 contract_sample（AI 模型建成即停用，不进 ai-gateway 路由；对象是不发布的草稿，不建表）、
 # 流程一版 contract_sample_flow；回收站样本是「建一条再软删」，名称都带「契约样本」——它们是样本不是残留，别清出回收站。
+# 2026-12-22 再扩面：项目页（项目列表 + 任务列表）、知识库页（条目列表 + 语义检索结果）、机构页（组织树）、
+# 编号规则页（规则列表 + 计数器水位 + 取号预览）。样本：项目「契约样本项目」及其一条任务、知识条目「契约样本知识」、
+# 根组织 contract_sample_org、编号规则 contract_sample_rule（常量 + 5 位流水、不重置——计数器只有一行，水位与预览不随日期变；
+# 编号规则没有删除接口，它会一直留着）。
 #
 # 会往目标栈写数据（仅限要抓的那几个域，幂等、先查后建）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
-# 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件，以及上面 2026-12-21 那一批样本。所以只对回环地址的栈执行；
+# 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件，以及上面 2026-12-21 / 2026-12-22 两批样本。所以只对回环地址的栈执行；
 # 确实要对别的地址跑时 ALLOW_REMOTE=1——死信快照取的是栈里真实的一行（入参 / 失败原因会进仓库）。
-# 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号。
+# 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号；编号规则样本首次创建后取一个号（落计数器）。
 #
-# 刷新 diff：有样本的域（文档、连接器与 2026-12-21 新增的各域）只留样本行，库内其它数据增减不影响；其余域仍是首页原样，
+# 刷新 diff：有样本的域（文档、连接器与 2026-12-21 / 2026-12-22 新增的各域）只留样本行，库内其它数据增减不影响；其余域仍是首页原样，
 # 死信取最新一条——内容随环境变，这几份每次刷新都会有 diff，看形状别看值。
 # 死信取库里最新的一条（任何状态），没法同步造：库里一条都没有时保留旧快照并提示。
 #
@@ -41,8 +45,12 @@ SAMPLE_FLOW = "contract_sample_flow"
 KNOWN = {"parts", "docs", "doc_files", "drawings", "changes", "tasks", "notifications",
          "connectors", "connector_detail", "connector_exec_logs", "connector_presets", "connector_dlq",
          "credentials", "ai_providers", "meta_objects", "workflow_defs",
-         "recycle_parts", "recycle_docs", "recycle_drawings", "recycle_knowledge", "recycle_projects"}
-HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒"}
+         "recycle_parts", "recycle_docs", "recycle_drawings", "recycle_knowledge", "recycle_projects",
+         "projects", "project_tasks", "knowledge", "knowledge_search", "orgs",
+         "number_rules", "number_counters", "number_preview"}
+HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒",
+         "knowledge_search": "检索的是样本条目正文里的独有词，样本必在结果里——不在多半是内存向量库重启过、样本的向量没了："
+                             "把「契约样本知识」软删并彻底删除后重跑，脚本会重建"}
 # 直连，不走系统 / 环境变量里的代理（本脚本只对回环地址执行；开了系统代理的机器上走代理会连不上本机栈）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -52,7 +60,8 @@ if unknown:
     sys.exit("✗ ONLY 里有未知的快照名：%s（可用：%s）" % ("、".join(unknown), " ".join(sorted(KNOWN))))
 host = (urllib.parse.urlparse(gw).hostname or "").lower()
 if host not in ("localhost", "127.0.0.1", "::1") and os.environ.get("ALLOW_REMOTE", "") != "1":
-    sys.exit("✗ 拒绝对非本机栈执行（GW=%s）：本脚本会建样本数据（连接器 / 文档 / 凭据 / AI 模型 / 对象 / 流程 / 回收站样本）并上传文件；"
+    sys.exit("✗ 拒绝对非本机栈执行（GW=%s）：本脚本会建样本数据（连接器 / 文档 / 凭据 / AI 模型 / 对象 / 流程 / 回收站样本，"
+             "以及项目 / 知识条目 / 组织 / 编号规则样本）并上传文件；"
              "确实要对别的地址跑时带 ALLOW_REMOTE=1" % gw)
 
 
@@ -306,6 +315,63 @@ for name, base, create_path, key, label in RECYCLE_SAMPLES:
         ok(call("DELETE", "%s/%d" % (base, created["id"]), token), "软删样本" + label)
         print("  + 已播种回收站样本：%s（id=%s）" % (label, created["id"]))
 
+# —— 2026-12-22 扩面的样本：项目页 / 知识库页 / 机构页 / 编号规则页的读取面（同样只播本次要抓的域）——
+# 项目：一条进行中的项目，任务列表的样本挂在它下面（不结项——任务只在页面上打开项目时看得到）
+SAMPLE_PROJECT = "契约样本项目"
+SAMPLE_TASK = "契约样本任务"
+project_id = None
+if any(wanted(n) for n in ("projects", "project_tasks")):
+    row = find_row("/api/v1/projects", lambda r: r.get("name") == SAMPLE_PROJECT, "项目列表")
+    if row:
+        project_id = row["id"]
+    elif "项目列表" not in failures:
+        created = payload(call("POST", "/api/v1/projects", token, {
+            "name": SAMPLE_PROJECT, "description": "契约形状快照样本（scripts/contract-snapshot.sh 自播种；勿删）"}), "创建样本项目")
+        if created:
+            project_id = created["id"]
+            print("  + 已播种样本项目「%s」（id=%s）" % (SAMPLE_PROJECT, project_id))
+if project_id and wanted("project_tasks"):
+    sample_tasks = payload(call("GET", "/api/v1/projects/%d/tasks" % project_id, token), "样本项目的任务列表")
+    if sample_tasks is not None and not any(t.get("title") == SAMPLE_TASK for t in sample_tasks):
+        ok(call("POST", "/api/v1/projects/%d/tasks" % project_id, token, {"title": SAMPLE_TASK}), "创建样本任务")
+
+# 知识条目：正文第二行重复一个只出现在这里的词，检索快照按它查——样本在结果里必排前几
+SAMPLE_KB_TITLE = "契约样本知识"
+SAMPLE_KB_TOKEN = "contractsamplekb"
+if any(wanted(n) for n in ("knowledge", "knowledge_search")) and \
+        not find_row("/api/v1/knowledge/items", lambda r: r.get("title") == SAMPLE_KB_TITLE, "知识条目列表") \
+        and "知识条目列表" not in failures:
+    if payload(call("POST", "/api/v1/knowledge/items", token, {
+            "title": SAMPLE_KB_TITLE, "content": "契约快照样本\n" + " ".join([SAMPLE_KB_TOKEN] * 6),
+            "tags": "契约样本"}), "创建样本知识条目"):
+        print("  + 已播种样本知识条目「%s」" % SAMPLE_KB_TITLE)
+
+# 机构：一个没有子组织、没有成员的根组织（成员列表的样本要留一个常驻账号，不造——那一面的形状没钉）
+SAMPLE_ORG = "contract_sample_org"
+if wanted("orgs"):
+    tree = payload(call("GET", "/api/v1/orgs/tree", token), "组织树")
+    if tree is not None and not any(o.get("orgCode") == SAMPLE_ORG for o in tree):
+        ok(call("POST", "/api/v1/orgs", token, {"orgCode": SAMPLE_ORG, "orgName": "契约样本组织"}), "创建样本组织")
+        if "创建样本组织" not in failures:
+            print("  + 已播种样本根组织 %s" % SAMPLE_ORG)
+
+# 编号规则：常量 + 5 位流水、不重置（没有删除接口，会一直留着）；规则建好后取一个号，计数器水位表才有一行（周期为空，之后不变）。
+# 三个域任一在抓都取：只抓预览时不取，抓到的是 SAMPLE-00001，与全量跑的 SAMPLE-00002 对不上
+SAMPLE_RULE = "contract_sample_rule"
+if any(wanted(n) for n in ("number_rules", "number_counters", "number_preview")):
+    rules = payload(call("GET", "/api/v1/numbers/rules", token), "编号规则列表")
+    if rules is not None and not any(r.get("ruleKey") == SAMPLE_RULE for r in rules):
+        payload(call("POST", "/api/v1/numbers/rules", token, {
+            "ruleKey": SAMPLE_RULE, "ruleName": "契约样本编号规则",
+            "segments": [{"type": "CONST", "value": "SAMPLE-"}, {"type": "SEQ", "length": 5}],
+            "resetPolicy": "NONE"}), "创建样本编号规则")
+        if "创建样本编号规则" not in failures:
+            print("  + 已播种样本编号规则 %s" % SAMPLE_RULE)
+    if rules is not None and "创建样本编号规则" not in failures:
+        counters = payload(call("GET", "/api/v1/numbers/counters", token), "编号计数器")
+        if counters is not None and not any(c.get("ruleKey") == SAMPLE_RULE for c in counters):
+            ok(call("POST", "/api/v1/numbers/next/" + SAMPLE_RULE, token), "样本规则取一个号（落计数器）")
+
 # —— 抓取（留样本行的域：path 带 {page} + keep）——
 fetch("parts", "/api/v1/parts?page=1&pageSize=5")
 fetch("docs", "/api/v1/docs?page={page}&pageSize=200", "title=" + SAMPLE_DOC)
@@ -329,6 +395,18 @@ fetch("meta_objects", "/api/v1/meta/objects?page={page}&pageSize=50", "objectKey
 fetch("workflow_defs", "/api/v1/workflow/defs", "defKey=" + SAMPLE_FLOW)
 for _name, _base, _create_path, _key, _label in RECYCLE_SAMPLES:
     fetch(_name, _base + "/recycle", "%s=契约样本%s（回收站）" % (_key, _label))
+# —— 2026-12-22 扩面：项目页 / 知识库页 / 机构页 / 编号规则页，都只留样本行（样本见上面的自播种）——
+if project_id:
+    fetch("projects", "/api/v1/projects?page={page}&pageSize=50", "name=" + SAMPLE_PROJECT)
+    fetch("project_tasks", "/api/v1/projects/%d/tasks" % project_id, "title=" + SAMPLE_TASK)
+fetch("knowledge", "/api/v1/knowledge/items?page={page}&pageSize=50", "title=" + SAMPLE_KB_TITLE)
+fetch("knowledge_search", "/api/v1/knowledge/search?q=%s&topK=5" % SAMPLE_KB_TOKEN, "title=" + SAMPLE_KB_TITLE,
+      keep_old_on_empty=True)
+fetch("orgs", "/api/v1/orgs/tree", "orgCode=" + SAMPLE_ORG)
+fetch("number_rules", "/api/v1/numbers/rules", "ruleKey=" + SAMPLE_RULE)
+fetch("number_counters", "/api/v1/numbers/counters", "ruleKey=" + SAMPLE_RULE)
+# 取号预览是纯字符串响应（页面原样显示在信息框里），没有字段可钉：整份入库，值 = 上面的水位 + 1
+fetch("number_preview", "/api/v1/numbers/preview/" + SAMPLE_RULE)
 
 if failures:
     sys.exit("✗ 快照未全部完成（%s）；其余已入库，git diff 审阅形状变化" % "、".join(failures))
