@@ -13,6 +13,9 @@ export interface LoginLog {
 export interface AuditLog {
   id: number
   operatorId: number | null
+  /** 操作人的用户名 / 姓名：审计接口按 operatorId 批量带出。系统动作没有操作人、或用户已被物理删除时为 null */
+  operatorName?: string | null
+  operatorDisplayName?: string | null
   action: string
   targetType: string
   targetId: string | null

@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -64,6 +65,15 @@ public class ProjectController {
         return ApiResponse.ok(projectService.create(request.getName(), request.getDescription(),
                 request.getOwnerId(), request.getPlannedStart(), request.getPlannedEnd(),
                 currentUserId(httpRequest)));
+    }
+
+    /** 编辑项目（名称 / 描述 / 负责人 / 计划起止）：整体覆盖，没传的可选字段清空；已结项项目拒绝。 */
+    @PutMapping("/{id}")
+    @RequirePermission("project:manage")
+    public ApiResponse<Project> update(@PathVariable Long id,
+                                       @jakarta.validation.Valid @RequestBody UpdateProjectRequest request) {
+        return ApiResponse.ok(projectService.update(id, request.getName(), request.getDescription(),
+                request.getOwnerId(), request.getPlannedStart(), request.getPlannedEnd()));
     }
 
     @GetMapping
@@ -127,6 +137,18 @@ public class ProjectController {
     @Data
     public static class CreateProjectRequest {
         @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)   // 按列宽校验（project.name VARCHAR(255)）
+        private String name;
+        private String description;
+        private Long ownerId;
+        private LocalDate plannedStart;
+        private LocalDate plannedEnd;
+    }
+
+    @Data
+    public static class UpdateProjectRequest {
+        @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)
         private String name;
         private String description;
         private Long ownerId;

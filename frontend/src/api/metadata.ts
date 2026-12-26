@@ -163,3 +163,8 @@ export function saveLayout(
 ): Promise<LayoutData> {
   return put(`/api/v1/meta/objects/${objectId}/layouts/${layoutType}`, { fields })
 }
+
+/** 恢复默认布局：删掉这类布局的设计制品，回到按建模顺序派生的默认布局（返回恢复后的布局；没保存过时幂等） */
+export function resetLayout(objectId: number, layoutType: 'FORM' | 'LIST'): Promise<LayoutData> {
+  return del(`/api/v1/meta/objects/${objectId}/layouts/${layoutType}`)
+}

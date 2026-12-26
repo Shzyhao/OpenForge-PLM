@@ -4,6 +4,16 @@ import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined } from '@ant-design/icons'
 import { fetchAuditLogs, fetchLoginLogs, type AuditLog, type LoginLog } from '../api/security'
 
+/** 操作人显示成「姓名（用户名）#id」：此前只显示 id，得去用户管理里对号。
+ *  姓名或用户名缺哪个就省哪个（姓名与用户名相同时不重复写），都没有时只剩 id；没有操作人（系统动作）显示 - */
+function operatorLabel(r: AuditLog): string {
+  const idPart = r.operatorId == null ? '-' : `#${r.operatorId}`
+  const name = r.operatorDisplayName || r.operatorName
+  if (!name) return idPart
+  const username = r.operatorName && r.operatorName !== name ? `（${r.operatorName}）` : ''
+  return `${name}${username}${idPart}`
+}
+
 /** 安全日志页（方案 F6/F7）：登录日志 + 操作审计 */
 export default function SecurityLogPage() {
   const [view, setView] = useState<'login' | 'audit'>('login')
@@ -58,7 +68,7 @@ export default function SecurityLogPage() {
 
   const auditColumns: ColumnsType<AuditLog> = [
     { title: '时间', dataIndex: 'createdAt', width: 180, render: (v: string) => (v ?? '').replace('T', ' ').slice(0, 19) },
-    { title: '操作人', dataIndex: 'operatorId', width: 90 },
+    { title: '操作人', dataIndex: 'operatorId', width: 190, render: (_: number | null, r) => operatorLabel(r) },
     { title: '动作', dataIndex: 'action', width: 190, render: (a: string) => <Tag color="blue">{a}</Tag> },
     { title: '对象', width: 110, render: (_, r) => `${r.targetType}#${r.targetId ?? '-'}` },
     { title: '详情', dataIndex: 'detail' },

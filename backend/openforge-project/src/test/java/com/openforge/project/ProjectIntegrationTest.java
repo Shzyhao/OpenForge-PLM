@@ -66,6 +66,51 @@ class ProjectIntegrationTest {
     }
 
     @Test
+    @DisplayName("编辑：进行中的项目可改名称 / 描述 / 负责人 / 计划起止，没传的可选字段清空；编号、状态、创建人不变；已结项项目拒绝")
+    void updateActiveProject() {
+        Project project = projectService.create("编辑前名称", "编辑前描述", 7L, null, null, 1L);
+        String number = project.getProjectNumber();
+
+        Project updated = projectService.update(project.getId(), "编辑后名称", "编辑后描述", 8L,
+                java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 12, 31));
+        assertThat(updated.getName()).isEqualTo("编辑后名称");
+        assertThat(updated.getDescription()).isEqualTo("编辑后描述");
+        assertThat(updated.getOwnerId()).isEqualTo(8L);
+        assertThat(updated.getPlannedStart()).isEqualTo(java.time.LocalDate.of(2026, 1, 1));
+        assertThat(updated.getPlannedEnd()).isEqualTo(java.time.LocalDate.of(2026, 12, 31));
+        // 不在表单里的列不动
+        assertThat(updated.getProjectNumber()).isEqualTo(number);
+        assertThat(updated.getStatus()).isEqualTo("ACTIVE");
+        assertThat(updated.getCreatedBy()).isEqualTo(1L);
+
+        // 整体覆盖：没传的可选字段清空（名称仍必填）
+        Project cleared = projectService.update(project.getId(), "编辑后名称", null, null, null, null);
+        assertThat(cleared.getDescription()).isNull();
+        assertThat(cleared.getOwnerId()).isNull();
+        assertThat(cleared.getPlannedStart()).isNull();
+        assertThat(cleared.getPlannedEnd()).isNull();
+
+        // 计划结束早于开始：入口拒绝（新建与编辑同一口径）
+        assertThatThrownBy(() -> projectService.update(project.getId(), "编辑后名称", null, null,
+                java.time.LocalDate.of(2026, 12, 31), java.time.LocalDate.of(2026, 1, 1)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("计划结束日期不能早于开始日期");
+        assertThatThrownBy(() -> projectService.create("起止倒挂", null, null,
+                java.time.LocalDate.of(2026, 12, 31), java.time.LocalDate.of(2026, 1, 1), 1L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("计划结束日期不能早于开始日期");
+
+        // 已结项项目不能编辑；不存在的项目报不存在
+        projectService.close(project.getId());
+        assertThatThrownBy(() -> projectService.update(project.getId(), "再改一次", null, null, null, null))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已结项项目不能编辑");
+        assertThatThrownBy(() -> projectService.update(999999999L, "不存在", null, null, null, null))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("项目不存在");
+    }
+
+    @Test
     @DisplayName("复核②：已结项项目不能添加任务（INVALID_STATE_TRANSITION）")
     void addTaskRejectedOnClosedProject() {
         Project project = projectService.create("复核项目", "已结项加任务拒绝", 7L, null, null, 1L);

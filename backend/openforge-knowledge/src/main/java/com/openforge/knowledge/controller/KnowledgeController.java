@@ -14,7 +14,9 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -75,6 +77,33 @@ public class KnowledgeController {
                 currentUserId(httpRequest)));
     }
 
+    /** 编辑条目（标题 / 正文 / 标签，整体覆盖）：正文变了向量重算。 */
+    @PutMapping("/items/{id}")
+    @RequirePermission("knowledge:manage")
+    public ApiResponse<KnowledgeItem> update(@PathVariable Long id,
+                                             @jakarta.validation.Valid @RequestBody UpdateItemRequest request) {
+        return ApiResponse.ok(knowledgeService.updateItem(id, request.getTitle(), request.getContent(), request.getTags()));
+    }
+
+    /**
+     * 上传文本文件建条目（UTF-8 文本：txt / md / csv / json / log，单文件 1 MB）：正文就是文件内容，
+     * 标题默认取文件名（可用可选参数 title / tags 覆盖）。PDF / Word 等二进制文档入口拒绝。
+     */
+    @PostMapping("/items/upload")
+    @RequirePermission("knowledge:manage")
+    public ApiResponse<KnowledgeItem> upload(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+                                             @RequestParam(required = false) String title,
+                                             @RequestParam(required = false) String tags,
+                                             HttpServletRequest httpRequest) throws java.io.IOException {
+        // 先看大小、再读内容：超限的文件不必先整个读进内存（服务里还有同一道校验）
+        if (file.getSize() > KnowledgeService.MAX_UPLOAD_BYTES) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "文件超过上限 " + (KnowledgeService.MAX_UPLOAD_BYTES / 1024) + " KB");
+        }
+        return ApiResponse.ok(knowledgeService.createFromUpload(file.getOriginalFilename(), file.getBytes(),
+                title, tags, currentUserId(httpRequest)));
+    }
+
     /** 服务间知识沉淀入口（变更结项/文档发布等场景调用，X-Internal-Token 防护）。 */
     @PostMapping("/internal/items")
     public ApiResponse<KnowledgeItem> internalCreate(@jakarta.validation.Valid @RequestBody CreateItemRequest request,
@@ -100,7 +129,9 @@ public class KnowledgeController {
         return ApiResponse.ok(knowledgeService.search(q, topK));
     }
 
+    /** 反馈是写操作（反馈行 + 改条目质量分）：要知识库的查看权限——此前没有权限注解，任何登录用户都能写。 */
     @PostMapping("/feedback")
+    @RequirePermission("knowledge:view")
     public ApiResponse<Void> feedback(@jakarta.validation.Valid @RequestBody FeedbackRequest request,
                                       HttpServletRequest httpRequest) {
         knowledgeService.feedback(request.getQueryText(), request.getItemId(),
@@ -136,6 +167,16 @@ public class KnowledgeController {
         private String tags;
         private String sourceType;
         private String sourceRef;
+    }
+
+    @Data
+    public static class UpdateItemRequest {
+        @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)   // 按列宽校验（knowledge_item.title VARCHAR(255)）
+        private String title;
+        @NotBlank
+        private String content;
+        private String tags;
     }
 
     @Data

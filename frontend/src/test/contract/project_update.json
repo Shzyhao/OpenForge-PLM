@@ -1,0 +1,1 @@
+{"code": 0, "message": "ok", "data": {"id": 96, "projectNumber": "PRJ202612220057", "name": "契约样本项目", "description": "契约形状快照样本（scripts/contract-snapshot.sh 自播种；勿删）", "ownerId": null, "status": "ACTIVE", "plannedStart": "2026-01-01", "plannedEnd": "2026-12-31", "tenantId": 0, "createdBy": 1, "deleted": 0, "createdAt": "2026-12-22T22:55:18.020033"}}

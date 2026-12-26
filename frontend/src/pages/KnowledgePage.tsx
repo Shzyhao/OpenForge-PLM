@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Form, Input, List, Modal, Rate, Space, Tag, Typography, message } from 'antd'
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  Button, Card, Form, Input, List, Modal, Popconfirm, Rate, Space, Tag, Typography, Upload, message,
+} from 'antd'
+import type { UploadFile } from 'antd'
+import { PlusOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons'
 import { usePerm } from '../perm/PermContext'
 import {
-  createKnowledge, feedbackKnowledge, fetchKnowledge, searchKnowledge,
+  MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, createKnowledge, deleteKnowledge, feedbackKnowledge, fetchKnowledge,
+  searchKnowledge, updateKnowledge, uploadKnowledge,
   type KnowledgeItem, type SearchHit,
 } from '../api/knowledge'
+
+/** 无管理权限时列表项的写入口：置灰且不响应 */
+const MUTED: CSSProperties = { color: '#bbb', pointerEvents: 'none' }
+
+/** 向量是降级建的（接口在响应里带 embeddingDegraded）：说清楚，别让用户以为这条检索得到 */
+const DEGRADED_NOTICE = '向量索引是降级建的（模型调用失败或正文超过模型上限），语义检索可能命不中这条'
 
 /** 知识库页（M5）：语义搜索（带采纳/无感反馈）+ 条目管理 */
 export default function KnowledgePage() {
@@ -24,24 +34,40 @@ export default function KnowledgePage() {
     if (creatingRef.current) return
     creatingRef.current = true
     try {
-const values = await form.validateFields()
-try {
-  await createKnowledge(values)
-  message.success('已入库并建立向量索引')
-  setCreateOpen(false)
-  form.resetFields()
-  // 新建的条目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它
-  if (page !== 1) setPage(1)
-  else load()
-} catch (e) {
-  message.error(e instanceof Error ? e.message : '创建失败')
-}
+      // 校验不过时 validateFields 抛的是表单的错误对象（不是 Error）：表单自己标红，这里接住、不弹提示、不发请求
+      // （此前只包了 finally、没接——空表单点确定会留下一个未处理的 Promise 拒绝）
+      const values = await form.validateFields().catch(() => null)
+      if (!values) return
+      const created = await createKnowledge(values)
+      if (created?.embeddingDegraded) message.warning(`已入库。${DEGRADED_NOTICE}`)
+      else message.success('已入库并建立向量索引')
+      setCreateOpen(false)
+      form.resetFields()
+      // 新建的条目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它
+      if (page !== 1) setPage(1)
+      else load()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '创建失败')
     } finally {
       creatingRef.current = false
     }
   }
 
   const [form] = Form.useForm()
+
+  // 编辑 / 上传弹窗（2026-12-26 批：此前知识库页只有新增、没有编辑 / 删除 / 上传入口）
+  const [editOpen, setEditOpen] = useState(false)
+  const [editing, setEditing] = useState<KnowledgeItem | null>(null)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)   // 防双击双提交（与新建同一个口径）
+  const [editForm] = Form.useForm()
+  const deletingRef = useRef(new Set<number>())
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadFiles, setUploadFiles] = useState<UploadFile[]>([])
+  const [uploadTitle, setUploadTitle] = useState('')
+  const [uploadTags, setUploadTags] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const uploadingRef = useRef(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -89,12 +115,125 @@ try {
     }
   }
 
+  // ===== 编辑 / 删除 / 上传 =====
+
+  /** 写操作成功之后：结果区显示着的话重跑一次检索——否则结果里还是改之前的标题与摘要，已删的条目也还列着 */
+  const refreshHits = () => {
+    if (hits !== null && query.trim()) void search()
+  }
+
+  const openEdit = (item: KnowledgeItem) => {
+    setEditing(item)
+    // 表单显式回填这一条的值（清掉上一次的校验痕迹）：表单仓库跨弹窗留存，initialValues 只在表单第一次挂载时生效——
+    // 只靠它的话，关掉甲再打开乙，标题是乙的、字段带出的还是甲的，一保存就把甲的内容写进乙
+    editForm.resetFields()
+    editForm.setFieldsValue({ title: item.title, content: item.content, tags: item.tags ?? undefined })
+    setEditOpen(true)
+  }
+
+  const doSave = async () => {
+    if (!editing || savingRef.current) return
+    // 在途标记先于校验占上：校验是异步的，这期间连点的第二下不能漏过去（与新建同一口径）
+    savingRef.current = true
+    setSaving(true)
+    try {
+      const values: { title: string; content: string; tags?: string } = await editForm.validateFields()
+      const saved = await updateKnowledge(editing.id, { title: values.title.trim(), content: values.content, tags: values.tags?.trim() || null })
+      if (saved?.embeddingDegraded) message.warning(`已更新。${DEGRADED_NOTICE}`)
+      else message.success('已更新，向量索引已重建')
+      setEditOpen(false)
+      load()
+      refreshHits()
+    } catch (e) {
+      // 校验不过时 validateFields 抛的是表单的错误对象（不是 Error）：表单自己标红，这里不弹提示
+      if (e instanceof Error) message.error(e.message)
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  /** 删掉之后的重拉：删的是本页最后一条且不在第 1 页 → 退回上一页（否则停在一个空页上） */
+  const reloadAfterRemove = (): Promise<void> => {
+    if (page !== 1 && items.length <= 1) {
+      setPage(page - 1)
+      return Promise.resolve()
+    }
+    return load()
+  }
+
+  const remove = async (item: KnowledgeItem) => {
+    if (deletingRef.current.has(item.id)) return
+    deletingRef.current.add(item.id)
+    try {
+      await deleteKnowledge(item.id)
+      message.success(`已删除：${item.title}（可在回收站恢复）`)
+      // 等重拉回来再解在途标记：这中间再点同一条的删除，不会多发一次请求、弹「知识条目不存在」（与项目页同一口径）
+      await reloadAfterRemove()
+      refreshHits()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '删除失败')
+    } finally {
+      deletingRef.current.delete(item.id)
+    }
+  }
+
+  const openUpload = () => {
+    setUploadFiles([]); setUploadTitle(''); setUploadTags('')
+    setUploadOpen(true)
+  }
+
+  /** 选中的文件名去掉扩展名（标题留空时提示「将取什么」） */
+  const uploadBaseName = (uploadFiles[0]?.name ?? '').replace(/\.[^.]+$/, '')
+
+  const doUpload = async () => {
+    if (uploadingRef.current) return
+    const file = uploadFiles[0]?.originFileObj as File | undefined
+    if (!file) {
+      message.error('请先选择文件')
+      return
+    }
+    // 入口先按接口同一口径拦一道（省一次上传）；接口侧还会再验
+    const name = file.name.trim()
+    const dot = name.lastIndexOf('.')
+    const ext = dot < 0 ? '' : name.slice(dot + 1).toLowerCase()
+    if (file.size === 0) {
+      message.error('上传文件为空')
+      return
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      message.error(`文件超过上限 ${MAX_UPLOAD_BYTES / 1024} KB`)
+      return
+    }
+    if (!UPLOAD_EXTENSIONS.includes(ext)) {
+      message.error(`只支持文本文件（${UPLOAD_EXTENSIONS.join(' / ')}），收到：${ext || '无扩展名'}`)
+      return
+    }
+    uploadingRef.current = true
+    setUploading(true)
+    try {
+      const created = await uploadKnowledge(file, uploadTitle.trim() || undefined, uploadTags.trim() || undefined)
+      if (created?.embeddingDegraded) message.warning(`已上传：${created.title}。${DEGRADED_NOTICE}`)
+      else message.success(`已上传并建立向量索引：${created.title}`)
+      setUploadOpen(false)
+      // 新条目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它
+      if (page !== 1) setPage(1)
+      else load()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '上传失败')
+    } finally {
+      uploadingRef.current = false
+      setUploading(false)
+    }
+  }
+
   return (
     <Card
       title={<Typography.Text strong>知识库</Typography.Text>}
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => { setHits(null); load() }} />
+          <Button icon={<UploadOutlined />} disabled={!canManage} onClick={openUpload}>上传文本</Button>
           <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={() => setCreateOpen(true)}>新增知识</Button>
         </Space>
       }
@@ -135,7 +274,19 @@ try {
         loading={loading} dataSource={items} rowKey="id"
         pagination={{ current: page, total, pageSize: 10, onChange: setPage, size: 'small', showTotal: (t) => `共 ${t} 条` }}
         renderItem={(item) => (
-          <List.Item>
+          <List.Item
+            actions={[
+              // 无权限时置灰，处理器里也判一次
+              <a key="edit" style={canManage ? undefined : MUTED}
+                onClick={() => { if (canManage) openEdit(item) }}>编辑</a>,
+              <Popconfirm key="del" title="删除该条知识？" description="移入回收站，可在回收站恢复。"
+                okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+                onConfirm={() => remove(item)} disabled={!canManage}>
+                <Typography.Link type={canManage ? 'danger' : undefined}
+                  style={canManage ? undefined : { ...MUTED }}>删除</Typography.Link>
+              </Popconfirm>,
+            ]}
+          >
             <List.Item.Meta
               title={<Space>{item.title}
                 <Tag>{item.sourceType}</Tag>
@@ -154,14 +305,72 @@ try {
         onCancel={() => setCreateOpen(false)}
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>
-            <Input placeholder="如：密封件选型规范" />
+          <Form.Item name="title" label="标题"
+            rules={[{ required: true, message: '请输入标题' }, { max: 255, message: '标题不超过 255 个字符' }]}>
+            <Input maxLength={255} placeholder="如：密封件选型规范" />
           </Form.Item>
           <Form.Item name="content" label="内容" rules={[{ required: true, message: '请输入内容' }]}>
             <Input.TextArea rows={6} placeholder="知识正文（入库后自动生成摘要与向量索引）" />
           </Form.Item>
           <Form.Item name="tags" label="标签">
             <Input placeholder="逗号分隔，如：密封,选型" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={editing ? `编辑知识条目 #${editing.id}` : '编辑知识条目'} open={editOpen} destroyOnHidden
+        onOk={doSave}
+        onCancel={() => setEditOpen(false)}
+        okText="保存" cancelText="取消"
+        // 在途时确定键禁点挡重复提交；转圈延迟出（快操作立即出现又消失的加载图标会卡在离场态）
+        okButtonProps={{ disabled: saving, loading: saving ? { delay: 300 } : false }}
+        cancelButtonProps={{ disabled: saving }}
+        closable={!saving} keyboard={!saving} maskClosable={!saving}
+      >
+        <Form form={editForm} layout="vertical"
+          initialValues={editing ? { title: editing.title, content: editing.content, tags: editing.tags ?? undefined } : undefined}>
+          <Form.Item name="title" label="标题"
+            rules={[{ required: true, whitespace: true, message: '请输入标题' }, { max: 255, message: '标题不超过 255 个字符' }]}>
+            <Input maxLength={255} />
+          </Form.Item>
+          <Form.Item name="content" label="内容" rules={[{ required: true, whitespace: true, message: '请输入内容' }]}>
+            <Input.TextArea rows={8} placeholder="知识正文（保存后自动重算摘要与向量索引）" />
+          </Form.Item>
+          <Form.Item name="tags" label="标签">
+            <Input placeholder="逗号分隔，如：密封,选型（留空即清空标签）" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="上传文本文件" open={uploadOpen} destroyOnHidden
+        onOk={doUpload}
+        onCancel={() => setUploadOpen(false)}
+        okText="上传" cancelText="取消"
+        okButtonProps={{ disabled: uploading, loading: uploading ? { delay: 300 } : false }}
+        cancelButtonProps={{ disabled: uploading }}
+        closable={!uploading} keyboard={!uploading} maskClosable={!uploading}
+      >
+        <Form layout="vertical">
+          <Form.Item label="文件" required>
+            {/* beforeUpload 返回 false：只把文件收进列表，等点「上传」才经 uploadKnowledge 发出 */}
+            <Upload maxCount={1} accept={UPLOAD_EXTENSIONS.map((e) => `.${e}`).join(',')} beforeUpload={() => false}
+              fileList={uploadFiles} onChange={({ fileList }) => setUploadFiles(fileList.slice(-1))}
+              onRemove={() => { setUploadFiles([]); return true }}>
+              <Button icon={<UploadOutlined />}>选择文件</Button>
+            </Upload>
+            <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+              UTF-8 文本：{UPLOAD_EXTENSIONS.join(' / ')}，单个不超过 {MAX_UPLOAD_BYTES / 1024} KB；
+              PDF / Word 等二进制文档请先转成文本。正文就是文件内容。
+            </Typography.Text>
+          </Form.Item>
+          <Form.Item label="标题">
+            <Input value={uploadTitle} maxLength={255} onChange={(e) => setUploadTitle(e.target.value)}
+              placeholder={uploadBaseName ? `留空则用「${uploadBaseName}」` : '留空则取文件名（去掉扩展名）'} />
+          </Form.Item>
+          <Form.Item label="标签">
+            <Input value={uploadTags} onChange={(e) => setUploadTags(e.target.value)} placeholder="逗号分隔，如：装配,扭矩" />
           </Form.Item>
         </Form>
       </Modal>

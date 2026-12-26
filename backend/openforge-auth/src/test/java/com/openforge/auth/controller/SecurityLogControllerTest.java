@@ -94,6 +94,31 @@ class SecurityLogControllerTest {
         search("audit-logs", "action", mark + "%").andExpect(jsonPath("$.data.total").value(0));
     }
 
+    @Test
+    @DisplayName("操作审计：每行带操作人的用户名与显示名（按 operatorId 批量补全）；操作人为空或用户不存在时留空")
+    void auditRowsCarryOperatorNames() throws Exception {
+        String mark = "opname" + Long.toHexString(System.nanoTime());
+        wildcardMarks.add(mark);
+        String adminUsername = jdbc.queryForObject("SELECT username FROM sys_user WHERE id = 1", String.class);
+        securityLogService.audit(1L, mark + "_KNOWN", "PROBE", "1", "probe");
+        securityLogService.audit(999999999L, mark + "_GONE", "PROBE", "1", "probe");
+        securityLogService.audit(null, mark + "_ANON", "PROBE", "1", "probe");
+        String known = mark + "_KNOWN";
+        String gone = mark + "_GONE";
+        String anon = mark + "_ANON";
+
+        search("audit-logs", "action", mark)
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + known + "')].operatorId").value(1))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + known + "')].operatorName").value(adminUsername))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + known + "')].operatorDisplayName").isNotEmpty())
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + gone + "')].operatorId").value(999999999))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + gone + "')].operatorName").value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + gone + "')].operatorDisplayName").value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + anon + "')].operatorId").value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())))
+                .andExpect(jsonPath("$.data.list[?(@.action=='" + anon + "')].operatorName").value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+    }
+
     private ResultActions search(String path, String param, String keyword) throws Exception {
         return mockMvc.perform(get("/api/v1/security/" + path)
                         .header("X-User-Id", "1")

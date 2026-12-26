@@ -47,4 +47,12 @@ public class KnowledgeItem {
     /** 软删标记（v1.25 回收站；@TableLogic 使业务查询自动过滤） */
     @com.baomidou.mybatisplus.annotation.TableLogic
     private Integer deleted;
+
+    /**
+     * 向量是不是降级来的（在线模式下调模型失败、退回词袋——这样的条目语义检索基本命不中）。
+     * 只在新建 / 编辑 / 上传的响应里按需带 true：不落库，其余响应里不带这个键（契约形状不变）。
+     */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean embeddingDegraded;
 }

@@ -101,11 +101,121 @@ public class KnowledgeService {
         item.setStatus("PUBLISHED");
         item.setTenantId(com.openforge.common.tenant.TenantContext.getTenantId());
         item.setCreatedBy(operatorId);
-        item.setVectorId(vectorStore.add(
-                com.openforge.common.tenant.TenantContext.getTenantId(),
-                embeddingClient.embed(title + "\n" + content)));
+        Long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
+        EmbeddingClient.Embedding embedding = embeddingClient.embedReported(title + "\n" + content);
+        item.setVectorId(vectorStore.add(tenantId, embedding.vector()));
+        if (embedding.degraded()) {
+            // 响应里带 true（其余情形不带这个键）：页面据此提示「这条语义检索可能命不中」，不再只有日志里一条 warn
+            item.setEmbeddingDegraded(Boolean.TRUE);
+        }
         itemMapper.insert(item);
         return item;
+    }
+
+    /**
+     * 编辑条目（标题 / 正文 / 标签），整体覆盖式提交（表单每次发全量字段）：没传的标签清空。来源、质量分、引用数不动。
+     * 与 create() 同一个口径，不包事务：算向量可能是在线调用（读超时 30 秒），不能占着数据库连接——先算向量再落库。
+     * 标题与正文都没变（只改标签）时向量原样保留；变了才重算，旧向量等落库之后再移除
+     * （移除早了而落库失败，条目还指着已删掉的向量，从此检索不到；移除失败由周清扫回收）。
+     */
+    public KnowledgeItem updateItem(Long id, String title, String content, String tags) {
+        KnowledgeItem item = itemMapper.selectById(id);
+        if (item == null) {
+            throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "知识条目不存在");
+        }
+        Long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
+        String oldVectorId = item.getVectorId();
+        String newVectorId = oldVectorId;
+        boolean degraded = false;
+        boolean textChanged = !java.util.Objects.equals(item.getTitle(), title)
+                || !java.util.Objects.equals(item.getContent(), content);
+        if (textChanged || oldVectorId == null) {
+            EmbeddingClient.Embedding embedding = embeddingClient.embedReported(title + "\n" + content);
+            newVectorId = vectorStore.add(tenantId, embedding.vector());
+            degraded = embedding.degraded();
+        }
+        int updated = itemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<KnowledgeItem>()
+                .eq(KnowledgeItem::getId, id)
+                .set(KnowledgeItem::getTitle, title)
+                .set(KnowledgeItem::getContent, content)
+                .set(KnowledgeItem::getSummary, summarize(content))
+                .set(KnowledgeItem::getTags, tags)
+                .set(KnowledgeItem::getVectorId, newVectorId));
+        if (updated == 0) {
+            throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "知识条目不存在");
+        }
+        if (oldVectorId != null && !oldVectorId.equals(newVectorId)) {
+            String removed = oldVectorId;
+            com.openforge.common.event.AfterCommit.run(() -> {
+                try {
+                    vectorStore.remove(removed);
+                } catch (Exception e) {
+                    log.warn("知识旧向量移除失败（孤儿由周清扫回收）: vectorId={} — {}", removed, e.getMessage());
+                }
+            });
+        }
+        KnowledgeItem saved = itemMapper.selectById(id);
+        if (saved != null && degraded) {
+            saved.setEmbeddingDegraded(Boolean.TRUE);
+        }
+        return saved;
+    }
+
+    /** 上传支持的扩展名：都是 UTF-8 文本，正文就是文件内容。 */
+    private static final java.util.Set<String> UPLOAD_EXTENSIONS = java.util.Set.of("txt", "md", "markdown", "csv", "json", "log");
+    /** 文本知识的单文件上限：一条条目的正文要整体送去算向量，过大既慢也不利于检索命中。 */
+    public static final int MAX_UPLOAD_BYTES = 1024 * 1024;
+
+    /**
+     * 上传文本文件建条目：只收 UTF-8 文本（txt / md / csv / json / log），正文就是文件内容、来源标记为 UPLOAD，
+     * 标题默认取文件名（去掉扩展名）。PDF / Word 等二进制文档没有解析管线，入口明确拒绝。
+     */
+    public KnowledgeItem createFromUpload(String filename, byte[] bytes, String title, String tags, Long operatorId) {
+        if (bytes == null || bytes.length == 0) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "上传文件为空");
+        }
+        if (bytes.length > MAX_UPLOAD_BYTES) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "文件超过上限 " + (MAX_UPLOAD_BYTES / 1024) + " KB");
+        }
+        String name = filename == null ? "" : filename.trim();
+        int dot = name.lastIndexOf('.');
+        String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        if (!UPLOAD_EXTENSIONS.contains(ext)) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "只支持文本文件（" + String.join(" / ", UPLOAD_EXTENSIONS) + "），收到：" + (ext.isEmpty() ? "无扩展名" : ext));
+        }
+        String text = decodeUtf8(bytes);
+        if (text.indexOf('\0') >= 0) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件不是文本文件");
+        }
+        if (text.isBlank()) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "文件内容为空");
+        }
+        String baseName = dot <= 0 ? "" : name.substring(0, dot).trim();
+        String finalTitle = title == null || title.isBlank() ? baseName : title.trim();
+        if (finalTitle.isBlank()) {
+            finalTitle = "上传的知识文档";
+        }
+        if (finalTitle.length() > 255) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "标题超过 255 字符（文件名太长，请填写标题）");
+        }
+        return create(finalTitle, text, tags, "UPLOAD",
+                name.length() > 255 ? name.substring(name.length() - 255) : name, operatorId);
+    }
+
+    /** 严格按 UTF-8 解码：遇到非法字节序列即拒绝（二进制文件、GBK 编码的文本都在这里被拦下），去掉开头的 BOM。 */
+    private static String decodeUtf8(byte[] bytes) {
+        try {
+            String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            return text.startsWith("\uFEFF") ? text.substring(1) : text;
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT,
+                    "文件不是 UTF-8 编码的文本（请另存为 UTF-8；PDF / Word 等二进制文档请先转成文本）");
+        }
     }
 
     public PageResponse<KnowledgeItem> page(long page, long pageSize, String keyword) {

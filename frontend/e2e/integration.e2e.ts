@@ -364,6 +364,10 @@ test('骨架20：CRON 触发失败落死信 → 死信队列可见 → 重放（
     await expect(page.getByText(/重放仍失败（第 1 次），保持 PENDING\s*待处理/)).toBeVisible()
     await expect(first.getByText('待重放', { exact: true })).toBeVisible()
     await expect(first.locator(retryCell)).toHaveText(/^\s*1\s*$/)
+    // 重放键回到干净状态：可点、键里没有转圈图标。转圈延迟 300ms 出——此前快操作（连接被拒时几十毫秒就返回）里
+    // 立即出现又消失的加载图标会卡在离场态，图标留在键里、可访问名成了「loading 重 放」
+    await expect(first.getByRole('button', { name: /^重\s*放$/ })).toBeEnabled()
+    await expect(first.locator('.ant-btn-loading-icon, .anticon-loading'), '重放之后键里不留转圈图标').toHaveCount(0)
 
     // 目标恢复前还会有新的待重放行（每 5 秒一条）——丢弃那一步要用，等至少 2 条
     await expect(async () => {

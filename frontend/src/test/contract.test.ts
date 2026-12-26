@@ -13,6 +13,9 @@ import docsJson from './contract/docs.json'
 import drawingsJson from './contract/drawings.json'
 import knowledgeJson from './contract/knowledge.json'
 import knowledgeSearchJson from './contract/knowledge_search.json'
+import knowledgeUpdateJson from './contract/knowledge_update.json'
+import knowledgeUploadJson from './contract/knowledge_upload.json'
+import layoutResetJson from './contract/layout_reset.json'
 import loginLogsJson from './contract/login_logs.json'
 import metaLayoutFormJson from './contract/meta_layout_form.json'
 import metaLayoutListJson from './contract/meta_layout_list.json'
@@ -27,6 +30,7 @@ import orgsJson from './contract/orgs.json'
 import partsJson from './contract/parts.json'
 import projectTasksJson from './contract/project_tasks.json'
 import projectsJson from './contract/projects.json'
+import projectUpdateJson from './contract/project_update.json'
 import recycleDocsJson from './contract/recycle_docs.json'
 import recycleDrawingsJson from './contract/recycle_drawings.json'
 import recycleKnowledgeJson from './contract/recycle_knowledge.json'
@@ -38,7 +42,8 @@ import workflowDefsJson from './contract/workflow_defs.json'
 /**
  * 契约快照对齐（v1.43 契约层回归扩面；2026-12-19 按页扩到文档页与集成页；2026-12-21 扩到集成页的凭据库 / AI 模型、
  * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页；2026-12-25 扩到安全日志页与模块管理页；
- * 2026-12-26 扩到界面设计器页）：fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
+ * 2026-12-26 扩到界面设计器页，同日的用户拍板项落地批扩到四个写端点——项目编辑、知识编辑、知识上传、布局「恢复默认」的响应）：
+ * fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
  * 断言「页面渲染依赖的关键字段 ⊆ 真栈响应形状」——2026-11-24 审查 10 项高严重度契约缺陷的
  * 盲区即"页面 vitest 的 mock 自造形状 vs 真实形状"漂移（ObjectDataPage createdAt/created_at 类）。
  * 形状变化（字段改名/缺失）时本测试先红：刷新快照（GW=<栈> scripts/contract-snapshot.sh）并重跑
@@ -85,6 +90,11 @@ const fixtures: Record<string, unknown> = {
   project_tasks: projectTasksJson,
   knowledge: knowledgeJson,
   knowledge_search: knowledgeSearchJson,
+  // 2026-12-26 用户拍板项落地批：四个写端点的响应（单对象）
+  project_update: projectUpdateJson,
+  knowledge_update: knowledgeUpdateJson,
+  knowledge_upload: knowledgeUploadJson,
+  layout_reset: layoutResetJson,
   orgs: orgsJson,
   number_rules: numberRulesJson,
   number_counters: numberCountersJson,
@@ -130,12 +140,14 @@ const requiredFields: Record<string, readonly string[]> = {
   recycle_drawings: ['id', 'drawingNumber', 'title', 'lifecycleState'],
   recycle_knowledge: ['id', 'title', 'status'],
   recycle_projects: ['id', 'projectNumber', 'name', 'status'],
-  // 项目列表：列表项（编号 / 名称 / 描述）+「打开 / 结项」按 status 分支 + 任务面板标题取 name
-  projects: ['id', 'projectNumber', 'name', 'description', 'status'],
+  // 项目列表：列表项（编号 / 名称 / 描述 / 计划区间）+「打开 / 编辑 / 结项」按 status 分支 + 任务面板标题取 name
+  // + 编辑弹窗回填（负责人按 ownerId 找选项、计划起止转成日期）
+  projects: ['id', 'projectNumber', 'name', 'description', 'ownerId', 'status', 'plannedStart', 'plannedEnd'],
   // 打开项目后的任务列表：状态标签的文案与颜色、流转按钮按 status 分支
   project_tasks: ['id', 'title', 'status'],
   // 知识条目列表：标题 / 来源标签 / 星级按 qualityScore / 引用数 / 摘要（没有摘要时回落到正文前 100 字）
-  knowledge: ['id', 'title', 'content', 'summary', 'sourceType', 'qualityScore', 'usageCount'],
+  // + 编辑弹窗回填（正文 / 标签）
+  knowledge: ['id', 'title', 'content', 'summary', 'sourceType', 'tags', 'qualityScore', 'usageCount'],
   // 语义检索结果：百分比标签按 score，摘要，反馈按 itemId
   knowledge_search: ['itemId', 'title', 'summary', 'score'],
   // 机构树：节点标题（名称 + 编码）、编辑弹窗回填的排序、子节点
@@ -146,8 +158,9 @@ const requiredFields: Record<string, readonly string[]> = {
   number_counters: ['ruleKey', 'period', 'currentValue'],
   // 登录日志列表（服务端分页 + 用户名筛选）：表格列；结果列按 success === 1 显示成功 / 失败
   login_logs: ['id', 'username', 'success', 'reason', 'ip', 'createdAt'],
-  // 操作审计列表（服务端分页 + 动作筛选）：表格列；对象列拼 targetType#targetId（系统动作的 operatorId 为空）
-  audit_logs: ['id', 'operatorId', 'action', 'targetType', 'targetId', 'detail', 'createdAt'],
+  // 操作审计列表（服务端分页 + 动作筛选）：表格列；对象列拼 targetType#targetId（系统动作的 operatorId 为空）；
+  // 「操作人」列显示「姓名（用户名）#id」——接口按 operatorId 批量带出两个名字字段，没有操作人时两值为 null
+  audit_logs: ['id', 'operatorId', 'operatorName', 'operatorDisplayName', 'action', 'targetType', 'targetId', 'detail', 'createdAt'],
   // 模块注册表（不分页）：表格列 + 启停键按 moduleType / status 分支；路由前缀与依赖是 JSON 字符串，页面要解析
   modules_admin: ['id', 'moduleKey', 'displayName', 'moduleType', 'status', 'version', 'routes', 'dependencies', 'serviceUri', 'heartbeatAt'],
   // 对象详情（界面设计器 / 数据页）：页头的显示名与物理表；字段的显示名 / 类型 / 必填——设计器的行标题、数据页的列与表单控件都从这里来
@@ -156,6 +169,15 @@ const requiredFields: Record<string, readonly string[]> = {
   // 自定义标签 / 列宽 / 跨列是没设就不出现的可选属性，不在这里钉
   meta_layout_list: ['objectId', 'layoutType', 'customized', 'fields'],
   meta_layout_form: ['objectId', 'layoutType', 'customized', 'fields'],
+  // —— 2026-12-26 用户拍板项落地批：四个写端点的响应 ——
+  // 项目编辑：成功提示后列表重拉、任务面板标题换成返回的 name——与项目列表的读取面同一组字段
+  project_update: ['id', 'projectNumber', 'name', 'description', 'ownerId', 'status', 'plannedStart', 'plannedEnd'],
+  // 知识编辑：返回的是落库后的条目（与列表同一组字段——页面编辑弹窗回填读列表行，这里钉住两种响应形状一致）
+  knowledge_update: ['id', 'title', 'content', 'summary', 'sourceType', 'tags', 'qualityScore', 'usageCount'],
+  // 知识上传：成功提示读返回的 title；来源文件名 sourceRef 是上传条目才有的
+  knowledge_upload: ['id', 'title', 'content', 'summary', 'sourceType', 'sourceRef', 'tags'],
+  // 布局「恢复默认」：返回恢复后的默认布局，设计器按它回填表里的行（字段键 / 显隐）与定制标记
+  layout_reset: ['objectId', 'layoutType', 'customized', 'fields'],
 }
 
 describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真栈抓取）', () => {
@@ -265,5 +287,49 @@ describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真�
     }
     const width = (rowsOf(metaLayoutListJson)[0].fields as Row[]).find((f) => 'width' in f)!.width
     expect(typeof width === 'number', '列宽应是数字（页面原样传给表格列）').toBe(true)
+  })
+
+  // ===== 2026-12-26 用户拍板项落地批 =====
+
+  it('project_update: 响应 = 列表里同一条样本项目（含计划起止）——编辑成功后面板标题与列表项的计划区间读的是同一组字段', () => {
+    const updated = rowsOf(projectUpdateJson)[0]
+    const listed = rowsOf(projectsJson).find((r) => r.id === updated.id)
+    expect(listed, '编辑的样本项目应在项目列表快照里').toBeDefined()
+    // 样本按固定日期重写：两个日期是字符串（YYYY-MM-DD），页面用 dayjs 解析后回填日期框
+    expect(updated.plannedStart, '计划开始应是 YYYY-MM-DD 字符串').toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(updated.plannedEnd, '计划结束应是 YYYY-MM-DD 字符串').toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(updated, '编辑响应与列表行的字段取值一致').toEqual(listed)
+  })
+
+  it('knowledge_update: 编辑不改来源与分值——sourceType 仍是 MANUAL，摘要 = 正文首行；响应的键集合与列表行一致', () => {
+    const updated = rowsOf(knowledgeUpdateJson)[0]
+    expect(updated.sourceType, '编辑不改来源').toBe('MANUAL')
+    expect(updated.summary, '摘要 = 正文首行').toBe(String(updated.content).split('\n')[0])
+    const shapeOf = (r: Row) => Object.keys(r).sort()
+    expect(shapeOf(updated), '编辑响应与列表行是同一种形状（页面两处按同一个类型读）')
+      .toEqual(shapeOf(rowsOf(knowledgeJson)[0]))
+  })
+
+  it('knowledge_upload: 上传的条目来源是 UPLOAD、sourceRef 是文件名、正文 = 文件内容（首行即摘要）', () => {
+    const uploaded = rowsOf(knowledgeUploadJson)[0]
+    expect(uploaded.sourceType).toBe('UPLOAD')
+    expect(uploaded.sourceRef, '来源文件名').toMatch(/\.md$/)
+    expect(uploaded.summary).toBe(String(uploaded.content).split('\n')[0])
+    expect(typeof uploaded.title === 'string' && uploaded.title.length > 0, '标题非空（成功提示读它）').toBe(true)
+    // 新建类接口返回的是插入前的内存对象：创建时间 / 删除标记这两列由数据库默认值填，响应里是 null（页面不读）
+    expect(uploaded, '新建响应的 createdAt / deleted 为 null 是全仓新建接口的既有写法').toMatchObject({ createdAt: null, deleted: null })
+  })
+
+  it('layout_reset: 返回的是默认布局——未定制、字段按建模顺序全可见、不带标签 / 列宽 / 跨列；对象与已定制的列表布局快照是同一个', () => {
+    const reset = rowsOf(layoutResetJson)[0]
+    expect(reset.layoutType).toBe('LIST')
+    expect(reset.customized, '恢复默认之后不再是已定制').toBe(false)
+    const fields = reset.fields as Row[]
+    expect(fields.length).toBeGreaterThan(0)
+    for (const f of fields) {
+      expect(f).toEqual(expect.objectContaining({ fieldKey: expect.any(String), visible: true }))
+      for (const key of ['label', 'width', 'colSpan']) expect(key in f, `默认布局的字段不应带 ${key}`).toBe(false)
+    }
+    expect(reset.objectId, '恢复的是同一个样本对象的布局').toBe(rowsOf(metaLayoutListJson)[0].objectId)
   })
 })
