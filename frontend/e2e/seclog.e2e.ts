@@ -19,7 +19,15 @@ const BAD_USER = 'e2e_seclog_bad'
 
 interface LogPage<T> { list: T[]; total: number; page: number; pageSize: number }
 interface LoginLog { id: number; username: string | null; success: number; reason: string | null; ip: string | null; createdAt: string }
-interface AuditLog { id: number; operatorId: number | null; action: string; targetType: string; targetId: string | null; detail: string | null; createdAt: string }
+interface AuditLog { id: number; operatorId: number | null; operatorName?: string | null; operatorDisplayName?: string | null; action: string; targetType: string; targetId: string | null; detail: string | null; createdAt: string }
+
+/** 页面「操作人」列的写法（2026-12-26 批起）：姓名（用户名）#id——姓名与用户名相同时不重复写，都没有只剩 id */
+const operatorCell = (a: AuditLog) => {
+  const idPart = a.operatorId == null ? '-' : `#${a.operatorId}`
+  const name = a.operatorDisplayName || a.operatorName
+  if (!name) return idPart
+  return `${name}${a.operatorName && a.operatorName !== name ? `（${a.operatorName}）` : ''}${idPart}`
+}
 
 /** 页面时间列的显示格式（去掉 T 与毫秒） */
 const fmt = (iso: string) => iso.replace('T', ' ').slice(0, 19)
@@ -129,7 +137,7 @@ test('骨架25：安全日志——登录日志首页与接口对账 → 按用�
   await expectTotal(page, audit.total, '操作审计总数')
   await expect(rows(page).locator('td:nth-child(3)'), '动作列就是接口返回的').toHaveText(audit.list.map((r) => r.action))
   await expect(rows(page).first().locator('td'), '操作人 / 动作 / 对象 / 详情').toHaveText([
-    fmt(audit.list[0].createdAt), String(audit.list[0].operatorId ?? ''), audit.list[0].action,
+    fmt(audit.list[0].createdAt), operatorCell(audit.list[0]), audit.list[0].action,
     `${audit.list[0].targetType}#${audit.list[0].targetId ?? '-'}`, audit.list[0].detail ?? ''])
 
   // ================= 按动作筛选 =================

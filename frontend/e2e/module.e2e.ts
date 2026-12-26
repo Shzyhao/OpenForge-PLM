@@ -9,7 +9,7 @@ import { apiData, authHeaders, login, okData } from './helpers'
  * - 列表各行与 /modules/admin 一致（显示名 / 类型 / 状态 / 版本 / 路由前缀 / 依赖 / 服务地址 / 心跳）；KERNEL 行没有启停键，
  *   接口侧也不许停；
  * - 有启用中依赖方的模块停用被拒：提示点名依赖方，状态不变；
- * - 停用 → 状态换成「停用」、按钮换成「启用」，接口同步、留一行 MODULE_DISABLE 审计；
+ * - 停用 → 状态换成「停用」、按钮换成「启用」，接口同步、留一行 MODULE_DISABLE 审计（记下操作人）；
  * - 慢响应下连点「启用」只发一次请求（此前连点发两次：两条提示、两行 MODULE_ENABLE 审计——接口对已启用的模块再启用也放行）；
  * - 停用请求在途时点了刷新：那次刷新的响应（停用之前发出的）晚到，不盖掉停用之后的列表（此前列表被换回旧状态）；
  * - 留痕：安全日志页「操作审计」按动作筛得到本轮的停用记录；
@@ -28,7 +28,15 @@ interface ModuleInfo {
   id: number; moduleKey: string; moduleType: string; displayName: string; version: string; status: string
   routes: string; dependencies: string; serviceUri: string | null; heartbeatAt: string | null
 }
-interface AuditLog { id: number; operatorId: number | null; action: string; targetType: string; targetId: string | null; detail: string | null; createdAt: string }
+interface AuditLog { id: number; operatorId: number | null; operatorName?: string | null; operatorDisplayName?: string | null; action: string; targetType: string; targetId: string | null; detail: string | null; createdAt: string }
+
+/** 页面「操作人」列的写法（2026-12-26 批起）：姓名（用户名）#id——姓名与用户名相同时不重复写，都没有只剩 id */
+const operatorCell = (a: AuditLog) => {
+  const idPart = a.operatorId == null ? '-' : `#${a.operatorId}`
+  const name = a.operatorDisplayName || a.operatorName
+  if (!name) return idPart
+  return `${name}${a.operatorName && a.operatorName !== name ? `（${a.operatorName}）` : ''}${idPart}`
+}
 /** 不依赖页面的接口会话（带登录令牌）：用例超时、页面上下文被回收之后也发得出请求 */
 interface ApiSession { get(path: string): Promise<APIResponse>; post(path: string): Promise<APIResponse>; dispose(): Promise<void> }
 
@@ -164,6 +172,9 @@ test('骨架26：模块管理——列表与注册表对账、KERNEL 没有启�
   const newestDisable = (await auditRows('MODULE_DISABLE'))[0]
   expect(newestDisable, '停用留一行审计').toMatchObject({ action: 'MODULE_DISABLE', targetType: 'MODULE', targetId: LEAF })
   expect(newestDisable.id).toBeGreaterThan(disableMark)
+  // 启停审计记下操作人（此前 operatorId 为空）：就是当前登录的 admin，接口顺带带出用户名
+  const me = await apiData(page, 'GET', '/api/v1/users/me', '查当前用户', headers) as { id: number; username: string; displayName: string | null }
+  expect(newestDisable, '停用审计记下操作人').toMatchObject({ operatorId: me.id, operatorName: me.username })
 
   // ================= 慢响应下连点「启用」只发一次请求 =================
   // 把启用请求扣 1.5 秒：第一下还没回来时再点一下（接口对已启用的模块再启用也放行、每次多一行审计，连点不会被后端拦）
@@ -249,6 +260,8 @@ test('骨架26：模块管理——列表与注册表对账、KERNEL 没有启�
   const shown = await okData(await filtering, '按动作筛操作审计') as { list: AuditLog[]; total: number }
   expect(shown.list[0]).toMatchObject({ action: 'MODULE_DISABLE', targetType: 'MODULE', targetId: LEAF })
   await expect(rows(page).first().locator('td'), '操作审计第一行就是本轮的停用记录').toHaveText([
-    fmt(shown.list[0].createdAt), String(shown.list[0].operatorId ?? ''), 'MODULE_DISABLE', `MODULE#${LEAF}`, shown.list[0].detail ?? ''])
+    fmt(shown.list[0].createdAt), operatorCell(shown.list[0]), 'MODULE_DISABLE', `MODULE#${LEAF}`, shown.list[0].detail ?? ''])
+  const meLabel = `${me.displayName || me.username}${me.displayName && me.displayName !== me.username ? `（${me.username}）` : ''}#${me.id}`
+  await expect(rows(page).first().locator('td:nth-child(2)'), '「操作人」列显示用户名称 + id（此前只显示 id）').toHaveText(meLabel)
   await expect(page.locator('.ant-pagination-total-text')).toHaveText(`共 ${shown.total} 条`)
 })

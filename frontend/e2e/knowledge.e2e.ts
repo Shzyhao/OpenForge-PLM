@@ -3,8 +3,12 @@ import { apiData, authHeaders, formItem, login, okData, pageToRow, runSuffix } f
 
 /**
  * 知识库 e2e（#144 模式复制）——此前没有任何自动化覆盖（vitest 只有「列表渲染 / 空态」两条）。
- * 钉的是知识库页与条目 / 检索 / 反馈接口之间的契约。页面没有编辑、删除、上传入口（接口也没有更新端点），删除与回收站经接口走：
+ * 钉的是知识库页与条目 / 检索 / 反馈接口之间的契约。2026-12-26 批补上了页面的编辑、删除、上传入口（接口新增更新 / 上传端点），一并钉住：
  * - 空表单被拦下、不发请求；
+ * - 编辑：空表单被拦下、不发请求；保存后标题 / 摘要 / 标签落库（标签留空即清空），来源 / 质量分 / 引用数不动，
+ *   向量已重算（按改后的内容检索得到）；
+ * - 上传：没选文件、非文本扩展名在入口拦下、不发请求；UTF-8 文本文件建成条目（来源 UPLOAD、标题默认取文件名、正文 = 文件内容）；
+ * - 列表项「删除」：取消不发请求；确认后进回收站（检索不到），恢复后回到列表；
  * - 新建 → 摘要取正文首行、来源是手工录入、初始 60 分（3 星）0 引用；
  * - 只有空白的搜索不发请求；回车触发检索；
  * - 语义检索：本轮条目里的独有词能检索到它，结果里的分数与摘要就是接口返回的；
@@ -20,7 +24,7 @@ import { apiData, authHeaders, formItem, login, okData, pageToRow, runSuffix } f
 
 const PREFIX = 'e2e知识'
 
-interface Item { id: number; title: string; summary: string; tags: string | null; sourceType: string; qualityScore: number; usageCount: number }
+interface Item { id: number; title: string; content?: string; summary: string; tags: string | null; sourceType: string; qualityScore: number; usageCount: number }
 interface Hit { itemId: number; title: string; summary: string | null; score: number }
 
 const modalTitled = (page: Page, title: string | RegExp) =>
@@ -43,7 +47,7 @@ const topHit = (page: Page) =>
 
 const pct = (score: number) => `${(score * 100).toFixed(0)}%`   // 页面显示检索分数的写法
 
-test('骨架24：知识库——空表单不发请求 → 新建（摘要取首行、60 分 0 引用）→ 空搜索不发请求 → 语义检索（分数 / 摘要 = 接口）→ 连点「有帮助」只提交一次、列表跟着刷新 → 无帮助 → 晚到的检索响应不串台 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表且重新检索得到', async ({ page }) => {
+test('骨架24：知识库——空表单不发请求 → 新建（摘要取首行、60 分 0 引用）→ 空搜索不发请求 → 语义检索（分数 / 摘要 = 接口）→ 连点「有帮助」只提交一次、列表跟着刷新 → 无帮助 → 晚到的检索响应不串台 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表且重新检索得到 → 上传文本文件（入口拦截 / 来源 UPLOAD / 标题取文件名）→ 编辑（摘要 / 标签重算、质量分不动、向量已重算）→ 页面删除进回收站、恢复后回到列表', async ({ page }) => {
   test.setTimeout(180_000)
   const sfx = runSuffix()
   const token = `kb${sfx}`   // 只出现在本轮条目里的词：检索它，本轮条目必在前几条
@@ -273,6 +277,105 @@ test('骨架24：知识库——空表单不发请求 → 新建（摘要取首�
     await searchBox.press('Enter')
     await okData(await again2, '恢复后再检索')
     await expect(hitRow(page, title)).toContainText(pct(mine.score))   // 软删时向量留着：恢复后不必重新入库就能检索到
+
+    // ================= 上传：没选文件 / 非文本扩展名在入口拦下、不发请求；UTF-8 文本文件建成条目 =================
+    const uploadTitle = `${PREFIX}上传${sfx}`
+    const fileText = `叶轮装配要点（契约层 e2e 上传）\n装配前先去毛刺，螺栓按对角顺序紧固，力矩 45 N·m。`
+    const firstLine = fileText.split('\n')[0]
+    await page.getByRole('button', { name: '上传文本' }).click()
+    const uploadModal = modalTitled(page, '上传文本文件')
+    await expect(uploadModal).toContainText('txt / md / markdown / csv / json / log')
+    mark = reqLog.length
+    await uploadModal.locator('.ant-btn-primary').click()
+    await expect(notice(page, '请先选择文件')).toBeVisible()
+    const fileInput = uploadModal.locator('input[type="file"]')
+    await fileInput.setInputFiles({ name: `${uploadTitle}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 e2e') })
+    await expect(uploadModal.locator('.ant-upload-list-item'), '选中的文件出现在列表里').toContainText('.pdf')
+    await uploadModal.locator('.ant-btn-primary').click()
+    await expect(notice(page, '只支持文本文件（txt / md / markdown / csv / json / log），收到：pdf')).toBeVisible()
+    expect(since(mark, /\/api\/v1\/knowledge\/items\/upload$/), '入口拦下的不发上传请求').toBe(0)
+    // 合法文件：标题留空 → 取文件名（去掉扩展名）；标签带上
+    await fileInput.setInputFiles({ name: `${uploadTitle}.md`, mimeType: 'text/markdown', buffer: Buffer.from(fileText, 'utf8') })
+    // 单文件上限 1：换选后旧项有约 200 毫秒的离场过渡（这期间列表里两项并存）——按文字各认一项，等旧的消失、新的留下
+    await expect(uploadModal.locator('.ant-upload-list-item', { hasText: '.pdf' }), '换选后被换掉的文件不再列出').toHaveCount(0)
+    await expect(uploadModal.locator('.ant-upload-list-item', { hasText: `${uploadTitle}.md` }), '选中的文件出现在列表里').toHaveCount(1)
+    await expect(formItem(uploadModal, '标题').locator('input'), '留空时提示将取的标题')
+      .toHaveAttribute('placeholder', `留空则用「${uploadTitle}」`)
+    await formItem(uploadModal, '标签').locator('input').fill('e2e,上传')
+    const uploading = page.waitForResponse((r) => r.url().endsWith('/api/v1/knowledge/items/upload') && r.request().method() === 'POST')
+    await uploadModal.locator('.ant-btn-primary').click()
+    const uploaded = await okData(await uploading, '上传文本文件') as Item
+    await expect(uploadModal).toBeHidden()
+    await expect(notice(page, `已上传并建立向量索引：${uploadTitle}`)).toBeVisible()
+    expect(uploaded, '接口返回：来源 UPLOAD、标题取文件名、正文 = 文件内容、摘要 = 首行、标签带上')
+      .toMatchObject({ title: uploadTitle, sourceType: 'UPLOAD', content: fileText, summary: firstLine, tags: 'e2e,上传' })
+    const uploadRow = entryRow(page, uploadTitle)
+    await expect(uploadRow).toContainText('UPLOAD')
+    await expect(uploadRow).toContainText(firstLine)
+
+    // ================= 编辑：空表单被拦下、不发请求；保存后摘要 / 标签重算，来源 / 质量分 / 引用数不动 =================
+    const title2 = `${PREFIX}改${sfx}`
+    const summary2 = `高温密封件更换规范 ${token}（编辑后的首行）`
+    const content2 = [summary2, ...content.split('\n').slice(1)].join('\n')   // 只换首行：正文其余行（含本轮的词）不动
+    // 先打开另一条的编辑、取消，再打开本轮条目的编辑：带出的必须是本轮条目的原值
+    // （表单仓库跨弹窗留存——此前关掉甲再打开乙，标题是乙的、字段带出的还是甲的，一保存就写错条目；独立审查处置时探针坐实）
+    await entryRow(page, titleC).getByText('编辑', { exact: true }).click()
+    const editC = modalTitled(page, /^编辑知识条目 /)
+    await expect(formItem(editC, '标题').locator('input')).toHaveValue(titleC)
+    await editC.getByRole('button', { name: /^取\s*消$/ }).click()
+    await expect(editC).toBeHidden()
+    await row.getByText('编辑', { exact: true }).click()
+    const editModal = modalTitled(page, `编辑知识条目 #${ID}`)
+    await expect(formItem(editModal, '标题').locator('input'), '弹窗带出原值').toHaveValue(title)
+    await expect(formItem(editModal, '内容').locator('textarea')).toHaveValue(content)
+    await expect(formItem(editModal, '标签').locator('input')).toHaveValue(tags)
+    mark = reqLog.length
+    await formItem(editModal, '标题').locator('input').fill('   ')
+    await formItem(editModal, '内容').locator('textarea').fill('')
+    await editModal.locator('.ant-btn-primary').click()
+    await expect(editModal.locator('.ant-form-item-explain-error')).toHaveText(['请输入标题', '请输入内容'])
+    expect(since(mark, /^PUT /), '表单为空时不应发出编辑请求').toBe(0)
+    await formItem(editModal, '标题').locator('input').fill(title2)
+    await formItem(editModal, '内容').locator('textarea').fill(content2)
+    await formItem(editModal, '标签').locator('input').fill('')   // 标签留空 = 清空（整体覆盖）
+    const putting = page.waitForResponse((r) => r.url().endsWith(`/api/v1/knowledge/items/${ID}`) && r.request().method() === 'PUT')
+    await editModal.locator('.ant-btn-primary').click()
+    const putRaw = await putting
+    expect(putRaw.request().postDataJSON(), '编辑请求体 = 标题 / 正文 / 标签（留空发 null）')
+      .toEqual({ title: title2, content: content2, tags: null })
+    const edited = await okData(putRaw, '编辑知识条目') as Item
+    expect(edited, '接口返回：标题 / 摘要重算、标签清空；来源 / 质量分 / 引用数不动')
+      .toMatchObject({ id: ID, title: title2, summary: summary2, tags: null, sourceType: 'MANUAL', usageCount: 1, qualityScore: 57 })
+    await expect(editModal).toBeHidden()
+    await expect(notice(page, '已更新，向量索引已重建')).toBeVisible()
+    const row2 = entryRow(page, title2)
+    await expect(row2).toContainText(summary2)
+    await expect(row2).toContainText('引用 1 次')
+    expect((await search(token)).find((h) => h.itemId === ID)?.title, '接口侧：改后的内容已重新建索引，按本轮的词仍检索得到').toBe(title2)
+
+    // ================= 页面删除：取消不发请求；确认后进回收站（列表项消失、检索不到）→ 恢复后回到列表 =================
+    const delLink = row2.getByText('删除', { exact: true })
+    const pop = page.locator('.ant-popconfirm:visible').filter({ hasText: '删除该条知识？' })
+    mark = reqLog.length
+    await delLink.click()
+    await expect(pop).toBeVisible()
+    await pop.getByRole('button', { name: /取\s*消$/ }).click()
+    await page.waitForTimeout(300)
+    expect(since(mark, /^DELETE /), '取消不应发出删除请求').toBe(0)
+    await expect(row2).toBeVisible()
+    await delLink.click()
+    const deleting = page.waitForResponse((r) => r.url().endsWith(`/api/v1/knowledge/${ID}`) && r.request().method() === 'DELETE')
+    await pop.getByRole('button', { name: /^删\s*除$/ }).click()
+    await okData(await deleting, '页面删除知识条目')
+    await expect(notice(page, `已删除：${title2}（可在回收站恢复）`)).toBeVisible()
+    await expect(row2).toHaveCount(0)
+    expect((await trashed()).some((x) => x.id === ID), '接口侧：页面删除后进回收站').toBe(true)
+    expect((await search(token)).some((h) => h.itemId === ID), '回收站里的条目检索不到').toBe(false)
+    await apiData(page, 'POST', `/api/v1/knowledge/${ID}/restore`, '恢复知识条目', headers)
+    const reloaded2 = page.waitForResponse((r) => r.url().includes('/api/v1/knowledge/items?') && r.request().method() === 'GET')
+    await page.getByRole('button', { name: 'reload' }).click()
+    await reloaded2
+    await expect(row2, '恢复后回到列表').toBeVisible()
   } finally {
     // 用例超时中断时页面上下文已回收、请求发不出去：清理自己失败不能盖掉原始失败，残留由下一轮开头的兜底扫掉
     await sweep().catch(() => null)

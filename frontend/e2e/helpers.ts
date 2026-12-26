@@ -77,6 +77,18 @@ export async function pickOption(page: Page, selector: Locator, optionText: stri
 }
 
 /**
+ * 带搜索框、选项在页面里过滤的 antd Select（showSearch，不发请求）：开下拉 → 在搜索框里键入关键字把目标筛出来 → 点它。
+ * 下拉是虚拟列表，只渲染前几项：排在渲染窗口之外的选项不进 DOM，直接按文字点不到（库里已有十来个用户时，
+ * 刚建的那个就排在窗口之外——选项多寡随环境变，全新库上反而点得到）。
+ */
+export async function pickOptionBySearch(page: Page, selector: Locator, keyword: string, optionText: string | RegExp) {
+  await selector.locator('.ant-select-selector').dispatchEvent('mousedown')
+  await selector.locator('input').fill(keyword)
+  const dropdown = await dropdownOf(page, selector)
+  await dropdown.locator('.ant-select-item-option', { hasText: optionText }).first().click()
+}
+
+/**
  * antd Select 当前可选的选项文字（按展示顺序）——钉住「下拉里到底给了哪些选项」这类契约
  * （如选项须与后端接受的集合一致）。收起用点抽屉标题而非 Esc：Esc 会连带关掉所在抽屉。
  */
