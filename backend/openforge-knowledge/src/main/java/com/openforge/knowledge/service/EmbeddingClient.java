@@ -45,7 +45,19 @@ public class EmbeddingClient {
         return online;
     }
 
+    /**
+     * 向量，以及它是不是「降级来的」：在线模式下调用模型失败（网络、限流，或正文超过模型输入上限），退回了词袋。
+     * 降级的条目和在线算出来的查询向量不在一个空间，语义检索基本命不中——调用方据此告知用户（2026-12-26 独立审查：
+     * 此前只有一条 warn 和一个计数，上传一份超限的长文本、页面照样提示「已建立向量索引」）。离线模式整库都是词袋，不算降级。
+     */
+    public record Embedding(float[] vector, boolean degraded) {
+    }
+
     public float[] embed(String text) {
+        return embedReported(text).vector();
+    }
+
+    public Embedding embedReported(String text) {
         if (online) {
             try {
                 Map<String, Object> body = Map.of("model", model, "input", List.of(text));
@@ -55,7 +67,7 @@ public class EmbeddingClient {
                         .retrieve()
                         .body(EmbeddingResponse.class);
                 if (resp != null && resp.data != null && !resp.data.isEmpty()) {
-                    return toFloats(resp.data.get(0).embedding);
+                    return new Embedding(toFloats(resp.data.get(0).embedding), false);
                 }
                 // v1.28 P2#13：空响应也留痕（不算异常但同样降级）
                 log.warn("embedding 在线响应为空，降级词袋: model={}", model);
@@ -67,8 +79,9 @@ public class EmbeddingClient {
                 io.micrometer.core.instrument.Metrics.counter(
                         "openforge_embedding_fallback_total", "reason", "call-failed").increment();
             }
+            return new Embedding(bagOfWords(text), true);
         }
-        return bagOfWords(text);
+        return new Embedding(bagOfWords(text), false);
     }
 
     /** 离线词袋哈希：中文按 2-gram、英文按单词，哈希落桶后归一化。 */
