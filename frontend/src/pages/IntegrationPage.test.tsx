@@ -300,4 +300,57 @@ describe('IntegrationPage', () => {
       expect(invokeConnector).toHaveBeenCalledWith('conn_demo', {})
     }, { timeout: 4000 })
   }, 15000)
+
+  // 2026-12-26 批（骨架20 在全新库首跑翻出）：转圈图标是 CSSMotion、没有截止兜底——重放太快返回时「进 → 出」挤在同一两帧里，
+  // 离场过渡收不到结束事件，图标留在离场态（可访问名变成「loading 重 放」）。修法：转圈延迟 300ms，快操作根本不进 loading
+  it('死信「重放」：快操作不出转圈、可访问名保持「重放」；延迟窗口内连点只发一次；慢操作到点才出转圈、结束后收起', { timeout: 30_000 }, async () => {
+    const { fetchDlq, replayDlq } = await import('../api/connector')
+    const row = {
+      id: 7, connId: 3, connCode: 'e2e_dlq_nail', connVersion: 1, triggerType: 'CRON', source: 'cron',
+      payloadJson: '{"title":"T"}', errorMsg: 'Connection refused', retryCount: 0, status: 'PENDING' as const,
+      createdAt: '2026-12-26 10:00:00', replayedAt: null,
+    }
+    vi.mocked(fetchDlq).mockResolvedValue({ list: [row], total: 1, page: 1, pageSize: 15 } as never)
+    let finish!: (value: { status: string; retryCount: number }) => void
+    vi.mocked(replayDlq).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    render(<PermContext.Provider value={permOf()}><IntegrationPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('死信队列'))
+    // 页面设计：进入 Tab 不自动拉取，刷新按钮触发
+    const reloadButtons = screen.getAllByRole('button').filter((b) => b.querySelector('.anticon-reload'))
+    fireEvent.click(reloadButtons[reloadButtons.length - 1])
+    await screen.findByText('e2e_dlq_nail')   // 行渲染出来再取按钮
+    const replayBtn = () => screen.getByRole('button', { name: /^重\s*放$/ })
+
+    // 在途（延迟窗口内）：不出转圈，但按钮禁用——转圈要 300ms 后才出，这段空窗靠 disabled 挡重复提交
+    fireEvent.click(replayBtn())
+    expect(replayDlq).toHaveBeenCalledTimes(1)
+    expect(replayBtn().className).not.toMatch(/ant-btn-loading/)
+    expect(replayBtn()).toBeDisabled()
+    fireEvent.click(replayBtn())
+    expect(replayDlq, '延迟窗口内连点不得再投一次').toHaveBeenCalledTimes(1)
+
+    // 快操作：窗口没到就返回 → 列表重拉完按钮恢复可点
+    finish({ status: 'SUCCESS', retryCount: 1 })
+    expect(await screen.findByText(/重放成功（e2e_dlq_nail），已标记 RESOLVED/)).toBeInTheDocument()
+    await waitFor(() => expect(fetchDlq).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(replayBtn()).toBeEnabled())
+    // 过了延迟窗口再看一眼：从头到尾没出过转圈（写错成常驻的 { delay } 会在这里 300ms 后永久 loading）
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(replayBtn().className).not.toMatch(/ant-btn-loading/)
+    expect(replayBtn()).toBeEnabled()
+
+    // 慢操作：到点（300ms）才出转圈，结束后收起、可访问名回到「重放」
+    vi.mocked(replayDlq).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    // 转圈出来后图标的可访问名并进按钮名（「loading 重 放」）：在途阶段按按钮本身取
+    const slow = replayBtn()
+    fireEvent.click(slow)
+    expect(slow.className, '到点之前不出转圈').not.toMatch(/ant-btn-loading/)
+    await waitFor(() => expect(slow.className).toMatch(/ant-btn-loading/))
+    finish({ status: 'FAILED', retryCount: 2 })
+    expect(await screen.findByText(/重放仍失败（第 2 次），保持 PENDING\s*待处理/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(replayBtn().className).not.toMatch(/ant-btn-loading/)
+      expect(replayBtn()).toBeEnabled()
+    })
+  })
 })

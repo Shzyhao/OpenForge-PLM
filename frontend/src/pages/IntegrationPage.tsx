@@ -1001,7 +1001,10 @@ export default function IntegrationPage() {
                     render: (_: unknown, row: DlqRecord) => (
                       <Space>
                         {row.status === 'PENDING' && (
-                          <Button size="small" loading={dlqBusyId === row.id} disabled={!canManage}
+                          // 转圈延迟出：目标不可达时重放几十毫秒就返回，立即出现又消失的加载图标会卡在离场态；
+                          // 这段空窗里靠 disabled 挡重复提交（否则 300ms 内连点会投两次）
+                          <Button size="small" loading={dlqBusyId === row.id ? { delay: 300 } : false}
+                            disabled={!canManage || dlqBusyId === row.id}
                             onClick={() => void replayDlqRow(row)}>重放</Button>
                         )}
                         {row.status === 'PENDING' && (
