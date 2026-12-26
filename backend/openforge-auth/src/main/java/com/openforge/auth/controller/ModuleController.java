@@ -4,6 +4,7 @@ import com.openforge.auth.entity.SysModule;
 import com.openforge.auth.service.ModuleRegistryService;
 import com.openforge.common.annotation.RequirePermission;
 import com.openforge.common.api.ApiResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -52,15 +53,28 @@ public class ModuleController {
     /** 停用即摘除（A4 设计 3.3）：KERNEL 拒绝（4021）；网关 30s 内摘除路由。 */
     @PostMapping("/{moduleKey}/disable")
     @RequirePermission("module:manage")
-    public ApiResponse<Void> disable(@PathVariable String moduleKey) {
-        moduleRegistryService.disable(moduleKey);
+    public ApiResponse<Void> disable(@PathVariable String moduleKey, HttpServletRequest http) {
+        moduleRegistryService.disable(moduleKey, currentUserId(http));
         return ApiResponse.ok();
     }
 
     @PostMapping("/{moduleKey}/enable")
     @RequirePermission("module:manage")
-    public ApiResponse<Void> enable(@PathVariable String moduleKey) {
-        moduleRegistryService.enable(moduleKey);
+    public ApiResponse<Void> enable(@PathVariable String moduleKey, HttpServletRequest http) {
+        moduleRegistryService.enable(moduleKey, currentUserId(http));
         return ApiResponse.ok();
+    }
+
+    /** 网关注入的信任头（AuthGlobalFilter 剥除外部同名头后才写入）：审计行里记的操作人。 */
+    private Long currentUserId(HttpServletRequest request) {
+        String header = request.getHeader("X-User-Id");
+        if (header == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(header);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

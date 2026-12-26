@@ -22,6 +22,7 @@ public class SecurityLogService {
 
     private final LoginLogMapper loginLogMapper;
     private final AuditLogMapper auditLogMapper;
+    private final com.openforge.auth.mapper.UserMapper userMapper;
 
     public void recordLogin(String username, boolean success, String reason, String ip, String userAgent) {
         try {
@@ -71,6 +72,31 @@ public class SecurityLogService {
             // 关键字里的 % 与 _ 按字面匹配
             wrapper.like(SysAuditLog::getAction, LikeEscape.escape(action.trim()));
         }
-        return auditLogMapper.selectPage(Page.of(page, Math.min(pageSize, 200)), wrapper);
+        Page<SysAuditLog> result = auditLogMapper.selectPage(Page.of(page, Math.min(pageSize, 200)), wrapper);
+        fillOperatorNames(result.getRecords());
+        return result;
+    }
+
+    /**
+     * 操作人的用户名 / 显示名按本页的 operatorId 一次批量补全（一页最多 200 行，只多一次主键查询）。
+     * 用户已删除（逻辑删，查不出来）或不存在时留空——页面只显示 id。
+     */
+    private void fillOperatorNames(java.util.List<SysAuditLog> rows) {
+        java.util.Set<Long> ids = rows.stream()
+                .map(SysAuditLog::getOperatorId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, com.openforge.auth.entity.SysUser> users = userMapper.selectBatchIds(ids).stream()
+                .collect(java.util.stream.Collectors.toMap(com.openforge.auth.entity.SysUser::getId, u -> u));
+        for (SysAuditLog row : rows) {
+            com.openforge.auth.entity.SysUser user = row.getOperatorId() == null ? null : users.get(row.getOperatorId());
+            if (user != null) {
+                row.setOperatorName(user.getUsername());
+                row.setOperatorDisplayName(user.getDisplayName());
+            }
+        }
     }
 }

@@ -104,8 +104,9 @@ public class ModuleRegistryService {
         return module;
     }
 
-    /** 停用即摘除（A4 设计 3.3/3.4）：KERNEL 不可停（4021）；存在启用中依赖方拒绝（4020）。 */
-    public void disable(String moduleKey) {
+    /** 停用即摘除（A4 设计 3.3/3.4）：KERNEL 不可停（4021）；存在启用中依赖方拒绝（4020）。
+     *  operatorId 记进审计行（此前传 null——安全日志页「操作人」列为空，看不出是谁停的）。 */
+    public void disable(String moduleKey, Long operatorId) {
         SysModule module = requireModule(moduleKey);
         if ("KERNEL".equals(module.getModuleType())) {
             throw new BizException(ErrorCode.MODULE_KERNEL_IMMUTABLE);
@@ -116,14 +117,14 @@ public class ModuleRegistryService {
                     "存在启用中的依赖方，先停用它们: " + String.join(", ", dependents));
         }
         updateStatus(module, "DISABLED");
-        securityLogService.audit(null, "MODULE_DISABLE", "MODULE", moduleKey, null);
+        securityLogService.audit(operatorId, "MODULE_DISABLE", "MODULE", moduleKey, null);
         evaluateDependencies();
     }
 
-    public void enable(String moduleKey) {
+    public void enable(String moduleKey, Long operatorId) {
         SysModule module = requireModule(moduleKey);
         updateStatus(module, "ENABLED");
-        securityLogService.audit(null, "MODULE_ENABLE", "MODULE", moduleKey, null);
+        securityLogService.audit(operatorId, "MODULE_ENABLE", "MODULE", moduleKey, null);
         evaluateDependencies();
     }
 

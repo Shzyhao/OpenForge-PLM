@@ -16,6 +16,13 @@ public class SysAuditLog {
 
     private Long operatorId;
 
+    /** 操作人的用户名 / 显示名：查询时按 operatorId 批量补全，不落库；用户已删除或不存在时为 null。 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String operatorName;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String operatorDisplayName;
+
     /** USER_CREATE/USER_DISABLE/USER_RESET_PASSWORD/ROLE_ASSIGN/PERM_BIND/... */
     private String action;
 

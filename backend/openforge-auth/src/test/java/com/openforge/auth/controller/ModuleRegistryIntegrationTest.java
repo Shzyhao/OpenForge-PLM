@@ -105,16 +105,29 @@ class ModuleRegistryIntegrationTest {
         // 服务层停用/启用（管理端 HTTP 门禁走权限拦截器，语义在此直接验证服务行为）
         org.springframework.context.ApplicationContext ctx = springContext;
         var service = ctx.getBean(com.openforge.auth.service.ModuleRegistryService.class);
-        service.disable("toggle_probe");
+        service.disable("toggle_probe", 7L);
         mockMvc.perform(get("/api/v1/modules"))
                 .andExpect(jsonPath("$.data[?(@.moduleKey=='toggle_probe')]").isEmpty());
-        service.enable("toggle_probe");
+        service.enable("toggle_probe", 7L);
+
+        // 启停审计记操作人（此前传 null——安全日志页「操作人」列为空）
+        var logs = ctx.getBean(com.openforge.auth.service.SecurityLogService.class);
+        org.assertj.core.api.Assertions.assertThat(logs.auditLogs(1, 200, "MODULE_DISABLE").getRecords())
+                .anySatisfy(r -> {
+                    org.assertj.core.api.Assertions.assertThat(r.getTargetId()).isEqualTo("toggle_probe");
+                    org.assertj.core.api.Assertions.assertThat(r.getOperatorId()).isEqualTo(7L);
+                });
+        org.assertj.core.api.Assertions.assertThat(logs.auditLogs(1, 200, "MODULE_ENABLE").getRecords())
+                .anySatisfy(r -> {
+                    org.assertj.core.api.Assertions.assertThat(r.getTargetId()).isEqualTo("toggle_probe");
+                    org.assertj.core.api.Assertions.assertThat(r.getOperatorId()).isEqualTo(7L);
+                });
         mockMvc.perform(get("/api/v1/modules"))
                 .andExpect(jsonPath("$.data[?(@.moduleKey=='toggle_probe')]").isNotEmpty());
 
         // KERNEL 停用被服务层拒绝
         try {
-            service.disable("auth_kernel_probe");
+            service.disable("auth_kernel_probe", null);
             org.assertj.core.api.Assertions.fail("KERNEL 停用应被拒绝");
         } catch (com.openforge.common.api.BizException e) {
             org.assertj.core.api.Assertions.assertThat(e.getErrorCode().getCode()).isEqualTo(4021);
@@ -186,7 +199,7 @@ class ModuleRegistryIntegrationTest {
 
         // 停用反查：存在启用中的依赖方 dep_change → 拒绝 4020
         try {
-            service.disable("dep_workflow");
+            service.disable("dep_workflow", 1L);
             org.assertj.core.api.Assertions.fail("存在依赖方时停用应被拒绝");
         } catch (com.openforge.common.api.BizException e) {
             org.assertj.core.api.Assertions.assertThat(e.getErrorCode().getCode()).isEqualTo(4020);
@@ -194,9 +207,9 @@ class ModuleRegistryIntegrationTest {
         }
 
         // 先停依赖方再停被依赖方 → 成功；随后重启用 workflow，change 仍 DISABLED（管理端决策不被自动恢复覆盖）
-        service.disable("dep_change");
-        service.disable("dep_workflow");
-        service.enable("dep_workflow");
+        service.disable("dep_change", 1L);
+        service.disable("dep_workflow", 1L);
+        service.enable("dep_workflow", 1L);
         org.assertj.core.api.Assertions.assertThat(service.findByKey("dep_change").getStatus()).isEqualTo("DISABLED");
         org.assertj.core.api.Assertions.assertThat(service.findByKey("dep_workflow").getStatus()).isEqualTo("ENABLED");
 
@@ -227,5 +240,31 @@ class ModuleRegistryIntegrationTest {
                 """);
         mockMvc.perform(get("/api/v1/modules"))
                 .andExpect(jsonPath("$.data[?(@.moduleKey=='dyn:ext_probe')].menu").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("启停审计记操作人：管理端接口把网关传来的用户 id 写进审计行")
+    void toggleAuditRecordsOperator() throws Exception {
+        register("""
+                {"moduleKey":"audit_operator_probe","moduleType":"BUSINESS","displayName":"审计探针","version":"1",
+                 "routes":["/api/v1/audit-operator-probe"],"dependencies":[]}
+                """);
+        // 管理端接口：操作人取信任头 X-User-Id（admin = 1，有 module:manage）
+        mockMvc.perform(post("/api/v1/modules/audit_operator_probe/disable")
+                        .header("X-User-Id", "1").header("X-User-Tenant", "0"))
+                .andExpect(jsonPath("$.code").value(0));
+        mockMvc.perform(post("/api/v1/modules/audit_operator_probe/enable")
+                        .header("X-User-Id", "1").header("X-User-Tenant", "0"))
+                .andExpect(jsonPath("$.code").value(0));
+
+        var logs = springContext.getBean(com.openforge.auth.service.SecurityLogService.class);
+        var disabled = logs.auditLogs(1, 200, "MODULE_DISABLE").getRecords().stream()
+                .filter(r -> "audit_operator_probe".equals(r.getTargetId())).toList();
+        org.assertj.core.api.Assertions.assertThat(disabled).isNotEmpty();
+        org.assertj.core.api.Assertions.assertThat(disabled.get(0).getOperatorId()).isEqualTo(1L);
+        var enabled = logs.auditLogs(1, 200, "MODULE_ENABLE").getRecords().stream()
+                .filter(r -> "audit_operator_probe".equals(r.getTargetId())).toList();
+        org.assertj.core.api.Assertions.assertThat(enabled).isNotEmpty();
+        org.assertj.core.api.Assertions.assertThat(enabled.get(0).getOperatorId()).isEqualTo(1L);
     }
 }
