@@ -3,18 +3,24 @@ import {
   ArrowDownOutlined, ArrowUpOutlined, SaveOutlined,
 } from '@ant-design/icons'
 import {
-  Button, Card, Input, InputNumber, Select,
+  Button, Card, Input, InputNumber, Modal, Popconfirm, Select,
   Space, Switch, Table, Tabs, Tag, Typography, message,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  fetchLayout, fetchMetaObject, fetchMetaObjects, saveLayout,
-  type LayoutField, type MetaObjectDetail, type MetaObjectSummary,
+  fetchLayout, fetchMetaObject, fetchMetaObjects, resetLayout, saveLayout,
+  type LayoutData, type LayoutField, type MetaObjectDetail, type MetaObjectSummary,
 } from '../api/metadata'
 import { usePerm } from '../perm/PermContext'
 
 interface DesignRow extends LayoutField {
   displayName: string
+}
+
+/** 布局制品 → 设计器的行：带上建模里的字段显示名（标签留空时的占位；要存回去的只有设计属性） */
+function toDesignRows(layout: LayoutData, detail: MetaObjectDetail): DesignRow[] {
+  const nameByKey = new Map(detail.fields.map((f) => [f.fieldKey, f.displayName]))
+  return layout.fields.map((f) => ({ ...f, displayName: nameByKey.get(f.fieldKey) ?? f.fieldKey }))
 }
 
 /** 表单/列表设计器（F3-2）：字段顺序/可见性/标签/列宽（表单）/跨列（表单） */
@@ -29,6 +35,9 @@ export default function LayoutDesignerPage() {
   const [customized, setCustomized] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  // 有未保存修改时要切对象 / 切页签：先确认，确认框里点「放弃并切换」才真的切（此前直接切，改了一半的布局说没就没）
+  const [pendingSwitch, setPendingSwitch] = useState<(() => void) | null>(null)
   // 加载态：切对象 / 切页签期间表里摆的还是上一份布局——罩住不让改（这时候改，要么被吞掉，要么存到别的对象上）
   const [loading, setLoading] = useState(false)
   // 加载请求序号：只采纳最后一次。先发的响应晚到时，表里会被换成另一个对象 / 另一类布局的字段，一保存就写错地方
@@ -36,8 +45,10 @@ export default function LayoutDesignerPage() {
 
   useEffect(() => {
     fetchMetaObjects().then((r) => {
-      setObjects(r.items)
-      if (r.items.length > 0 && !selectedKey) setSelectedKey(r.items[0].objectKey)
+      // 只列已发布的对象：草稿还没有数据页，给它设计布局没有落点（数据页的对象下拉同样只认已发布）
+      const published = r.items.filter((o) => o.status === 'PUBLISHED')
+      setObjects(published)
+      if (published.length > 0 && !selectedKey) setSelectedKey(published[0].objectKey)
     }).catch(() => message.error('加载对象列表失败'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -55,8 +66,7 @@ export default function LayoutDesignerPage() {
       if (seq !== seqRef.current) return
       setMeta(detail)
       setCustomized(layout.customized)
-      const nameByKey = new Map(detail.fields.map((f) => [f.fieldKey, f.displayName]))
-      setRows(layout.fields.map((f) => ({ ...f, displayName: nameByKey.get(f.fieldKey) ?? f.fieldKey })))
+      setRows(toDesignRows(layout, detail))
       setDirty(false)
     } catch (e) {
       if (seq !== seqRef.current) return
@@ -112,15 +122,45 @@ export default function LayoutDesignerPage() {
     }
   }
 
+  const switchTo = (apply: () => void) => {
+    if (dirty) setPendingSwitch(() => apply)
+    else apply()
+  }
+
+  /** 恢复默认：删掉这类布局的设计制品，按接口返回的默认布局回填。没定制也没未保存的修改时无物可恢复，键不给点 */
+  const canReset = canManage && !!meta && (customized || dirty) && !loading && !saving && !resetting
+  const reset = async () => {
+    if (!meta || loading) return
+    // 恢复期间切了对象 / 页签（任何一次加载都会推进序号）：响应回来时当前视图已经是另一份布局，不再回填
+    const seq = seqRef.current
+    setResetting(true)
+    try {
+      const restored = await resetLayout(meta.id, layoutType)
+      if (seq === seqRef.current) {
+        setCustomized(restored.customized)
+        setRows(toDesignRows(restored, meta))
+        setDirty(false)
+      }
+      message.success('已恢复默认布局，动态数据页即刻生效')
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '恢复默认布局失败')
+    } finally {
+      setResetting(false)
+    }
+  }
+
+  // 恢复默认在途：表格控件一并锁住（在途时改的行会被回填的默认布局盖掉）
+  const editable = canManage && !resetting
+
   const columns: ColumnsType<DesignRow> = [
     {
       title: '字段', dataIndex: 'fieldKey', width: 200,
       // 首行没有「上移」、末行没有「下移」：禁掉——原先点了会把布局标成「未保存」（顺序其实没变）
       render: (_, r, index) => (
         <Space>
-          <Button size="small" type="text" icon={<ArrowUpOutlined />} disabled={!canManage || index === 0}
+          <Button size="small" type="text" icon={<ArrowUpOutlined />} disabled={!editable || index === 0}
             onClick={() => move(index, -1)} />
-          <Button size="small" type="text" icon={<ArrowDownOutlined />} disabled={!canManage || index === rows.length - 1}
+          <Button size="small" type="text" icon={<ArrowDownOutlined />} disabled={!editable || index === rows.length - 1}
             onClick={() => move(index, 1)} />
           <Typography.Text code>{r.fieldKey}</Typography.Text>
           <Typography.Text type="secondary">{r.displayName}</Typography.Text>
@@ -129,25 +169,25 @@ export default function LayoutDesignerPage() {
     },
     {
       title: '显示', dataIndex: 'visible', width: 80,
-      render: (_, r) => <Switch checked={r.visible} size="small" disabled={!canManage}
+      render: (_, r) => <Switch checked={r.visible} size="small" disabled={!editable}
         onChange={(v) => update(r.fieldKey, { visible: v })} />,
     },
     {
       title: '自定义标签', dataIndex: 'label', width: 180,
-      render: (_, r) => <Input value={r.label ?? ''} placeholder={r.displayName} disabled={!canManage}
+      render: (_, r) => <Input value={r.label ?? ''} placeholder={r.displayName} disabled={!editable}
         onChange={(e) => update(r.fieldKey, { label: e.target.value })} />,
     },
     layoutType === 'LIST'
       ? {
           title: '列宽(px)', dataIndex: 'width', width: 130,
           render: (_, r: DesignRow) => <InputNumber value={r.width ?? undefined} min={80} max={600}
-            placeholder="默认" style={{ width: '100%' }} disabled={!canManage}
+            placeholder="默认" style={{ width: '100%' }} disabled={!editable}
             onChange={(v) => update(r.fieldKey, { width: v ?? null })} />,
         }
       : {
           title: '跨列(1-3)', dataIndex: 'colSpan', width: 130,
           render: (_, r: DesignRow) => <InputNumber value={r.colSpan ?? 1} min={1} max={3}
-            style={{ width: '100%' }} disabled={!canManage}
+            style={{ width: '100%' }} disabled={!editable}
             onChange={(v) => update(r.fieldKey, { colSpan: v ?? 1 })} />,
         },
   ]
@@ -158,10 +198,18 @@ export default function LayoutDesignerPage() {
       extra={
         <Space>
           <Select style={{ width: 220 }} placeholder="选择对象" value={selectedKey}
-            onChange={(k) => { setSelectedKey(k); setDirty(false) }}
+            onChange={(k) => switchTo(() => setSelectedKey(k))}
             options={objects.map((o) => ({ value: o.objectKey, label: `${o.displayName}（${o.objectKey}）` }))} />
+          {/* 恢复默认：转圈延迟出、在途靠 disabled 挡——快操作立即出现又消失的加载图标会卡在离场态 */}
+          <Popconfirm title="恢复默认布局？" okText="恢复" cancelText="取消" okButtonProps={{ danger: true }}
+            description="已保存的定制和未保存的修改都会清除，字段回到建模顺序。"
+            onConfirm={() => void reset()} disabled={!canReset}>
+            <Button danger loading={resetting ? { delay: 300 } : false} disabled={!canReset}>恢复默认</Button>
+          </Popconfirm>
+          {/* 恢复默认在途时保存键不可点、表格控件锁住（下方 editable）：DELETE 与 PUT 穿插的话，无论谁先落库，
+              页面都会停在「默认的行 + 已定制」、与库不一致 */}
           <Button type="primary" icon={<SaveOutlined />} loading={saving}
-            disabled={!canManage || !dirty || loading} onClick={save}>保存布局</Button>
+            disabled={!canManage || !dirty || loading || saving || resetting} onClick={save}>保存布局</Button>
         </Space>
       }
     >
@@ -173,11 +221,22 @@ export default function LayoutDesignerPage() {
           {dirty && <Tag color="orange">未保存</Tag>}
         </Typography.Paragraph>
       )}
-      <Tabs activeKey={layoutType} onChange={(k) => setLayoutType(k as 'FORM' | 'LIST')} items={[
+      <Tabs activeKey={layoutType} onChange={(k) => switchTo(() => setLayoutType(k as 'FORM' | 'LIST'))} items={[
         { key: 'LIST', label: '列表布局（列序/可见/列宽）' },
         { key: 'FORM', label: '表单布局（字段序/可见/标签/跨列）' },
       ]} />
       <Table rowKey="fieldKey" size="small" loading={loading} dataSource={rows} columns={columns} pagination={false} />
+      <Modal title="布局有未保存的修改" open={pendingSwitch !== null} okText="放弃并切换" cancelText="留在本页"
+        onOk={() => {
+          const apply = pendingSwitch
+          setPendingSwitch(null)
+          // 「放弃并切换」：修改从此刻起算丢弃——新布局落定之前再切一次，不该再弹一遍确认
+          setDirty(false)
+          apply?.()
+        }}
+        onCancel={() => setPendingSwitch(null)} width={416}>
+        当前布局有未保存的修改，切换后会丢失。要保留请先点「保存布局」。
+      </Modal>
     </Card>
   )
 }

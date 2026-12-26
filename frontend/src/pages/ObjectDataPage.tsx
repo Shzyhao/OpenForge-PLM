@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select,
+  Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Row, Select,
   Space, Switch, Table, Tag, Typography, message,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -18,6 +18,9 @@ interface FilterDraft {
   op: 'eq' | 'like' | 'in'
   value: string
 }
+
+/** 固定布局下，设计器没设宽的数据列的默认宽（像素）：长文本在这一列里折行，不把表撑开 */
+const DEFAULT_COL_WIDTH = 200
 
 /** 动态对象数据页（F2 设计 3）：发布后即刻可用，表格/表单按元数据渲染 */
 export default function ObjectDataPage() {
@@ -90,6 +93,9 @@ export default function ObjectDataPage() {
   const canCreate = !!selectedKey && hasPerm(`${selectedKey}:create`)
   const canUpdate = !!selectedKey && hasPerm(`${selectedKey}:update`)
   const canDelete = !!selectedKey && hasPerm(`${selectedKey}:delete`)
+  // 设计器给没给过列宽（可见的列里）：给过才用固定布局——固定布局下列宽才是定值；
+  // 没给过的对象保持自动布局（固定布局下没宽的列会被长文本撑开、出横向滚动，是回归）
+  const hasDesignedWidth = !!listLayout && listLayout.fields.some((l) => l.visible && l.width != null)
 
   const columns: ColumnsType<DynamicRecord> = useMemo(() => {
     if (!meta) return []
@@ -102,7 +108,8 @@ export default function ObjectDataPage() {
       dataIndex: f.fieldKey,
       key: f.fieldKey,
       sorter: true,
-      width: layoutByKey.get(f.fieldKey)?.width ?? undefined,
+      // 固定布局下（有列设了宽）：没设宽的数据列给默认宽，长文本在这一列里折行；自动布局下不给宽
+      width: layoutByKey.get(f.fieldKey)?.width ?? (hasDesignedWidth ? DEFAULT_COL_WIDTH : undefined),
       render: (v: unknown) => {
         if (v === null || v === undefined) return <Typography.Text type="secondary">-</Typography.Text>
         if (f.fieldType === 'BOOLEAN') return v === 1 || v === true ? <Tag color="green">是</Tag> : <Tag>否</Tag>
@@ -118,7 +125,8 @@ export default function ObjectDataPage() {
       { title: '创建时间', dataIndex: 'created_at', width: 170,
         render: (v: string) => (v ?? '').replace('T', ' ').slice(0, 19) },
       {
-        title: '操作', width: 140,
+        // 不给定宽：表比卡片窄时多余宽度落给这一列，设计器设了列宽的列保持原值
+        title: '操作',
         render: (_, row) => (
           <Space>
             <Button size="small" disabled={!canUpdate} onClick={() => openEdit(row)}>编辑</Button>
@@ -130,7 +138,7 @@ export default function ObjectDataPage() {
       },
     ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta, listLayout, canUpdate, canDelete])
+  }, [meta, listLayout, canUpdate, canDelete, hasDesignedWidth])
 
   const openEdit = (row: DynamicRecord) => {
     setEditing(row)
@@ -259,7 +267,10 @@ export default function ObjectDataPage() {
         ))}
       </Space>
 
+      {/* 列宽严格生效（设计器给过列宽的对象）：固定布局 + 表宽按各列宽度之和——设计器给的列宽是定值（此前自动布局只把列宽当提示，
+          内容一挤列宽就变）；合计超出卡片宽度时横向滚动。没给过列宽的对象仍是自动布局，与此前相同 */}
       <Table rowKey="id" size="middle" loading={loading} dataSource={rows} columns={columns}
+        tableLayout={hasDesignedWidth ? 'fixed' : undefined} scroll={hasDesignedWidth ? { x: 'max-content' } : undefined}
         pagination={{ current: page, pageSize, total, showSizeChanger: false }}
         onChange={(p, _f, sorter) => {
           setPage(p.current ?? 1)
@@ -268,22 +279,29 @@ export default function ObjectDataPage() {
           else setSort(undefined)
         }} />
 
-      <Modal title={editing ? `编辑记录 #${editing.id}` : '新建记录'} open={modalOpen}
+      <Modal title={editing ? `编辑记录 #${editing.id}` : '新建记录'} open={modalOpen} width={720}
         onCancel={() => setModalOpen(false)} onOk={save} confirmLoading={saving} okButtonProps={{ disabled: editing ? !canUpdate : !canCreate }}>
-        <Form form={form} layout="vertical">
-          {(formLayout
-            ? formLayout.fields.filter((l) => l.visible)
+        {/* labelWrap：一行三格时每格只有约 210 像素，「显示名（字段键）」长了要折行，不能裁掉 */}
+        <Form form={form} layout="vertical" labelWrap>
+          {/* 按设计器的「跨列」排栅格：一行三格，跨列 1 / 2 / 3 = 占 8 / 16 / 24 栅格（此前不读跨列，一律一行一个）。
+              越界的值按 1~3 夹取（设计器只让填 1~3，接口直写的制品不做保证） */}
+          <Row gutter={16}>
+            {(formLayout
+              ? formLayout.fields.filter((l) => l.visible)
                 .map((l) => ({ f: meta?.fields.find((x) => x.fieldKey === l.fieldKey), l }))
                 .filter((x) => !!x.f)
-            : (meta?.fields ?? []).map((f) => ({ f, l: undefined as undefined | { label?: string | null } }))
-          ).map(({ f, l }) => (
-            <Form.Item key={f!.fieldKey} name={f!.fieldKey}
-              label={`${l?.label || f!.displayName}（${f!.fieldKey}）`}
-              rules={f!.required && !editing ? [{ required: true, message: '必填' }] : []}
-              valuePropName={f!.fieldType === 'BOOLEAN' ? 'checked' : 'value'}>
-              {renderFormInput(f!.fieldType, f!.maxLength)}
-            </Form.Item>
-          ))}
+              : (meta?.fields ?? []).map((f) => ({ f, l: undefined as undefined | { label?: string | null; colSpan?: number | null } }))
+            ).map(({ f, l }) => (
+              <Col key={f!.fieldKey} span={Math.min(Math.max(l?.colSpan ?? 1, 1), 3) * 8}>
+                <Form.Item name={f!.fieldKey}
+                  label={`${l?.label || f!.displayName}（${f!.fieldKey}）`}
+                  rules={f!.required && !editing ? [{ required: true, message: '必填' }] : []}
+                  valuePropName={f!.fieldType === 'BOOLEAN' ? 'checked' : 'value'}>
+                  {renderFormInput(f!.fieldType, f!.maxLength)}
+                </Form.Item>
+              </Col>
+            ))}
+          </Row>
         </Form>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           类型映射：{FIELD_TYPES.map((t) => t.label).join(' / ')}；引用字段填被引对象记录 id。
