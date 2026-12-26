@@ -74,6 +74,8 @@ public class ProjectService {
     @Transactional
     public Project create(String name, String description, Long ownerId,
                           java.time.LocalDate plannedStart, java.time.LocalDate plannedEnd, Long operatorId) {
+        // 先校验再取号：编号是对编号模块的远程取号，取了就回不来——被拒的请求不能白占一个号
+        validatePlanRange(plannedStart, plannedEnd);
         Project project = new Project();
         project.setProjectNumber(numberClient.next(NUMBER_RULE_KEY));
         project.setName(name);
@@ -86,6 +88,40 @@ public class ProjectService {
         project.setCreatedBy(operatorId);
         projectMapper.insert(project);
         return project;
+    }
+
+    /**
+     * 编辑：只有进行中的项目可改（已结项项目不能编辑，与加任务同一口径）；项目编号、状态、创建人不在此列。
+     * 整体覆盖式提交（表单每次发全量字段）：没传的可选字段清空。
+     * 更新条件带状态（先查后改之间项目可能刚被结项）：条件落空就按已结项拒绝，不给刚结项的项目改名换人。
+     */
+    @Transactional
+    public Project update(Long id, String name, String description, Long ownerId,
+                          java.time.LocalDate plannedStart, java.time.LocalDate plannedEnd) {
+        Project project = require(id);
+        if (!"ACTIVE".equals(project.getStatus())) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能编辑");
+        }
+        validatePlanRange(plannedStart, plannedEnd);
+        int updated = projectMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Project>()
+                .eq(Project::getId, project.getId())
+                .eq(Project::getStatus, "ACTIVE")
+                .set(Project::getName, name)
+                .set(Project::getDescription, description)
+                .set(Project::getOwnerId, ownerId)
+                .set(Project::getPlannedStart, plannedStart)
+                .set(Project::getPlannedEnd, plannedEnd));
+        if (updated == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能编辑");
+        }
+        return require(id);
+    }
+
+    /** 计划起止都有值时，结束不得早于开始。 */
+    private void validatePlanRange(java.time.LocalDate plannedStart, java.time.LocalDate plannedEnd) {
+        if (plannedStart != null && plannedEnd != null && plannedEnd.isBefore(plannedStart)) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "计划结束日期不能早于开始日期");
+        }
     }
 
     public Project require(Long id) {
