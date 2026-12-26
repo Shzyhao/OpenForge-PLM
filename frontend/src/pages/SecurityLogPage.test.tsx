@@ -19,6 +19,9 @@ const emptyPage: PageData<never> = { list: [], total: 0, page: 1, pageSize: 15 }
 const pageOf = <T,>(list: T[], total = list.length): PageData<T> => ({ list, total, page: 1, pageSize: 15 })
 const loginRow = (username: string, id = 1): LoginLog => ({ id, username, success: 1, reason: 'OK', ip: '127.0.0.1', createdAt: '2026-12-25T10:00:00' })
 const auditRow = (action: string): AuditLog => ({ id: 1, operatorId: 1, action, targetType: 'MODULE', targetId: 'doc', detail: null, createdAt: '2026-12-25T10:00:00' })
+const operatorRow = (id: number, operator: Pick<AuditLog, 'operatorId' | 'operatorName' | 'operatorDisplayName'>): AuditLog => ({
+  id, ...operator, action: `MODULE_${id}`, targetType: 'MODULE', targetId: 'doc', detail: null, createdAt: '2026-12-25T10:00:00',
+})
 
 /** 手里握着 resolve 的 Promise：把某一次请求的响应扣住，等后面的请求先回来再放行 */
 function deferred<T>() {
@@ -145,5 +148,38 @@ describe('SecurityLogPage', () => {
     await screen.findByText('DRW_DELETE')
     expect(lastAuditArgs()?.page, '切视图带 page=1').toBe(1)
     expect(screen.getByTitle('2').className, '审计视图停在第 1 页').not.toContain('ant-pagination-item-active')
+  })
+
+  // 2026-12-26 批（用户拍板项）：「操作人」列显示用户名称 + id
+  it('操作审计的「操作人」列显示「姓名（用户名）#id」；缺姓名 / 缺用户名 / 都缺时逐级退到 id，系统动作显示 -', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchAuditLogs).mockResolvedValue(pageOf([
+      operatorRow(1, { operatorId: 1, operatorDisplayName: '系统管理员', operatorName: 'admin' }),
+      operatorRow(2, { operatorId: 2, operatorDisplayName: null, operatorName: 'zhangsan' }),
+      operatorRow(3, { operatorId: 3, operatorDisplayName: '李四', operatorName: '李四' }),
+      operatorRow(4, { operatorId: 4, operatorDisplayName: null, operatorName: null }),
+      operatorRow(5, { operatorId: null, operatorDisplayName: null, operatorName: null }),
+    ]))
+    render(<SecurityLogPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /操\s*作\s*审\s*计/ }))
+    expect(await screen.findByText('系统管理员（admin）#1')).toBeInTheDocument()
+    // 此前：这一列只显示 operatorId（1 / 2 / 3 / 4）
+    const cells = () => [...document.querySelectorAll('.ant-table-tbody > tr.ant-table-row')].map((tr) => tr.querySelectorAll('td')[1]?.textContent)
+    expect(cells()).toEqual(['系统管理员（admin）#1', 'zhangsan#2', '李四#3', '#4', '-'])
+  })
+
+  it('筛选值切视图时原样带过去：搜索框里看得见、可清（用户口径：原样带不影响就没问题——这里钉住「不丢、看得见、可清」）', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchAuditLogs).mockResolvedValue(emptyPage)
+    render(<SecurityLogPage />)
+    await waitFor(() => expect(fetchLoginLogs).toHaveBeenCalledTimes(1))
+    search('按用户名筛选', 'USER_')
+    await waitFor(() => expect(lastLoginArgs()?.username).toBe('USER_'))
+    fireEvent.click(screen.getByRole('button', { name: /操\s*作\s*审\s*计/ }))
+    await waitFor(() => expect(lastAuditArgs()).toMatchObject({ page: 1, action: 'USER_' }))
+    expect(screen.getByPlaceholderText('按动作筛选（如 USER_）'), '带过去的筛选值在搜索框里看得见').toHaveValue('USER_')
+    // 清空即回到不带筛选的列表
+    fireEvent.change(screen.getByPlaceholderText('按动作筛选（如 USER_）'), { target: { value: '' } })
+    pressEnter(screen.getByPlaceholderText('按动作筛选（如 USER_）'))
+    await waitFor(() => expect(lastAuditArgs()).toMatchObject({ page: 1 }))
+    expect(lastAuditArgs()?.action, '清空后不带筛选（封装层遇到空串不带查询参数）').not.toBeTruthy()
   })
 })
