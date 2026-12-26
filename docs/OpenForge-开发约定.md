@@ -640,6 +640,14 @@
     它对应的撤钉变体因为锚点撞了两次被脚本中止，没把它挡出来。撤钉脚本的锚点次数照 grep 原文定，被中止的
     变体既不算红也不算绿；汇总里的失败原因先滤掉 jsdom 的噪声行（`Not implemented:
     window.getComputedStyle`）再取第一条断言，只有「Tests 1 failed」不算证据。
+  - **重页面的用例别在轮询里按角色名取元素**（2026-12-27，v1.56.0 发版时两轮 CI 首跑红）：jsdom 里
+    `getByRole('button', { name })` 要给页面上每个按钮算一遍可访问名，一次上百毫秒到 1 秒；放进 `waitFor`
+    的轮询里，轮询本身占着事件循环、页面的更新跟着变慢——集成页「死信重放」一条用例在 CI 上等满 30 秒
+    （本机 Node 24 单文件 10 秒、全绿）。按文字取（`getByText(…).closest('button')`），或收窄到行内 / 气泡内
+    再按角色名取；「可访问名回到原样」这类核对只做一次。气泡里的键只在还没隐藏的气泡里找（关掉的气泡 DOM
+    还在、带 `ant-popover-hidden`，全文按文字找会撞上它）。**新写一批重页面用例后，推送前按 CI 条件压载跑
+    一遍**（Node 20、`--poolOptions.threads.maxThreads=4 --poolOptions.threads.minThreads=4`、进程树限 4 核）
+    并带 JSON 报告看逐条耗时（`--reporter=json --outputFile=…`）。
 
 ## 六、环境与构建纪律
 
