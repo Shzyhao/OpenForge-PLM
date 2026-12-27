@@ -19,11 +19,13 @@
 # 2026-12-26（用户拍板项落地批）再扩面：项目编辑、知识编辑、知识上传、布局「恢复默认」四个写端点的响应（都是单对象响应）。
 # 它们的样本是现成的：样本项目 / 样本知识按原值重写一遍（PUT 是整体覆盖，同值重写不改内容）；上传样本每抓一次新建一条、
 # 抓完立刻软删并彻底删除（不留残留）；布局恢复默认抓的是样本对象的列表布局——抓完把样本设计重新存回去。
+# 2026-12-27 再扩面：任务编辑端点的响应（单对象）。样本是现成的样本任务：按固定值重写一遍（标题不变、执行人留空、
+# 截止日期给一个定值——任务列表快照里的截止日期因此是定值）。
 #
 # 会往目标栈写数据（仅限要抓的那几个域，幂等、先查后建）：建连接器 contract_sample（草稿，不发布——发布了也不会跑）、
 # 对它试运行一次落一条执行日志、建文档「契约样本文档」并上传一个文件、上面 2026-12-21 / 2026-12-22 两批样本、
 # 2026-12-25 的一次失败登录（登录日志样本）、2026-12-26 给样本对象存的两个布局，以及同日用户拍板项落地批的
-# 样本项目 / 样本知识同值重写、一条上传后即清掉的样本知识、样本对象列表布局的恢复默认与重存。所以只对回环地址的栈执行；
+# 样本项目 / 样本知识同值重写、一条上传后即清掉的样本知识、样本对象列表布局的恢复默认与重存，以及 2026-12-27 起的样本任务按固定值重写。所以只对回环地址的栈执行；
 # 确实要对别的地址跑时 ALLOW_REMOTE=1——死信快照取的是栈里真实的一行（入参 / 失败原因会进仓库）。
 # 知识样本建的时候会算一次向量，软删后向量表里那一行留着；回收站样本每个域首次创建消耗一个编号；编号规则样本首次创建后取一个号（落计数器）。
 #
@@ -61,7 +63,7 @@ KNOWN = {"parts", "docs", "doc_files", "drawings", "changes", "tasks", "notifica
          "number_rules", "number_counters", "number_preview",
          "login_logs", "audit_logs", "modules_admin",
          "meta_object", "meta_layout_list", "meta_layout_form",
-         "project_update", "knowledge_update", "knowledge_upload", "layout_reset"}
+         "project_update", "knowledge_update", "knowledge_upload", "layout_reset", "project_task_update"}
 HINTS = {"connector_dlq": "库里有任何状态的死信即可——跑一遍 e2e「骨架20」，或建一个定时触发、出站地址不可达的连接器发布后等约 35 秒",
          "knowledge_search": "检索的是样本条目正文里的独有词，样本必在结果里——不在多半是内存向量库重启过、样本的向量没了："
                              "把「契约样本知识」软删并彻底删除后重跑，脚本会重建"}
@@ -363,7 +365,7 @@ for name, base, create_path, key, label in RECYCLE_SAMPLES:
 SAMPLE_PROJECT = "契约样本项目"
 SAMPLE_TASK = "契约样本任务"
 project_id = None
-if any(wanted(n) for n in ("projects", "project_tasks", "project_update")):
+if any(wanted(n) for n in ("projects", "project_tasks", "project_update", "project_task_update")):
     row = find_row("/api/v1/projects", lambda r: r.get("name") == SAMPLE_PROJECT, "项目列表")
     if row:
         project_id = row["id"]
@@ -373,7 +375,7 @@ if any(wanted(n) for n in ("projects", "project_tasks", "project_update")):
         if created:
             project_id = created["id"]
             print("  + 已播种样本项目「%s」（id=%s）" % (SAMPLE_PROJECT, project_id))
-if project_id and wanted("project_tasks"):
+if project_id and any(wanted(n) for n in ("project_tasks", "project_task_update")):
     sample_tasks = payload(call("GET", "/api/v1/projects/%d/tasks" % project_id, token), "样本项目的任务列表")
     if sample_tasks is not None and not any(t.get("title") == SAMPLE_TASK for t in sample_tasks):
         ok(call("POST", "/api/v1/projects/%d/tasks" % project_id, token, {"title": SAMPLE_TASK}), "创建样本任务")
@@ -484,6 +486,19 @@ if project_id:
                 "name": SAMPLE_PROJECT, "description": current.get("description"), "ownerId": current.get("ownerId"),
                 "plannedStart": "2026-01-01", "plannedEnd": "2026-12-31"})
     fetch("projects", "/api/v1/projects?page={page}&pageSize=50", "name=" + SAMPLE_PROJECT)
+    # 任务编辑（2026-12-27）：样本任务按固定值重写一遍（标题不变、执行人留空、截止日期给定值）。抓任务列表的两个域都先重写——
+    # 只抓 project_tasks 时也重写（响应不落盘）：列表快照里的截止日期才不随「样本任务是哪一轮建的、之前抓没抓过编辑域」变
+    if any(wanted(n) for n in ("project_tasks", "project_task_update")):
+        sample_task = next((t for t in (payload(call("GET", "/api/v1/projects/%d/tasks" % project_id, token),
+                                               "样本项目的任务列表") or []) if t.get("title") == SAMPLE_TASK), None)
+        task_body = {"title": SAMPLE_TASK, "assigneeId": None, "dueDate": "2026-12-31"}
+        if sample_task is None:
+            failures.append("project_task_update" if wanted("project_task_update") else "project_tasks")
+            print("  ✗ 样本项目的任务列表里没有样本任务「%s」" % SAMPLE_TASK)
+        elif wanted("project_task_update"):
+            fetch("project_task_update", "/api/v1/projects/tasks/%d" % sample_task["id"], "object", method="PUT", req=task_body)
+        else:
+            ok(call("PUT", "/api/v1/projects/tasks/%d" % sample_task["id"], token, task_body), "重写样本任务")
     fetch("project_tasks", "/api/v1/projects/%d/tasks" % project_id, "title=" + SAMPLE_TASK)
 # 向量 id 也冻结：下面的 knowledge_update 域每次抓取都重写样本条目，标题 / 正文一旦与播种时不同向量就换 id，
 # 先抓的列表域会跟着出 diff（独立审查指出）。只钉形状不钉值

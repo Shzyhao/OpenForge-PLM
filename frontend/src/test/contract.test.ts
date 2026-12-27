@@ -30,6 +30,7 @@ import orgsJson from './contract/orgs.json'
 import partsJson from './contract/parts.json'
 import projectTasksJson from './contract/project_tasks.json'
 import projectsJson from './contract/projects.json'
+import projectTaskUpdateJson from './contract/project_task_update.json'
 import projectUpdateJson from './contract/project_update.json'
 import recycleDocsJson from './contract/recycle_docs.json'
 import recycleDrawingsJson from './contract/recycle_drawings.json'
@@ -42,7 +43,8 @@ import workflowDefsJson from './contract/workflow_defs.json'
 /**
  * 契约快照对齐（v1.43 契约层回归扩面；2026-12-19 按页扩到文档页与集成页；2026-12-21 扩到集成页的凭据库 / AI 模型、
  * 对象建模、流程定义与回收站；2026-12-22 扩到项目页、知识库页、机构页与编号规则页；2026-12-25 扩到安全日志页与模块管理页；
- * 2026-12-26 扩到界面设计器页，同日的用户拍板项落地批扩到四个写端点——项目编辑、知识编辑、知识上传、布局「恢复默认」的响应）：
+ * 2026-12-26 扩到界面设计器页，同日的用户拍板项落地批扩到四个写端点——项目编辑、知识编辑、知识上传、布局「恢复默认」的响应；
+ * 2026-12-27 扩到任务编辑端点的响应）：
  * fixtures 由 scripts/contract-snapshot.sh 从真栈抓取入库，
  * 断言「页面渲染依赖的关键字段 ⊆ 真栈响应形状」——2026-11-24 审查 10 项高严重度契约缺陷的
  * 盲区即"页面 vitest 的 mock 自造形状 vs 真实形状"漂移（ObjectDataPage createdAt/created_at 类）。
@@ -92,6 +94,8 @@ const fixtures: Record<string, unknown> = {
   knowledge_search: knowledgeSearchJson,
   // 2026-12-26 用户拍板项落地批：四个写端点的响应（单对象）
   project_update: projectUpdateJson,
+  // 2026-12-27：任务编辑端点的响应（单对象）
+  project_task_update: projectTaskUpdateJson,
   knowledge_update: knowledgeUpdateJson,
   knowledge_upload: knowledgeUploadJson,
   layout_reset: layoutResetJson,
@@ -143,8 +147,8 @@ const requiredFields: Record<string, readonly string[]> = {
   // 项目列表：列表项（编号 / 名称 / 描述 / 计划区间）+「打开 / 编辑 / 结项」按 status 分支 + 任务面板标题取 name
   // + 编辑弹窗回填（负责人按 ownerId 找选项、计划起止转成日期）
   projects: ['id', 'projectNumber', 'name', 'description', 'ownerId', 'status', 'plannedStart', 'plannedEnd'],
-  // 打开项目后的任务列表：状态标签的文案与颜色、流转按钮按 status 分支
-  project_tasks: ['id', 'title', 'status'],
+  // 打开项目后的任务列表：状态标签的文案与颜色、流转按钮按 status 分支；编辑弹窗回填执行人按 assigneeId 找选项、截止日期转成日期
+  project_tasks: ['id', 'title', 'status', 'assigneeId', 'dueDate'],
   // 知识条目列表：标题 / 来源标签 / 星级按 qualityScore / 引用数 / 摘要（没有摘要时回落到正文前 100 字）
   // + 编辑弹窗回填（正文 / 标签）
   knowledge: ['id', 'title', 'content', 'summary', 'sourceType', 'tags', 'qualityScore', 'usageCount'],
@@ -178,6 +182,9 @@ const requiredFields: Record<string, readonly string[]> = {
   knowledge_upload: ['id', 'title', 'content', 'summary', 'sourceType', 'sourceRef', 'tags'],
   // 布局「恢复默认」：返回恢复后的默认布局，设计器按它回填表里的行（字段键 / 显隐）与定制标记
   layout_reset: ['objectId', 'layoutType', 'customized', 'fields'],
+  // —— 2026-12-27：任务编辑 ——
+  // 任务编辑：返回落库后的任务——与任务列表同一组字段（页面按列表重读；执行人按 assigneeId 找选项、截止日期转成日期）
+  project_task_update: ['id', 'projectId', 'title', 'status', 'assigneeId', 'dueDate'],
 }
 
 describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真栈抓取）', () => {
@@ -331,5 +338,18 @@ describe('契约快照对齐（fixtures 由 scripts/contract-snapshot.sh 从真�
       for (const key of ['label', 'width', 'colSpan']) expect(key in f, `默认布局的字段不应带 ${key}`).toBe(false)
     }
     expect(reset.objectId, '恢复的是同一个样本对象的布局').toBe(rowsOf(metaLayoutListJson)[0].objectId)
+  })
+
+  // ===== 2026-12-27 =====
+
+  it('project_task_update: 响应 = 任务列表里同一条样本任务（状态没动）；截止日期是 YYYY-MM-DD 字符串；两种响应的键集合一致', () => {
+    const updated = rowsOf(projectTaskUpdateJson)[0]
+    const listed = rowsOf(projectTasksJson).find((r) => r.id === updated.id)
+    expect(listed, '编辑的样本任务应在任务列表快照里').toBeDefined()
+    expect(updated.dueDate, '截止日期应是 YYYY-MM-DD 字符串（页面用 dayjs 解析后回填日期框）').toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(updated.status, '编辑不改状态').toBe('TODO')
+    const shapeOf = (r: Row) => Object.keys(r).sort()
+    expect(shapeOf(updated), '编辑响应与列表行的键集合一致（页面两处按同一个类型读）').toEqual(shapeOf(listed!))
+    expect(updated, '编辑响应与列表行的字段取值一致').toEqual(listed)
   })
 })
