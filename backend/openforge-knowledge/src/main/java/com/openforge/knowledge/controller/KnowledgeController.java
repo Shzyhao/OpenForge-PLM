@@ -113,6 +113,23 @@ public class KnowledgeController {
                 request.getTags(), request.getSourceType(), request.getSourceRef(), null));
     }
 
+    /**
+     * 开始重建当前租户全部知识条目的语义索引（2026-12-27 晚批，异步）：分片之前的整段单向量条目、换过模型维度后清空的条目用。
+     * 立即返回 running=true 的初始状态；进度 / 结果用 GET 同一个路径轮询（total / processed / rebuilt / degraded / truncated / failed）。
+     */
+    @PostMapping("/reindex")
+    @RequirePermission("knowledge:manage")
+    public ApiResponse<KnowledgeService.ReindexStatus> reindex() {
+        return ApiResponse.ok(knowledgeService.startReindex());
+    }
+
+    /** 重建索引的状态 / 结果（页面轮询，直到 running=false）。 */
+    @GetMapping("/reindex")
+    @RequirePermission("knowledge:manage")
+    public ApiResponse<KnowledgeService.ReindexStatus> reindexStatus() {
+        return ApiResponse.ok(knowledgeService.reindexStatus());
+    }
+
     @GetMapping("/items")
     @RequirePermission("knowledge:view")
     public ApiResponse<PageResponse<KnowledgeItem>> page(

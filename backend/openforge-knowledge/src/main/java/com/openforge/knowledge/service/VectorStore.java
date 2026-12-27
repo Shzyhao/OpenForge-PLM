@@ -28,6 +28,14 @@ public interface VectorStore {
 
     /** 余弦相似 TopK（输入向量已归一化，score ∈ [0,2]）。 */
     List<Scored> search(Long tenantId, float[] query, int topK);
+
+    /**
+     * 确保存储能放下 dim 维的向量：列比它小就清空旧向量并改列（2026-12-27 晚批「按模型维度放开」）。
+     * 只有显式的重建动作（「重建索引」）该调用——不在检索 / 普通写入里自动改列（会把别的租户的向量一起清掉）。
+     * 只往大的方向改；更短的向量按列维度补零即可。
+     */
+    default void ensureDimension(int dim) {
+    }
     /** 列举全部向量 id（孤儿对账用，v1.27 P2#10；不支持时抛 UnsupportedOperationException，调用方跳过）。 */
     default java.util.List<String> listAllIds() {
         throw new UnsupportedOperationException("列举未实现");
