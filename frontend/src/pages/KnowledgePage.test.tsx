@@ -3,8 +3,8 @@ import { message } from 'antd'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createKnowledge, deleteKnowledge, feedbackKnowledge, fetchKnowledge, searchKnowledge, updateKnowledge,
-  uploadKnowledge, type KnowledgeItem, type SearchHit,
+  createKnowledge, deleteKnowledge, feedbackKnowledge, fetchKnowledge, fetchReindexStatus, searchKnowledge,
+  startReindex, updateKnowledge, uploadKnowledge, type KnowledgeItem, type SearchHit,
 } from '../api/knowledge'
 import { ApiError } from '../api/client'
 import KnowledgePage from './KnowledgePage'
@@ -24,6 +24,8 @@ vi.mock('../api/knowledge', async (importOriginal) => ({
   deleteKnowledge: vi.fn(),
   uploadKnowledge: vi.fn(),
   feedbackKnowledge: vi.fn(),
+  startReindex: vi.fn(),
+  fetchReindexStatus: vi.fn(),
 }))
 
 configure({ asyncUtilTimeout: 5000 })
@@ -55,6 +57,8 @@ beforeEach(() => {
   vi.mocked(uploadKnowledge).mockReset()
   vi.mocked(feedbackKnowledge).mockReset()
   vi.mocked(feedbackKnowledge).mockResolvedValue(undefined)
+  vi.mocked(startReindex).mockReset()
+  vi.mocked(fetchReindexStatus).mockReset()
 })
 
 afterEach(() => {
@@ -331,6 +335,7 @@ describe('KnowledgePage', () => {
     render(<PermContext.Provider value={{ ...permOf(), hasPerm: () => false }}><KnowledgePage /></PermContext.Provider>)
     await screen.findByText('法兰选型指南')
     expect(screen.getByRole('button', { name: /上传文本/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /重建索引/ })).toBeDisabled()
     for (const label of ['编辑', '删除']) {
       const entry = within(rowOf('法兰选型指南')).getByText(label)
       expect(entry, `${label} 置灰`).toHaveStyle({ pointerEvents: 'none' })
@@ -490,6 +495,44 @@ describe('KnowledgePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await waitFor(() => expect(warning).toHaveBeenCalledWith(
       '已入库。向量索引是降级建的（模型调用失败），语义检索可能命不中这条；正文较长：语义索引只建了前 32 片（共 430 片），后面的内容语义检索可能命不中'))
+  })
+
+  it('重建索引：取消不调接口；确认后开始、在途禁点，轮询到完成后提示条数（2026-12-27 晚批）', { timeout: 30_000 }, async () => {
+    const { success } = quiet()
+    vi.mocked(fetchKnowledge).mockResolvedValue(pageOf([ENTRY]))
+    vi.mocked(startReindex).mockResolvedValue({ running: true, total: 12, processed: 0, rebuilt: 0, degraded: 0, truncated: 0, failed: 0 })
+    vi.mocked(fetchReindexStatus).mockResolvedValue({ running: false, total: 12, processed: 12, rebuilt: 12, degraded: 0, truncated: 0, failed: 0 })
+    renderPage()
+    const btn = await screen.findByRole('button', { name: /重建索引/ })
+    fireEvent.click(btn)
+    expect(await screen.findByText('重建全部索引？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消$/ }))
+    expect(startReindex).not.toHaveBeenCalled()
+    fireEvent.click(btn)
+    fireEvent.click(await screen.findByRole('button', { name: /^重\s*建$/ }))
+    await waitFor(() => expect(startReindex).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(btn).toBeDisabled())
+    await waitFor(() => expect(fetchReindexStatus).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    await waitFor(() => expect(success).toHaveBeenCalledWith('索引已重建：共 12 条'))
+    await waitFor(() => expect(btn).not.toBeDisabled())
+  })
+
+  it('重建索引：有截断 / 降级 / 失败时警示里说分明细；接口失败时提示原因（2026-12-27 晚批）', { timeout: 30_000 }, async () => {
+    const { warning, error } = quiet()
+    vi.mocked(fetchKnowledge).mockResolvedValue(pageOf([ENTRY]))
+    vi.mocked(startReindex).mockResolvedValue({ running: true, total: 12, processed: 0, rebuilt: 0, degraded: 0, truncated: 0, failed: 0 })
+    vi.mocked(fetchReindexStatus).mockResolvedValueOnce({ running: false, total: 12, processed: 11, rebuilt: 11, degraded: 2, truncated: 3, failed: 1 })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /重建索引/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^重\s*建$/ }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(
+      '索引重建完成：共 12 条，重建 11 条（3 条正文截断；2 条向量降级（模型调用失败，退回词袋）；1 条失败）'), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByRole('button', { name: /重建索引/ })).not.toBeDisabled())
+
+    vi.mocked(startReindex).mockRejectedValueOnce(new ApiError(5000, '重建索引失败'))
+    fireEvent.click(screen.getByRole('button', { name: /重建索引/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^重\s*建$/ }))
+    await waitFor(() => expect(error).toHaveBeenCalledWith('重建索引失败'))
   })
 
   it('新建：标题超过 255 个字符在表单拦下、不发请求、不弹错误提示（与编辑同口径；接口按列宽拒绝，此前表单没有这道拦；校验的拒绝此前也没接住）', { timeout: 30_000 }, async () => {
