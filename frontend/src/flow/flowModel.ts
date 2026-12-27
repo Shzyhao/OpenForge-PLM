@@ -32,7 +32,7 @@ export interface FlowNode {
   x?: number
   y?: number
   // ===== 编排步骤字段（type=STEP，P3 刀3）=====
-  /** 底层连接器类型（HTTP_REST / JDBC_READONLY） */
+  /** 底层连接器类型（HTTP_REST / JDBC_READONLY / SMTP_EMAIL） */
   stepType?: string
   /** 步骤 spec（v1 单步字段形态） */
   stepSpec?: Record<string, unknown>

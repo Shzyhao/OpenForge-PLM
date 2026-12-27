@@ -257,7 +257,7 @@ const ConnectorConfigPanel = forwardRef<ConnectorConfigPanelHandle, Props>(
           </Typography.Text>
         )}
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-          参数定义（占位符 {connType === 'HTTP_REST' ? '{{name}}' : ':name'} 引用；required 为调用方必填）
+          参数定义（占位符 {connType === 'JDBC_READONLY' ? ':name' : '{{name}}'} 引用；required 为调用方必填）
         </Typography.Text>
         <Form.List name="params">
           {(fields, { add, remove }) => (

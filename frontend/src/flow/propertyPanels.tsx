@@ -152,13 +152,14 @@ const StepPanel = ({ node, readOnly, patch }: NodePanelProps) => {
     <>
       <label style={{ display: 'block' }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>步骤类型</Typography.Text>
-        {/* 链内步骤只有两型——后端 ChainSpecs.parse 的契约，其余类型保存即被拒（6006「链内仅 HTTP_REST /
-            JDBC_READONLY」）。此前下拉多列了通知三型（v1.22 随连接器类型扩展带入），选了填完也永远存不上 */}
+        {/* 链内步骤三型——后端 ChainSpecs.parse 的契约（HTTP / JDBC / SMTP）；钉钉 / 飞书仍不在链内，
+            多列即死选项（选了填完保存被拒 6006） */}
         <Select style={{ width: '100%' }} disabled={readOnly} value={stepType}
           onChange={(t) => patch(node.id, { stepType: t, stepSpec: {} })}
           options={[
             { value: 'HTTP_REST', label: 'HTTP/REST 接口' },
             { value: 'JDBC_READONLY', label: '数据库直连（只读）' },
+            { value: 'SMTP_EMAIL', label: '邮件通知（SMTP）' },
           ]} />
       </label>
       {/* 面板里的修改不随关闭抽屉落盘：画布持有的是节点上的 stepSpec，只有「应用到步骤」才写入 */}
