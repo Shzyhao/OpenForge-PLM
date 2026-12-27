@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openforge.knowledge.dto.SearchHit;
 import com.openforge.knowledge.entity.KnowledgeItem;
 import com.openforge.knowledge.service.KnowledgeService;
+import com.openforge.knowledge.service.VectorIds;
 import com.openforge.knowledge.service.VectorStore;
 import com.openforge.security.PermissionQueryClient;
 import com.openforge.security.PermissionView;
@@ -73,6 +74,11 @@ class KnowledgeEditUploadIntegrationTest {
         return item;
     }
 
+    /** 向量库里有没有属于这个基号的向量（基号本身或「基号#序号」的分片）。 */
+    private boolean groupPresent(String baseId) {
+        return vectorStore.listAllIds().stream().anyMatch(id -> VectorIds.base(id).equals(baseId));
+    }
+
     private void mockPerms(long userId, String... perms) {
         when(permissionQueryClient.fetch(ArgumentMatchers.eq(userId)))
                 .thenReturn(new PermissionView(userId, "USER", List.of("USER"), List.of(perms)));
@@ -118,8 +124,9 @@ class KnowledgeEditUploadIntegrationTest {
         assertThat(updated.getQualityScore()).isEqualByComparingTo("60");
         assertThat(updated.getUsageCount()).isZero();
         assertThat(updated.getStatus()).isEqualTo("PUBLISHED");
-        // 旧向量已移除：按旧内容检索不会再借旧向量命中
-        assertThat(vectorStore.listAllIds()).doesNotContain(oldVectorId).contains(updated.getVectorId());
+        // 旧向量已移除：按旧内容检索不会再借旧向量命中（向量成组：基号 + 各分片，按基号认）
+        assertThat(groupPresent(oldVectorId)).isFalse();
+        assertThat(groupPresent(updated.getVectorId())).isTrue();
         List<String> hitTitles = knowledgeService.search("法兰怎么加工", 5).stream().map(SearchHit::title).toList();
         assertThat(hitTitles).contains("法兰加工工艺");
 
@@ -128,7 +135,7 @@ class KnowledgeEditUploadIntegrationTest {
         KnowledgeItem tagsOnly = knowledgeService.updateItem(item.getId(), "法兰加工工艺", updated.getContent(), null);
         assertThat(tagsOnly.getTags()).isNull();
         assertThat(tagsOnly.getVectorId()).isEqualTo(vectorAfterRewrite);
-        assertThat(vectorStore.listAllIds()).contains(vectorAfterRewrite);
+        assertThat(groupPresent(vectorAfterRewrite)).isTrue();
         assertThat(tagsOnly.getEmbeddingDegraded()).as("离线词袋不算降级，响应里不该带这个键").isNull();
 
         // 没传标题长度校验之外的坑：256 字符由入口校验拦（见 HTTP 用例），服务层不重复判

@@ -24,9 +24,13 @@ public class InMemoryVectorStore implements VectorStore {
 
     @Override
     public String add(Long tenantId, float[] vector) {
-        String id = UUID.randomUUID().toString();
-        vectorsByTenant.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>()).put(id, vector);
-        return id;
+        return add(tenantId, UUID.randomUUID().toString(), vector);
+    }
+
+    @Override
+    public String add(Long tenantId, String vectorId, float[] vector) {
+        vectorsByTenant.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>()).put(vectorId, vector);
+        return vectorId;
     }
 
     @Override
@@ -35,6 +39,25 @@ public class InMemoryVectorStore implements VectorStore {
             return;
         }
         vectorsByTenant.values().forEach(m -> m.remove(vectorId));
+    }
+
+    /** 基号不知道在哪个租户的桶里（移除时手上只有条目的基号）：各桶都扫一遍。 */
+    @Override
+    public int removeGroup(String baseId) {
+        if (baseId == null) {
+            return 0;
+        }
+        String prefix = VectorIds.chunkPrefix(baseId);
+        int removed = 0;
+        for (Map<String, float[]> bucket : vectorsByTenant.values()) {
+            for (String id : new ArrayList<>(bucket.keySet())) {
+                if (id.equals(baseId) || id.startsWith(prefix)) {
+                    bucket.remove(id);
+                    removed++;
+                }
+            }
+        }
+        return removed;
     }
 
     @Override
