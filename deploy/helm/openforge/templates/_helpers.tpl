@@ -35,6 +35,16 @@ app.kubernetes.io/version: {{ $.Chart.AppVersion | quote }}
   value: {{ $.Values.global.knowledgeEmbedMaxChunks | default 32 | quote }}
 - name: KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS
   value: {{ $.Values.global.knowledgeEmbedCallBudgetSeconds | default 60 | quote }}
+- name: KNOWLEDGE_EMBED_BATCH_SIZE
+  value: {{ $.Values.global.knowledgeEmbedBatchSize | default 32 | quote }}
+{{- if eq .name "knowledge" }}
+- name: OPENFORGE_LLM_BASE_URL
+  value: {{ $.Values.aiGateway.llm.baseUrl | quote }}
+- name: OPENFORGE_LLM_API_KEY
+  value: {{ $.Values.aiGateway.llm.apiKey | quote }}
+- name: OPENFORGE_LLM_EMBEDDING_MODEL
+  value: {{ $.Values.aiGateway.llm.embeddingModel | default "embedding-3" | quote }}
+{{- end }}
 - name: NACOS_ENABLED
   value: {{ $.Values.global.nacos.enabled | quote }}
 - name: NACOS_ADDR

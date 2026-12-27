@@ -18,6 +18,7 @@ global:
   knowledgeEmbedChunkOverlap: 80     # （超出分片上限的正文不进语义索引；只对知识模块有意义，各服务共用同一组环境变量）
   knowledgeEmbedMaxChunks: 32
   knowledgeEmbedCallBudgetSeconds: 60   # 单条目调模型的总时间预算（秒）：过了预算，余下的片退回词袋并报降级
+  knowledgeEmbedBatchSize: 32        # 一次向模型请求送几片（默认 32 = 单条目最多片数；模型有批量上限的调小）
   nacos:
     enabled: false
     addr: nacos:8848
@@ -71,9 +72,10 @@ aiGateway:
   port: 8001
   replicas: 1
   llm:
-    baseUrl: ""
+    baseUrl: ""               # 同时透传给各 java 服务（2026-12-27 批起：知识库向量用得上，此前只有 AI 网关拿到）
     apiKey: ""
     model: glm-4-flash
+    embeddingModel: embedding-3   # 知识向量的模型名（OpenAI 兼容 /embeddings）
 
 frontend:
   name: frontend

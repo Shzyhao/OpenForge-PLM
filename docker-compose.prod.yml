@@ -52,6 +52,8 @@ x-java-env: &java-env
   KNOWLEDGE_EMBED_MAX_CHUNKS: ${KNOWLEDGE_EMBED_MAX_CHUNKS:-32}
   # 单条目调模型的总时间预算（秒）：过了预算，余下的片退回词袋并报降级（模型慢而不报错时不至于一次请求挂十几分钟）
   KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS: ${KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS:-60}
+  # 一次向模型请求送几片（2026-12-27 批：各片合并成批量请求；默认 32 = 单条目最多片数，模型有批量上限的调小）
+  KNOWLEDGE_EMBED_BATCH_SIZE: ${KNOWLEDGE_EMBED_BATCH_SIZE:-32}
 
 x-java-build: &java-build
   context: .
@@ -133,6 +135,10 @@ services:
       OPENFORGE_DRAWING_STORAGE_DIR: /data/drawing-files
       OPENFORGE_CONNECTOR_MASTER_KEY: ${OPENFORGE_CONNECTOR_MASTER_KEY:-}
       OPENFORGE_CONNECTOR_EGRESS_WHITELIST: ${OPENFORGE_CONNECTOR_EGRESS_WHITELIST:-}
+      # 知识向量用的大模型接入（2026-12-27 晚批）：只给带 knowledge 模块的服务（mono / knowledge；此前只透传给 AI 网关，知识向量恒为离线词袋）
+      OPENFORGE_LLM_BASE_URL: ${OPENFORGE_LLM_BASE_URL:-}
+      OPENFORGE_LLM_API_KEY: ${OPENFORGE_LLM_API_KEY:-}
+      OPENFORGE_LLM_EMBEDDING_MODEL: ${OPENFORGE_LLM_EMBEDDING_MODEL:-embedding-3}
       # 对齐性能画像 §8 mono 形态（dev 实测 RSS 224MB；容器堆给裕量）
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -Xms128m -Xmx640m -Xss512k -XX:+UseSerialGC -XX:MaxMetaspaceSize=320m -Dfile.encoding=UTF-8"
     volumes:
@@ -196,6 +202,10 @@ services:
     environment:
       <<: *java-env
       MODULE_SERVICE_URI: http://knowledge:8086
+      # 知识向量用的大模型接入（2026-12-27 晚批）：只给 knowledge 模块与 mono（此前只透传给 AI 网关，知识向量恒为离线词袋）
+      OPENFORGE_LLM_BASE_URL: ${OPENFORGE_LLM_BASE_URL:-}
+      OPENFORGE_LLM_API_KEY: ${OPENFORGE_LLM_API_KEY:-}
+      OPENFORGE_LLM_EMBEDDING_MODEL: ${OPENFORGE_LLM_EMBEDDING_MODEL:-embedding-3}
     depends_on: [auth]
 
   project:
