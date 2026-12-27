@@ -183,8 +183,10 @@ public class ConnectorRuntime {
                 yield new ParsedSpec(null, spec, null, null, null, spec.passwordRef(), spec.parameterSchema());
             }
             case ConnectorSpecs.TYPE_SMTP_EMAIL -> {
+                // 链内步骤复用本运行时路径（ChainExecutor → executeCore），设计态单步校验自行收紧；
+                // 运行时无法区分单步 / 链步骤，一律放行 steps./params. 上下文占位符
                 com.openforge.connector.spec.SmtpEmailSpec spec =
-                        ConnectorSpecs.parseSmtpEmail(specMap, objectMapper, true);
+                        ConnectorSpecs.parseSmtpEmail(specMap, objectMapper, true, true);
                 yield new ParsedSpec(null, null, spec, null, null, spec.credentialRef(), spec.parameterSchema());
             }
             case ConnectorSpecs.TYPE_DINGTALK_BOT -> {

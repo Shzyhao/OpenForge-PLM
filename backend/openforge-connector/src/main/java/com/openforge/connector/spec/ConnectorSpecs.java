@@ -224,6 +224,15 @@ public final class ConnectorSpecs {
     /** 解析并校验 SMTP 邮件 spec（v1.22 连接器扩展包①）；任何非法输入抛 CONN_SPEC_INVALID。 */
     public static SmtpEmailSpec parseSmtpEmail(Object specNode, ObjectMapper mapper,
                                                boolean credentialRefExists) {
+        return parseSmtpEmail(specNode, mapper, credentialRefExists, false);
+    }
+
+    /**
+     * 解析并校验 SMTP 邮件 spec；chainContext=true 时豁免链执行上下文占位符（steps./params. 前缀，
+     * 运行时由 ChainExecutor 注入），单步连接器一律按 parameterSchema 声明闭包（与钉钉 / 飞书同口径）。
+     */
+    public static SmtpEmailSpec parseSmtpEmail(Object specNode, ObjectMapper mapper,
+                                               boolean credentialRefExists, boolean chainContext) {
         Map<String, Object> root = asMap(specNode, "spec");
         int schemaVersion = intOf(root.get("schemaVersion"), 0, "schemaVersion");
         if (schemaVersion != 1) {
@@ -267,8 +276,10 @@ public final class ConnectorSpecs {
         // 占位符校验：subject/bodyText/to 的 {{param}} 须在 parameterSchema 声明（复用 usedPlaceholders 面）
         Map<String, Object> parameterSchema = root.get("parameterSchema") == null ? Map.of()
                 : asMap(root.get("parameterSchema"), "parameterSchema");
+        // 仅链内步骤豁免 steps./params. 前缀（链执行上下文引用，运行时注入）；单步 SMTP 仍须声明
         Set<String> used = java.util.stream.Stream.of(subject, to, bodyText)
                 .flatMap(text -> usedPlaceholders(text, Map.of(), Map.of()).stream())
+                .filter(name -> !chainContext || (!name.startsWith("steps.") && !name.startsWith("params.")))
                 .collect(java.util.stream.Collectors.toSet());
         if (!used.isEmpty()) {
             Set<String> declared = declaredParams(parameterSchema);
