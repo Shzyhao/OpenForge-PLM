@@ -77,12 +77,13 @@ openforge:
     storage-dir: ${DOC_STORAGE_DIR:./data/doc-files}
   knowledge:
     vector-store: ${KNOWLEDGE_VECTOR_STORE:memory}
-    # 语义索引分片（2026-12-27，与 openforge-knowledge 模块同一组键）：每片字符上限 / 相邻片重叠字符数 / 单条目最多建多少片
+    # 语义索引分片（2026-12-27，与 openforge-knowledge 模块同一组键）：每片字符上限 / 相邻片重叠字符数 / 单条目最多建多少片（按批调模型）
     embedding:
       chunk-size: ${KNOWLEDGE_EMBED_CHUNK_SIZE:800}
       chunk-overlap: ${KNOWLEDGE_EMBED_CHUNK_OVERLAP:80}
       max-chunks: ${KNOWLEDGE_EMBED_MAX_CHUNKS:32}
       call-budget-seconds: ${KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS:60}   # 单条目调模型的总时间预算（秒）：过了，余下的片退回词袋并报降级
+      batch-size: ${KNOWLEDGE_EMBED_BATCH_SIZE:32}   # 一次向模型请求送几片（默认 32 = 单条目上限）
   llm:
     base-url: ${OPENFORGE_LLM_BASE_URL:}
     api-key: ${OPENFORGE_LLM_API_KEY:}
