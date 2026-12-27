@@ -79,6 +79,27 @@ describe('api client', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token-1')
     expect(init.body).toBe(JSON.stringify({ name: 'x' }))
   })
+
+  it('PUT 带 timeoutMs 时不走写类的缺省超时（30 秒），请求带调用方给的超时信号；与 POST 的可选超时同一个口径（知识库新建 / 编辑要调多次模型）', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ code: 0, message: 'ok', data: { id: 1 }, traceId: 't' }))
+    vi.stubGlobal('fetch', fetchMock)
+    // request 总会给请求补上一个信号：只看「有没有 signal」分不出「缺省的 30 秒」与「调用方给的」——盯缺省那个入口的参数
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      await put('/api/v1/knowledge/items/1', { title: 'x' })
+      expect(timeoutSpy, '不带 timeoutMs：写类缺省 30 秒').toHaveBeenNthCalledWith(1, 30_000)
+
+      await put('/api/v1/knowledge/items/1', { title: 'x' }, { timeoutMs: 120_000 })
+      expect(timeoutSpy, '带 timeoutMs：按调用方给的时长').toHaveBeenNthCalledWith(2, 120_000)
+      expect(timeoutSpy).toHaveBeenCalledTimes(2)
+      const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+      expect(init.method).toBe('PUT')
+      expect(init.body).toBe(JSON.stringify({ title: 'x' }))
+      expect(init.signal, '请求带上了调用方给的超时信号').toBeInstanceOf(AbortSignal)
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+  })
 })
 
 describe('api client download', () => {

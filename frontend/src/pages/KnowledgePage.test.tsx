@@ -448,6 +448,50 @@ describe('KnowledgePage', () => {
     expect(vi.mocked(success).mock.calls.some((c) => String(c[0]).includes('向量索引'))).toBe(false)
   })
 
+  it('正文超出分片上限（响应带 embeddingTruncated 与两个片数）：上传 / 编辑 / 新建都给警示、说清只覆盖了前多少片，不提示「已建立向量索引」', { timeout: 30_000 }, async () => {
+    const { success, warning } = quiet()
+    const truncated = { embeddingTruncated: true, embeddingIndexedChunks: 32, embeddingTotalChunks: 430 }
+    vi.mocked(fetchKnowledge).mockResolvedValue(pageOf([ENTRY]))
+    vi.mocked(uploadKnowledge).mockResolvedValue({ ...item(2, '长文档'), ...truncated })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /上传文本/ }))
+    const dialog = await screen.findByRole('dialog')
+    await chooseFile(dialog, new File(['很长的正文'], '长文档.md'))
+    fireEvent.click(uploadBtn(dialog))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(
+      '已上传：长文档。正文较长：语义索引只建了前 32 片（共 430 片），后面的内容语义检索可能命不中'))
+
+    vi.mocked(updateKnowledge).mockResolvedValue({ ...item(1, '法兰选型指南'), ...truncated })
+    fireEvent.click(within(await rowReady('法兰选型指南')).getByText('编辑'))
+    const edit = await screen.findByRole('dialog')
+    fireEvent.change(within(edit).getByLabelText('标题'), { target: { value: '改过的标题' } })
+    fireEvent.click(saveBtn(edit))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('已更新。正文较长：语义索引只建了前 32 片')))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    vi.mocked(createKnowledge).mockResolvedValue({ ...item(3, '新建的条目'), ...truncated })
+    fireEvent.click(screen.getByRole('button', { name: /新增知识/ }))
+    fireEvent.change(await screen.findByPlaceholderText('如：密封件选型规范'), { target: { value: '新建的条目' } })
+    fireEvent.change(screen.getByPlaceholderText(/知识正文/), { target: { value: '新建条目的正文' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('已入库。正文较长：语义索引只建了前 32 片')))
+    expect(vi.mocked(success).mock.calls.some((c) => String(c[0]).includes('向量索引'))).toBe(false)
+  })
+
+  it('降级与截断同时出现（长正文、模型又调不通）：警示里两句都说（此前只说降级、截断那半被吞——独立审查）', { timeout: 30_000 }, async () => {
+    const { warning } = quiet()
+    vi.mocked(fetchKnowledge).mockResolvedValue(pageOf([ENTRY]))
+    vi.mocked(createKnowledge).mockResolvedValue({
+      ...item(3, '又长又降级'), embeddingDegraded: true, embeddingTruncated: true, embeddingIndexedChunks: 32, embeddingTotalChunks: 430 })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /新增知识/ }))
+    fireEvent.change(await screen.findByPlaceholderText('如：密封件选型规范'), { target: { value: '又长又降级' } })
+    fireEvent.change(screen.getByPlaceholderText(/知识正文/), { target: { value: '很长很长的正文' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(
+      '已入库。向量索引是降级建的（模型调用失败），语义检索可能命不中这条；正文较长：语义索引只建了前 32 片（共 430 片），后面的内容语义检索可能命不中'))
+  })
+
   it('新建：标题超过 255 个字符在表单拦下、不发请求、不弹错误提示（与编辑同口径；接口按列宽拒绝，此前表单没有这道拦；校验的拒绝此前也没接住）', { timeout: 30_000 }, async () => {
     const error = vi.spyOn(message, 'error').mockImplementation((() => (() => {})) as never)
     vi.mocked(fetchKnowledge).mockResolvedValue(pageOf([]))

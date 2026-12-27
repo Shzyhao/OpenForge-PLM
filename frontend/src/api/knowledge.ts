@@ -13,8 +13,12 @@ export interface KnowledgeItem {
   qualityScore: number
   usageCount: number
   createdAt: string
-  /** 只在新建 / 编辑 / 上传的响应里、且向量是降级建的（在线模型调用失败或正文超过模型上限）时为 true：这条语义检索可能命不中 */
+  /** 只在新建 / 编辑 / 上传的响应里、且向量是降级建的（在线模型调用失败、退回词袋）时为 true：这条语义检索可能命不中 */
   embeddingDegraded?: boolean
+  /** 只在新建 / 编辑 / 上传的响应里、且正文超出分片上限（后面的部分没进语义索引）时为 true：同时带建了索引的片数与本来该有的片数 */
+  embeddingTruncated?: boolean
+  embeddingIndexedChunks?: number
+  embeddingTotalChunks?: number
 }
 
 export interface SearchHit {
@@ -32,8 +36,13 @@ export function fetchKnowledge(params: { page?: number; pageSize?: number; keywo
   return get<PageData<KnowledgeItem>>(`/api/v1/knowledge/items?${q.toString()}`)
 }
 
+/** 建索引的超时：长正文按片调模型（最多 32 片；接口侧另有调模型的总时间预算），与上传同一个口径。
+ *  写类请求缺省 30 秒——在线模型下二十来片就超了：页面报失败、服务端照样落库，重试会建出重复条目、编辑则是「报了失败
+ *  实际已成功」（2026-12-27 独立审查）。网关的响应超时是 130 秒，120 秒在它以内 */
+export const INDEX_TIMEOUT_MS = 120_000
+
 export function createKnowledge(body: { title: string; content: string; tags?: string }): Promise<KnowledgeItem> {
-  return post<KnowledgeItem>('/api/v1/knowledge/items', body)
+  return post<KnowledgeItem>('/api/v1/knowledge/items', body, { timeoutMs: INDEX_TIMEOUT_MS })
 }
 
 /** 编辑条目（标题 / 正文 / 标签，整体覆盖：没传的标签清空）。正文变了接口侧重算向量索引 */
@@ -41,7 +50,7 @@ export function updateKnowledge(
   id: number,
   body: { title: string; content: string; tags?: string | null },
 ): Promise<KnowledgeItem> {
-  return put<KnowledgeItem>(`/api/v1/knowledge/items/${id}`, body)
+  return put<KnowledgeItem>(`/api/v1/knowledge/items/${id}`, body, { timeoutMs: INDEX_TIMEOUT_MS })
 }
 
 /** 删除条目：软删进回收站（可在回收站恢复；彻底删除在回收站里做） */
