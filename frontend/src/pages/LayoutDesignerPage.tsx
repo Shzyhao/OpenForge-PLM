@@ -102,7 +102,7 @@ export default function LayoutDesignerPage() {
   }
 
   const save = async () => {
-    if (!meta || loading) return
+    if (!meta || loading || saving || resetting) return
     // 保存期间切了对象 / 页签（任何一次加载都会推进序号）：响应回来时当前视图已经是另一份布局，不再改它的定制标记
     const seq = seqRef.current
     setSaving(true)
@@ -149,8 +149,9 @@ export default function LayoutDesignerPage() {
     }
   }
 
-  // 恢复默认在途：表格控件一并锁住（在途时改的行会被回填的默认布局盖掉）
-  const editable = canManage && !resetting
+  // 保存 / 恢复默认在途：表格罩住、控件一并锁住。
+  // 保存期间此前还能改（2026-12-26 独立审查顺带发现）：在途时改的行会被响应回来的「已保存」回写标成已保存，实际没存进去
+  const editable = canManage && !saving && !resetting
 
   const columns: ColumnsType<DesignRow> = [
     {
@@ -206,8 +207,8 @@ export default function LayoutDesignerPage() {
             onConfirm={() => void reset()} disabled={!canReset}>
             <Button danger loading={resetting ? { delay: 300 } : false} disabled={!canReset}>恢复默认</Button>
           </Popconfirm>
-          {/* 恢复默认在途时保存键不可点、表格控件锁住（下方 editable）：DELETE 与 PUT 穿插的话，无论谁先落库，
-              页面都会停在「默认的行 + 已定制」、与库不一致 */}
+          {/* 恢复默认 / 保存在途时保存键不可点、表格罩住并锁住控件（下方 editable）：DELETE 与 PUT 穿插的话，无论谁先落库，
+              页面都会停在「默认的行 + 已定制」、与库不一致；保存途中改的行则会被标成已保存而实际没存 */}
           <Button type="primary" icon={<SaveOutlined />} loading={saving}
             disabled={!canManage || !dirty || loading || saving || resetting} onClick={save}>保存布局</Button>
         </Space>
@@ -225,7 +226,8 @@ export default function LayoutDesignerPage() {
         { key: 'LIST', label: '列表布局（列序/可见/列宽）' },
         { key: 'FORM', label: '表单布局（字段序/可见/标签/跨列）' },
       ]} />
-      <Table rowKey="fieldKey" size="small" loading={loading} dataSource={rows} columns={columns} pagination={false} />
+      {/* 加载 / 保存 / 恢复默认在途都罩住：罩层（Spin 的模糊遮罩）本身拦指针事件，控件另有 disabled 兜底 */}
+      <Table rowKey="fieldKey" size="small" loading={loading || saving || resetting} dataSource={rows} columns={columns} pagination={false} />
       <Modal title="布局有未保存的修改" open={pendingSwitch !== null} okText="放弃并切换" cancelText="留在本页"
         onOk={() => {
           const apply = pendingSwitch
