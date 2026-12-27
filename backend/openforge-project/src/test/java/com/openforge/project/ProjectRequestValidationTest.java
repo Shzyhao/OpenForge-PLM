@@ -130,4 +130,105 @@ class ProjectRequestValidationTest {
 
         verify(numberClient, never()).next(ArgumentMatchers.anyString());
     }
+
+    private org.springframework.test.web.servlet.ResultActions updateTask(long userId, long taskId, String body) throws Exception {
+        return mockMvc.perform(put("/api/v1/projects/tasks/" + taskId).header("X-User-Id", userId)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions deleteTask(long userId, long taskId) throws Exception {
+        return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/api/v1/projects/tasks/" + taskId).header("X-User-Id", userId));
+    }
+
+    @Test
+    @DisplayName("任务编辑 / 删除：标题按列宽在入口拦住（256 字符与空标题拒绝，255 放行；加任务同口径）；要 project:manage；不存在的任务与已结项项目的任务被拒；删除后任务列表里没有它")
+    void taskEditDeleteValidatedAtEntry() throws Exception {
+        when(numberClient.next("project")).thenAnswer(i -> "PRJ" + System.nanoTime());
+        mockPerms(1L, "project:manage", "project:view");
+        long projectId = createProject("任务编辑校验用例");
+        // 加任务的标题同样按列宽在入口拦（此前只有 @NotBlank：256 字符到落库才报错——2026-12-27 独立审查顺带指出）
+        mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"" + "长".repeat(256) + "\"}"))
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.message").value(startsWith("title:")));
+        mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"" + "长".repeat(255) + "\"}"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.title").value("长".repeat(255)));
+        long taskId = JSON.readTree(mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks").header("X-User-Id", 1)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"校验用任务\"}"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn().getResponse().getContentAsString()).path("data").path("id").asLong();
+        String template = "{\"title\":\"%s\",\"assigneeId\":8,\"dueDate\":\"2026-12-31\"}";
+
+        updateTask(1, taskId, template.formatted("长".repeat(256)))
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.message").value(startsWith("title:")));
+        updateTask(1, taskId, template.formatted("   "))
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.message").value(startsWith("title:")));
+        updateTask(1, taskId, template.formatted("长".repeat(255)))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(taskId))
+                .andExpect(jsonPath("$.data.projectId").value(projectId))
+                .andExpect(jsonPath("$.data.title").value("长".repeat(255)))
+                .andExpect(jsonPath("$.data.assigneeId").value(8))
+                .andExpect(jsonPath("$.data.dueDate").value("2026-12-31"))
+                .andExpect(jsonPath("$.data.status").value("TODO"));
+
+        // 权限门禁：只有 project:view 的用户改不了、也删不了
+        mockPerms(2L, "project:view");
+        updateTask(2, taskId, "{\"title\":\"越权改任务\"}")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(2004));
+        deleteTask(2, taskId)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(2004));
+        mockPerms(1L, "project:manage", "project:view");
+
+        updateTask(1, 999999999L, "{\"title\":\"不存在\"}")
+                .andExpect(jsonPath("$.code").value(4001))
+                .andExpect(jsonPath("$.message").value("任务不存在"));
+        deleteTask(1, 999999999L)
+                .andExpect(jsonPath("$.code").value(4001))
+                .andExpect(jsonPath("$.message").value("任务不存在"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v1/projects/" + projectId + "/close").header("X-User-Id", 1))
+                .andExpect(jsonPath("$.code").value(0));
+        updateTask(1, taskId, "{\"title\":\"结项后改\"}")
+                .andExpect(jsonPath("$.code").value(3007))
+                .andExpect(jsonPath("$.message").value("已结项项目不能编辑任务"));
+        deleteTask(1, taskId)
+                .andExpect(jsonPath("$.code").value(3007))
+                .andExpect(jsonPath("$.message").value("已结项项目不能删除任务"));
+    }
+
+    @Test
+    @DisplayName("删除任务：成功后任务列表里没有它，统计跟着变；项目的任务数、其它任务不受影响")
+    void deleteTaskRemovesRow() throws Exception {
+        when(numberClient.next("project")).thenAnswer(i -> "PRJ" + System.nanoTime());
+        mockPerms(1L, "project:manage", "project:view");
+        long projectId = createProject("任务删除校验用例");
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        for (String title : new String[]{"删除用任务甲", "删除用任务乙"}) {
+            ids.add(JSON.readTree(mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks").header("X-User-Id", 1)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(JSON.writeValueAsString(java.util.Map.of("title", title))))
+                    .andExpect(jsonPath("$.code").value(0))
+                    .andReturn().getResponse().getContentAsString()).path("data").path("id").asLong());
+        }
+
+        deleteTask(1, ids.get(0))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/projects/" + projectId + "/tasks").header("X-User-Id", 1))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(ids.get(1)));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/projects/" + projectId + "/task-stats").header("X-User-Id", 1))
+                .andExpect(jsonPath("$.data.TODO").value(1));
+    }
 }

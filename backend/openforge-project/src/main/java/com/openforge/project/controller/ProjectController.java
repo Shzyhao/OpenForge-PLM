@@ -116,6 +116,23 @@ public class ProjectController {
         return ApiResponse.ok(projectService.moveTask(taskId, body.get("status")));
     }
 
+    /** 编辑任务（标题 / 执行人 / 截止日期）：整体覆盖，没传的可选字段清空；状态不动；已结项项目的任务拒绝。 */
+    @PutMapping("/tasks/{taskId}")
+    @RequirePermission("project:manage")
+    public ApiResponse<ProjectTask> updateTask(@PathVariable Long taskId,
+                                               @jakarta.validation.Valid @RequestBody UpdateTaskRequest request) {
+        return ApiResponse.ok(projectService.updateTask(taskId, request.getTitle(),
+                request.getAssigneeId(), request.getDueDate()));
+    }
+
+    /** 删除任务：直接删除，不进回收站（回收站只在项目维度，任务随项目软删 / 恢复）；已结项项目的任务拒绝。 */
+    @org.springframework.web.bind.annotation.DeleteMapping("/tasks/{taskId}")
+    @RequirePermission("project:manage")
+    public ApiResponse<Void> deleteTask(@PathVariable Long taskId) {
+        projectService.deleteTask(taskId);
+        return ApiResponse.ok();
+    }
+
     @GetMapping("/{id}/task-stats")
     @RequirePermission("project:view")
     public ApiResponse<Map<String, Long>> taskStats(@PathVariable Long id) {
@@ -159,6 +176,16 @@ public class ProjectController {
     @Data
     public static class CreateTaskRequest {
         @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)   // 按列宽校验（project_task.title VARCHAR(255)），与编辑任务同口径
+        private String title;
+        private Long assigneeId;
+        private LocalDate dueDate;
+    }
+
+    @Data
+    public static class UpdateTaskRequest {
+        @NotBlank
+        @jakarta.validation.constraints.Size(max = 255)   // 按列宽校验（project_task.title VARCHAR(255)）
         private String title;
         private Long assigneeId;
         private LocalDate dueDate;

@@ -119,4 +119,41 @@ class ProjectIntegrationTest {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("已结项项目不能添加任务");
     }
+
+    @Test
+    @DisplayName("任务编辑 / 删除：标题 / 执行人 / 截止日期整体覆盖、状态不动（进行中的任务也能改）；删除直接删行；已结项项目的任务两者都拒；不存在的任务报不存在")
+    void taskEditAndDelete() {
+        Project project = projectService.create("任务编辑删除", null, 7L, null, null, 1L);
+        ProjectTask todo = projectService.addTask(project.getId(), "材料选型", 7L, null);
+        ProjectTask doing = projectService.addTask(project.getId(), "样件试制", null, null);
+        projectService.moveTask(doing.getId(), "DOING");
+
+        ProjectTask updated = projectService.updateTask(todo.getId(), "材料选型（更新）", 8L, java.time.LocalDate.of(2026, 12, 31));
+        assertThat(updated.getTitle()).isEqualTo("材料选型（更新）");
+        assertThat(updated.getAssigneeId()).isEqualTo(8L);
+        assertThat(updated.getDueDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 31));
+        assertThat(updated.getStatus()).isEqualTo("TODO");
+
+        // 整体覆盖：没传的可选字段清空；进行中的任务照样能改，状态不变
+        ProjectTask cleared = projectService.updateTask(doing.getId(), "样件试制", null, null);
+        assertThat(cleared.getAssigneeId()).isNull();
+        assertThat(cleared.getDueDate()).isNull();
+        assertThat(cleared.getStatus()).isEqualTo("DOING");
+
+        assertThat(projectService.deleteTask(todo.getId())).isEqualTo(1);
+        assertThat(projectService.tasks(project.getId())).extracting(ProjectTask::getTitle).containsExactly("样件试制");
+        assertThatThrownBy(() -> projectService.deleteTask(todo.getId()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("任务不存在");
+
+        // 已结项项目：任务不能改、不能删（与加任务同一口径）
+        projectService.close(project.getId());
+        assertThatThrownBy(() -> projectService.updateTask(doing.getId(), "结项后改", null, null))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已结项项目不能编辑任务");
+        assertThatThrownBy(() -> projectService.deleteTask(doing.getId()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已结项项目不能删除任务");
+        assertThat(projectService.tasks(project.getId())).extracting(ProjectTask::getTitle).containsExactly("样件试制");
+    }
 }
