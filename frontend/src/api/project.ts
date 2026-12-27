@@ -19,6 +19,7 @@ export interface ProjectTask {
   title: string
   status: string
   assigneeId: number | null
+  /** 截止日期（YYYY-MM-DD） */
   dueDate: string | null
 }
 
@@ -26,7 +27,14 @@ export function fetchProjects(page = 1): Promise<PageData<Project>> {
   return get<PageData<Project>>(`/api/v1/projects?page=${page}&pageSize=10`)
 }
 
-export function createProject(body: { name: string; description?: string }): Promise<Project> {
+/** 新建项目：名称必填；负责人、计划起止可选（没填的发 null，接口同样收这三个字段） */
+export function createProject(body: {
+  name: string
+  description?: string | null
+  ownerId?: number | null
+  plannedStart?: string | null
+  plannedEnd?: string | null
+}): Promise<Project> {
   return post<Project>('/api/v1/projects', body)
 }
 
@@ -63,4 +71,18 @@ export function addProjectTask(projectId: number, title: string): Promise<Projec
 
 export function moveTask(taskId: number, status: string): Promise<ProjectTask> {
   return post<ProjectTask>(`/api/v1/projects/tasks/${taskId}/move`, { status })
+}
+
+/** 编辑任务（整体覆盖：标题 / 执行人 / 截止日期，表单每次发全量字段，没传的可选项清空）；状态不动。已结项项目的任务接口拒绝 */
+export function updateProjectTask(taskId: number, body: {
+  title: string
+  assigneeId?: number | null
+  dueDate?: string | null
+}): Promise<ProjectTask> {
+  return put<ProjectTask>(`/api/v1/projects/tasks/${taskId}`, body)
+}
+
+/** 删除任务：直接删除、不进回收站（回收站只在项目维度）。已结项项目的任务接口拒绝 */
+export function deleteProjectTask(taskId: number): Promise<void> {
+  return del<void>(`/api/v1/projects/tasks/${taskId}`)
 }

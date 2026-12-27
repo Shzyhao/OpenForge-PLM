@@ -3,8 +3,8 @@ import { message } from 'antd'
 import { PermContext, type PermContextValue } from '../perm/PermContext'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  addProjectTask, closeProject, createProject, deleteProject, fetchProjectTasks, fetchProjects, moveTask,
-  updateProject, type Project, type ProjectTask,
+  addProjectTask, closeProject, createProject, deleteProject, deleteProjectTask, fetchProjectTasks, fetchProjects, moveTask,
+  updateProject, updateProjectTask, type Project, type ProjectTask,
 } from '../api/project'
 import { fetchUserOptions } from '../api/user'
 import { ApiError } from '../api/client'
@@ -16,6 +16,7 @@ import ProjectPage from './ProjectPage'
 // 连点「开始」「结项」重复提交、刷新按钮不刷任务；另钉自查补的四条（添加 / 流转在途时点刷新、切项目）
 // 与独立审查补的两条（在途时切到别的项目照样能提交且不清它刚输入的标题、结项后等列表回来才解在途标记）
 // 2026-12-26 批（用户拍板项）：编辑 / 删除入口
+// 2026-12-27 批：任务的编辑 / 删除入口；新建表单补负责人与计划起止（日期先后的行内校验与编辑同一套）
 vi.mock('../api/project', () => ({
   fetchProjects: vi.fn(),
   fetchProjectTasks: vi.fn(),
@@ -25,6 +26,8 @@ vi.mock('../api/project', () => ({
   addProjectTask: vi.fn(),
   closeProject: vi.fn(),
   moveTask: vi.fn(),
+  updateProjectTask: vi.fn(),
+  deleteProjectTask: vi.fn(),
 }))
 vi.mock('../api/user', () => ({ fetchUserOptions: vi.fn(async () => []) }))
 
@@ -56,6 +59,8 @@ beforeEach(() => {
   vi.mocked(moveTask).mockReset()
   vi.mocked(updateProject).mockReset()
   vi.mocked(deleteProject).mockReset().mockResolvedValue(undefined)
+  vi.mocked(updateProjectTask).mockReset()
+  vi.mocked(deleteProjectTask).mockReset().mockResolvedValue(undefined)
   vi.mocked(fetchUserOptions).mockReset().mockResolvedValue([])
 })
 
@@ -564,5 +569,233 @@ describe('ProjectPage', () => {
     }
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText('删除该项目？')).not.toBeInTheDocument()
+  })
+
+  // ===== 2026-12-27 批：任务的编辑 / 删除入口；新建表单的负责人与计划起止 =====
+
+  /** 任务面板里标题所在的那一行（项目列表项在左栏，不会撞） */
+  const taskRowOf = (title: string) => screen.getByText(title).closest('.ant-list-item') as HTMLElement
+
+  it('新建：表单带负责人与计划起止；计划结束早于开始在表单里就拦下、不发请求；开始改到结束之后，结束的既有值跟着重校验', { timeout: 30_000 }, async () => {
+    const error = vi.spyOn(message, 'error').mockImplementation((() => (() => {})) as never)
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([]))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /新建项目/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('负责人'), '新建表单带负责人').toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('项目名称'), { target: { value: '新项目' } })
+
+    pickDate(within(dialog).getByLabelText('计划开始'), '2026-12-31')
+    pickDate(within(dialog).getByLabelText('计划结束'), '2026-12-01')   // 结束早于开始
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+    expect(await within(dialog).findByText('计划结束日期不能早于开始日期')).toBeInTheDocument()
+    expect(createProject, '起止倒挂不发请求').not.toHaveBeenCalled()
+
+    // 结束改到开始之后：错误消掉
+    pickDate(within(dialog).getByLabelText('计划结束'), '2027-01-01')
+    await waitFor(() => expect(within(dialog).queryByText('计划结束日期不能早于开始日期')).toBeNull())
+    // 此前没有行内校验时只能等接口拒：开始改到结束之后，结束一个字没动也要当场标红
+    pickDate(within(dialog).getByLabelText('计划开始'), '2027-02-01')
+    expect(await within(dialog).findByText('计划结束日期不能早于开始日期')).toBeInTheDocument()
+    expect(createProject).not.toHaveBeenCalled()
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+    expect(error, '校验不过不弹错误提示').not.toHaveBeenCalled()
+  })
+
+  it('新建：日期摆正后提交，请求体是全量字段（没填的负责人发 null、日期转 YYYY-MM-DD）；成功后列表项带出计划区间', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects)
+      .mockResolvedValueOnce(pageOf([]))
+      .mockResolvedValue(pageOf([{ ...PROJECT, id: 2, projectNumber: 'PRJ-002', name: '新项目', ownerId: 1, plannedStart: '2026-12-01', plannedEnd: '2026-12-31' }]))
+    vi.mocked(fetchUserOptions).mockResolvedValue([{ id: 1, username: 'admin', displayName: '系统管理员' }])
+    vi.mocked(createProject).mockResolvedValue({ ...PROJECT, id: 2, projectNumber: 'PRJ-002', name: '新项目', ownerId: 1, plannedStart: '2026-12-01', plannedEnd: '2026-12-31' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /新建项目/ }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('项目名称'), { target: { value: '  新项目  ' } })
+    // 负责人清单是打开弹窗那一刻去拉的：开下拉后等选项出来再点
+    fireEvent.mouseDown(dialog.querySelector('.ant-select-selector')!)
+    fireEvent.click(await screen.findByText('系统管理员（admin）'))
+    pickDate(within(dialog).getByLabelText('计划开始'), '2026-12-01')
+    pickDate(within(dialog).getByLabelText('计划结束'), '2026-12-31')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+    await waitFor(() => expect(createProject).toHaveBeenCalledWith({
+      name: '新项目', description: null, ownerId: 1, plannedStart: '2026-12-01', plannedEnd: '2026-12-31',
+    }))
+    expect(await screen.findByText('计划：2026-12-01 ~ 2026-12-31')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('任务编辑：每一行都有入口；弹窗带出原值，保存发全量字段（日期转 YYYY-MM-DD）；进行中的任务也能改、状态不变；成功后任务列表刷新', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchUserOptions).mockResolvedValue([
+      { id: 1, username: 'admin', displayName: '系统管理员' }, { id: 7, username: 'zhangsan', displayName: '张三' },
+    ])
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([PROJECT]))
+    vi.mocked(fetchProjectTasks).mockResolvedValue([{ ...task(9, '迁移数据库', 'DOING'), assigneeId: 7, dueDate: '2026-12-31' }])
+    vi.mocked(updateProjectTask).mockResolvedValue({ ...task(9, '迁移数据库（二期）', 'DOING'), assigneeId: null, dueDate: '2027-01-15' })
+    renderPage()
+    fireEvent.click(await screen.findByText('打开'))
+    await screen.findByText('迁移数据库')
+    vi.mocked(fetchProjectTasks).mockResolvedValue([{ ...task(9, '迁移数据库（二期）', 'DOING'), dueDate: '2027-01-15' }])
+    fireEvent.click(within(taskRowOf('迁移数据库')).getByText('编辑'))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('编辑任务 #9')).toBeInTheDocument()
+    expect((within(dialog).getByLabelText('任务标题') as HTMLInputElement).value).toBe('迁移数据库')
+    expect((within(dialog).getByLabelText('截止日期') as HTMLInputElement).value).toBe('2026-12-31')
+    await waitFor(() => expect(dialog.querySelector('.ant-select-selection-item')?.textContent).toBe('张三（zhangsan）'))
+
+    fireEvent.change(within(dialog).getByLabelText('任务标题'), { target: { value: '迁移数据库（二期）' } })
+    pickDate(within(dialog).getByLabelText('截止日期'), '2027-01-15')
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }))
+    await waitFor(() => expect(updateProjectTask).toHaveBeenCalledWith(9, { title: '迁移数据库（二期）', assigneeId: 7, dueDate: '2027-01-15' }))
+    expect(await screen.findByText('迁移数据库（二期）'), '保存后任务列表刷新').toBeInTheDocument()
+    expect(within(taskRowOf('迁移数据库（二期）')).getByText('DOING'), '状态不变').toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('任务编辑：标题留白不发请求；接口拒绝时提示原因、弹窗不关；在途时连点「保存」只提交一次', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([PROJECT]))
+    vi.mocked(fetchProjectTasks).mockResolvedValue([task(9, '迁移数据库')])
+    const error = vi.spyOn(message, 'error').mockImplementation((() => (() => {})) as never)
+    renderPage()
+    fireEvent.click(await screen.findByText('打开'))
+    await screen.findByText('迁移数据库')
+    fireEvent.click(within(taskRowOf('迁移数据库')).getByText('编辑'))
+    const dialog = await screen.findByRole('dialog')
+    const titleInput = within(dialog).getByLabelText('任务标题')
+    fireEvent.change(titleInput, { target: { value: '   ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }))
+    expect(await within(dialog).findByText('请输入标题')).toBeInTheDocument()
+    expect(updateProjectTask).not.toHaveBeenCalled()
+
+    // 接口拒绝（如并发下项目刚被结项）：提示原样、弹窗不关，改了还能再提交
+    fireEvent.change(titleInput, { target: { value: '迁移数据库' } })
+    vi.mocked(updateProjectTask).mockRejectedValueOnce(new ApiError(3007, '已结项项目不能编辑任务'))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }))
+    await waitFor(() => expect(error).toHaveBeenCalledWith('已结项项目不能编辑任务'))
+    expect(screen.getByRole('dialog'), '弹窗不关').toBeInTheDocument()
+
+    // 在途：连点只提交一次，确定键禁点、不靠转圈（延迟出）
+    const pending = deferred<ProjectTask>()
+    vi.mocked(updateProjectTask).mockImplementation(() => pending.promise)
+    const save = within(dialog).getByRole('button', { name: /^保\s*存$/ })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    await waitFor(() => expect(updateProjectTask, '在途时再点不应再发一次').toHaveBeenCalledTimes(2))
+    const inFlight = within(dialog).getByRole('button', { name: /^保\s*存$/ })
+    expect(inFlight).toBeDisabled()
+    expect(inFlight.className).not.toMatch(/ant-btn-loading/)
+    await act(async () => { pending.resolve(task(9, '迁移数据库')) })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // 没填的可选项发 null（整体覆盖）
+    expect(updateProjectTask).toHaveBeenLastCalledWith(9, { title: '迁移数据库', assigneeId: null, dueDate: null })
+    expect(updateProjectTask).toHaveBeenCalledTimes(2)
+  })
+
+  it('任务编辑弹窗关掉再打开另一条：带出的是后打开那条的值（项目编辑踩过的坑：表单仓库跨弹窗留存）', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([PROJECT]))
+    vi.mocked(fetchProjectTasks).mockResolvedValue([
+      { ...task(9, '甲任务'), assigneeId: 11, dueDate: '2026-11-01' }, { ...task(10, '乙任务'), assigneeId: 22, dueDate: '2026-11-20' },
+    ])
+    renderPage()
+    fireEvent.click(await screen.findByText('打开'))
+    await screen.findByText('甲任务')
+    fireEvent.click(within(taskRowOf('甲任务')).getByText('编辑'))
+    let dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('编辑任务 #9')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^取\s*消$/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(within(taskRowOf('乙任务')).getByText('编辑'))
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('编辑任务 #10')).toBeInTheDocument()
+    expect((within(dialog).getByLabelText('任务标题') as HTMLInputElement).value).toBe('乙任务')
+    expect((within(dialog).getByLabelText('截止日期') as HTMLInputElement).value).toBe('2026-11-20')
+    expect(dialog.querySelector('.ant-select-selection-item')?.textContent).toContain('#22')
+    expect(dialog.querySelector('.ant-select-selection-item')?.textContent, '甲的占位项不能带到乙的弹窗里').not.toContain('#11')
+  })
+
+  it('任务删除：取消不调接口；确认后调接口、任务行消失、其余任务还在；失败时提示原因、行还在', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([PROJECT]))
+    vi.mocked(fetchProjectTasks).mockResolvedValue([task(9, '迁移数据库'), task(10, '样件试制')])
+    const success = vi.spyOn(message, 'success').mockImplementation((() => (() => {})) as never)
+    const error = vi.spyOn(message, 'error').mockImplementation((() => (() => {})) as never)
+    renderPage()
+    fireEvent.click(await screen.findByText('打开'))
+    await screen.findByText('迁移数据库')
+
+    // 取消
+    fireEvent.click(within(taskRowOf('迁移数据库')).getByText('删除'))
+    expect(await screen.findByText('删除该任务？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消$/ }))
+    expect(deleteProjectTask).not.toHaveBeenCalled()
+    expect(screen.getByText('迁移数据库')).toBeInTheDocument()
+
+    // 失败：提示原因，行还在
+    vi.mocked(deleteProjectTask).mockRejectedValueOnce(new ApiError(3007, '已结项项目不能删除任务'))
+    fireEvent.click(within(taskRowOf('迁移数据库')).getByText('删除'))
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }))
+    await waitFor(() => expect(error).toHaveBeenCalledWith('已结项项目不能删除任务'))
+    expect(screen.getByText('迁移数据库')).toBeInTheDocument()
+
+    // 确认：调接口 → 任务列表重拉 → 行消失
+    vi.mocked(fetchProjectTasks).mockResolvedValue([task(10, '样件试制')])
+    fireEvent.click(within(taskRowOf('迁移数据库')).getByText('删除'))
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }))
+    await waitFor(() => expect(deleteProjectTask).toHaveBeenCalledTimes(2))
+    expect(deleteProjectTask).toHaveBeenLastCalledWith(9)
+    await waitFor(() => expect(success).toHaveBeenCalledWith('任务已删除'))
+    await waitFor(() => expect(screen.queryByText('迁移数据库')).not.toBeInTheDocument())
+    expect(screen.getByText('样件试制')).toBeInTheDocument()
+  })
+
+  it('任务删除 / 编辑在途时切到别的项目：成功后不重拉原项目的任务', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([of(1, '平台迁移'), of(2, '新产线')]))
+    vi.mocked(fetchProjectTasks).mockImplementation((id) => Promise.resolve(id === 1 ? [task(9, '甲的任务')] : [task(8, '乙的任务')]))
+    renderPage()
+    await screen.findByText('平台迁移')
+    fireEvent.click(screen.getAllByText('打开')[0])
+    await screen.findByText('甲的任务')
+    const pendingDelete = deferred<void>()
+    vi.mocked(deleteProjectTask).mockImplementation(() => pendingDelete.promise)
+    fireEvent.click(within(taskRowOf('甲的任务')).getByText('删除'))
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }))
+    await waitFor(() => expect(deleteProjectTask).toHaveBeenCalledWith(9))
+    fireEvent.click(screen.getAllByText('打开')[1])   // 删除还在途：切到乙
+    await screen.findByText('任务 — 新产线')
+    await waitFor(() => expect(fetchProjectTasks).toHaveBeenCalledTimes(2))
+    await act(async () => { pendingDelete.resolve() })
+    expect(fetchProjectTasks, '甲的删除回来了，不该再拉甲的任务').toHaveBeenCalledTimes(2)
+    expect(screen.getByText('乙的任务')).toBeInTheDocument()
+
+    // 回到甲：编辑在途时切到乙，同理
+    vi.mocked(deleteProjectTask).mockResolvedValue(undefined)
+    fireEvent.click(screen.getAllByText('打开')[0])
+    await screen.findByText('甲的任务')
+    fireEvent.click(within(taskRowOf('甲的任务')).getByText('编辑'))
+    const dialog = await screen.findByRole('dialog')
+    const pendingSave = deferred<ProjectTask>()
+    vi.mocked(updateProjectTask).mockImplementation(() => pendingSave.promise)
+    fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }))
+    await waitFor(() => expect(updateProjectTask).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getAllByText('打开')[1])
+    await screen.findByText('任务 — 新产线')
+    const calls = vi.mocked(fetchProjectTasks).mock.calls.length
+    await act(async () => { pendingSave.resolve(task(9, '甲的任务')) })
+    expect(fetchProjectTasks, '甲的保存回来了，不该再拉甲的任务').toHaveBeenCalledTimes(calls)
+  })
+
+  it('没有管理权限：任务行里的编辑 / 删除置灰、点了没反应', { timeout: 30_000 }, async () => {
+    vi.mocked(fetchProjects).mockResolvedValue(pageOf([PROJECT]))
+    vi.mocked(fetchProjectTasks).mockResolvedValue([task(9, '迁移数据库')])
+    render(<PermContext.Provider value={{ ...permOf(), hasPerm: () => false }}><ProjectPage /></PermContext.Provider>)
+    fireEvent.click(await screen.findByText('打开'))
+    await screen.findByText('迁移数据库')
+    for (const label of ['编辑', '删除']) {
+      const entry = within(taskRowOf('迁移数据库')).getByText(label)
+      expect(entry, `${label} 置灰`).toHaveStyle({ pointerEvents: 'none' })
+      fireEvent.click(entry)
+    }
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('删除该任务？')).not.toBeInTheDocument()
   })
 })
