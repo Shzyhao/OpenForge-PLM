@@ -14,6 +14,10 @@ global:
   internalToken: change-me-internal-token
   adminInitialPassword: ""   # 管理员初始密码（全新安装引导用）；空=公开默认值，生产必须显式设置
   knowledgeVectorStore: "pgvector"   # 知识库向量存储：pgvector（持久化，默认）/ memory（重启丢向量，仅无扩展环境）
+  knowledgeEmbedChunkSize: 800       # 知识库语义索引分片（与 compose 同默认值）：每片字符上限 / 相邻片重叠字符数 / 单条目最多建多少片
+  knowledgeEmbedChunkOverlap: 80     # （超出分片上限的正文不进语义索引；只对知识模块有意义，各服务共用同一组环境变量）
+  knowledgeEmbedMaxChunks: 32
+  knowledgeEmbedCallBudgetSeconds: 60   # 单条目调模型的总时间预算（秒）：过了预算，余下的片退回词袋并报降级
   nacos:
     enabled: false
     addr: nacos:8848

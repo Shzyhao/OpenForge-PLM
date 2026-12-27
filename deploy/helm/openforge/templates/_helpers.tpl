@@ -27,6 +27,14 @@ app.kubernetes.io/version: {{ $.Chart.AppVersion | quote }}
   value: {{ $.Values.global.adminInitialPassword | quote }}
 - name: KNOWLEDGE_VECTOR_STORE
   value: {{ $.Values.global.knowledgeVectorStore | default "pgvector" | quote }}
+- name: KNOWLEDGE_EMBED_CHUNK_SIZE
+  value: {{ $.Values.global.knowledgeEmbedChunkSize | default 800 | quote }}
+- name: KNOWLEDGE_EMBED_CHUNK_OVERLAP
+  value: {{ $.Values.global.knowledgeEmbedChunkOverlap | default 80 | quote }}
+- name: KNOWLEDGE_EMBED_MAX_CHUNKS
+  value: {{ $.Values.global.knowledgeEmbedMaxChunks | default 32 | quote }}
+- name: KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS
+  value: {{ $.Values.global.knowledgeEmbedCallBudgetSeconds | default 60 | quote }}
 - name: NACOS_ENABLED
   value: {{ $.Values.global.nacos.enabled | quote }}
 - name: NACOS_ADDR
