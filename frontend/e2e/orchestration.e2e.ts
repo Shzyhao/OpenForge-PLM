@@ -18,7 +18,10 @@ import {
  *   连线抽屉改表达式后同样生效；已发布链的画布改动存不下，试运行被提示先停用；
  * - 骨架13 失败策略：步骤失败即停；勾选「失败时继续」后余下步骤照跑（整体仍 FAILED）；
  *   改了又还原不算未保存修改；画布有未保存修改时整链试运行须先保存（试运行执行的是服务端已保存的链），
- *   确认框保存在途时不给关。
+ *   确认框保存在途时不给关；
+ * - 骨架14 步骤命名与邮件通知（2026-12-27 流程 / 编排批）：步骤改名落可选 name、保存重开回显
+ *   （未改名步骤不写 name，旧链零迁移）；链内 SMTP_EMAIL 步骤经面板配置保存并整链试运行，
+ *   上游 HTTP 响应经 {{steps.x.body.*}} 渲染进邮件主题 / 正文，真发到测试进程内的 SMTP 收件桩。
  *
  * 出站目标是测试进程内起的回显服务（127.0.0.1 随机端口，零外部依赖；dev/CI 出站白名单含 127.0.0.1），
  * 响应体回带请求路径与解析后的请求体——下游步骤引用的就是这些字段，出站体按 JSON 语义比对。
@@ -48,7 +51,10 @@ async function startEcho(): Promise<Echo> {
       let json: unknown = null
       try { json = body ? JSON.parse(body) : null } catch { json = null }
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ echoed: true, path: req.url, json }))
+      res.end(JSON.stringify({
+        echoed: true, path: req.url, json,
+        ...(req.url?.startsWith('/token') ? { token: 'T-MAIL-9' } : {}),
+      }))
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -56,6 +62,70 @@ async function startEcho(): Promise<Echo> {
     port: (server.address() as AddressInfo).port,
     seen,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+interface SmtpSink {
+  port: number
+  messages: string[]
+  close: () => Promise<void>
+}
+
+/** 测试进程内的最小 SMTP 收件桩（不依赖外部库）：只接无认证、无 STARTTLS 的明文投递，收 DATA 原文。 */
+async function startSmtpSink(): Promise<SmtpSink> {
+  const messages: string[] = []
+  const sockets = new Set<net.Socket>()
+  const server = net.createServer((socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.setEncoding('utf8')
+    socket.write('220 localhost ESMTP\r\n')
+    let buffer = ''
+    let inData = false
+    let dataLines: string[] = []
+    socket.on('data', (chunk: string) => {
+      buffer += chunk
+      while (true) {
+        const idx = buffer.indexOf('\r\n')
+        if (idx < 0) return
+        const line = buffer.slice(0, idx)
+        buffer = buffer.slice(idx + 2)
+        if (inData) {
+          if (line === '.') {
+            messages.push(dataLines.join('\r\n'))
+            dataLines = []
+            inData = false
+            socket.write('250 OK\r\n')
+          } else {
+            dataLines.push(line.startsWith('..') ? line.slice(1) : line)   // dot-stuffing 还原
+          }
+          continue
+        }
+        const cmd = line.toUpperCase()
+        if (cmd.startsWith('EHLO')) {
+          socket.write('250-localhost\r\n250 OK\r\n')
+        } else if (cmd.startsWith('HELO')) {
+          socket.write('250 localhost\r\n')
+        } else if (cmd.startsWith('DATA')) {
+          inData = true
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n')
+        } else if (cmd.startsWith('QUIT')) {
+          socket.write('221 Bye\r\n')
+          socket.end()
+        } else {
+          socket.write('250 OK\r\n')
+        }
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    port: (server.address() as AddressInfo).port,
+    messages,
+    close: () => new Promise<void>((resolve) => {
+      sockets.forEach((s) => s.destroy())
+      server.close(() => resolve())
+    }),
   }
 }
 
@@ -211,12 +281,12 @@ test('骨架11：编排画布主线建模——连线即顺序 → 步骤配置 
     connId = id
     const drawer = nodeDrawer(page)
 
-    // 步骤面板：步骤类型只有链内支持的两型（后端 ChainSpecs 契约，多列的选项保存即被拒）；
+    // 步骤面板：步骤类型只有链内支持的三型（后端 ChainSpecs 契约，多列的选项保存即被拒）；
     // 面板改动须「应用到步骤」才写入节点——常驻提示（骨架自带的 s1 已有占位 spec，同样要提示）
     await nodeRect(page, 's1').click()
     await expect(drawer).toBeVisible()
     expect(await optionTexts(page, drawer.locator('label', { hasText: '步骤类型' }).locator('.ant-select'),
-      drawer.locator('.ant-drawer-title'))).toEqual(['HTTP/REST 接口', '数据库直连（只读）'])
+      drawer.locator('.ant-drawer-title'))).toEqual(['HTTP/REST 接口', '数据库直连（只读）', '邮件通知（SMTP）'])
     await expect(drawer).toContainText('面板修改后点击「应用到步骤」才写入节点；直接关闭抽屉不会保存')
     await closeDrawer(drawer)
 
@@ -677,5 +747,108 @@ test('骨架13：编排画布失败策略——步骤失败即停 → 勾选「�
   } finally {
     if (connId) await cleanupChain(page, connId, token)
     await echo.close()
+  }
+})
+
+test('骨架14：步骤命名与邮件通知——改名保存重开回显 → 链内 SMTP 步骤配置 → 整链试运行真发信', async ({ page }) => {
+  const code = `e2e_mail_${runSuffix()}`
+  const name = `E2E邮件链${runSuffix()}`
+  const echo = await startEcho()
+  const smtp = await startSmtpSink()
+  let connId = 0
+  let token = ''
+  try {
+    const base = `http://127.0.0.1:${echo.port}`
+    await login(page)
+    token = (await page.evaluate(() => localStorage.getItem('openforge_token'))) ?? ''
+    const { connId: id, canvasModal } = await createChain(page, code, name)
+    connId = id
+    const drawer = nodeDrawer(page)
+
+    // s1：改名 + 配 HTTP（取回 token 供下游邮件引用）
+    await nodeRect(page, 's1').click()
+    await expect(drawer).toBeVisible()
+    await drawer.locator('label', { hasText: '节点名称' }).locator('input').fill('拉取令牌')
+    await drawer.getByLabel('URL', { exact: true }).fill(`${base}/token`)
+    await drawer.getByRole('button', { name: '应用到步骤' }).click()
+    await closeDrawer(drawer)
+    await expect(canvas(page).locator('text[data-node-id="s1"]', { hasText: /^拉取令牌$/ })).toBeVisible()
+
+    // s2：新增步骤 → 主线 s1 → s2 → 结束 → 选「邮件通知（SMTP）」并配置
+    await canvasModal.getByRole('button', { name: /步\s*骤$/ }).click()
+    await expect(drawer.locator('code', { hasText: /^s2$/ })).toBeVisible()
+    await pickOption(page, drawer.locator('label', { hasText: '步骤类型' }).locator('.ant-select'),
+      '邮件通知（SMTP）')
+    await drawer.getByLabel('SMTP 服务器').fill('127.0.0.1')
+    await drawer.getByLabel('端口', { exact: true }).fill(String(smtp.port))
+    const starttls = drawer.locator('.ant-form-item', { hasText: 'STARTTLS' }).locator('button[role="switch"]')
+    await expect(starttls).toHaveAttribute('aria-checked', 'true')
+    await starttls.click()
+    await expect(starttls).toHaveAttribute('aria-checked', 'false')
+    await drawer.getByLabel('发件人', { exact: true }).fill('plm@openforge.local')
+    await drawer.getByLabel(/收件人（逗号分隔多个）/).fill('ops@openforge.local')
+    await drawer.getByLabel(/邮件主题/).fill('chain {{steps.s1.body.token}}')
+    await drawer.getByLabel(/邮件正文/).fill('token: {{steps.s1.body.token}}')
+    await drawer.getByRole('button', { name: '应用到步骤' }).click()
+    await closeDrawer(drawer)
+    await dragConnect(page, 's1', 's2')
+    await dragConnect(page, 's2', '__end')
+    await expect(edge(page, 's1', 's2')).toHaveCount(1)
+    await expect(edge(page, 's2', '__end')).toHaveCount(1)
+
+    // 保存：改名步骤写可选 name；未改名步骤不写 name；SMTP 步骤 spec 完整落库
+    const sent = await saveChain(canvasModal, connId)
+    expect(sent.spec.steps.map((s: { key: string; type: string }) => [s.key, s.type]))
+      .toEqual([['s1', 'HTTP_REST'], ['s2', 'SMTP_EMAIL']])
+    expect(sent.spec.steps[0].name).toBe('拉取令牌')
+    expect(sent.spec.steps[1]).not.toHaveProperty('name')
+    expect(sent.spec.steps[1].spec).toMatchObject({
+      schemaVersion: 1, host: '127.0.0.1', port: smtp.port, starttls: false,
+      from: 'plm@openforge.local', to: 'ops@openforge.local',
+      subject: 'chain {{steps.s1.body.token}}', bodyText: 'token: {{steps.s1.body.token}}',
+    })
+
+    const row = page.locator('tr', { hasText: code }).first()
+    await expect(row).toBeVisible()
+
+    // 重开：步骤名回显在画布与抽屉；SMTP 类型与配置回填
+    await row.getByRole('button', { name: /^编\s*排$/ }).click()
+    await expect(canvasModal).toBeVisible()
+    await waitMotionDone(page)
+    await expect(canvas(page).locator('text[data-node-id="s1"]', { hasText: /^拉取令牌$/ })).toBeVisible()
+    await nodeRect(page, 's1').click()
+    await expect(drawer).toBeVisible()
+    await expect(drawer.locator('label', { hasText: '节点名称' }).locator('input')).toHaveValue('拉取令牌')
+    await closeDrawer(drawer)
+    await nodeRect(page, 's2').click()
+    await expect(drawer).toBeVisible()
+    await expect(drawer.locator('.ant-select-selection-item', { hasText: '邮件通知（SMTP）' })).toBeVisible()
+    await expect(drawer.getByLabel('SMTP 服务器')).toHaveValue('127.0.0.1')
+    await expect(drawer.getByLabel(/邮件主题/)).toHaveValue('chain {{steps.s1.body.token}}')
+    await closeDrawer(drawer)
+
+    // 整链试运行：s1 取回 token → s2 按模板渲染并真发信；整体结果取末步（SMTP 成功）
+    await canvasModal.getByRole('button', { name: /整链试运行$/ }).click()
+    const testModal = testModalOf(page, name)
+    await expect(testModal).toBeVisible()
+    const tested = await runChain(page, connId, testModal, {}, '整链试运行（邮件通知）')
+    expect(tested.status).toBe('SUCCESS')
+    await expect.poll(() => smtp.messages.length).toBe(1)
+    expect(smtp.messages[0]).toContain('chain T-MAIL-9')
+    expect(smtp.messages[0]).toContain('token: T-MAIL-9')
+    expect(await stepSummaries(page, token, connId)).toEqual([[['s1', 'SUCCESS'], ['s2', 'SUCCESS']]])
+    await testModal.locator('.ant-modal-close').click()
+    await expect(testModal).toBeHidden()
+    await canvasModal.getByRole('button', { name: /^取\s*消$/ }).click()
+    await expect(canvasModal).toBeHidden()
+
+    // 清理：草稿链直接删除
+    await deleteRow(page, connId, row)
+    await expect(page.locator('tr', { hasText: code })).toHaveCount(0)
+    connId = 0
+  } finally {
+    if (connId) await cleanupChain(page, connId, token)
+    await echo.close()
+    await smtp.close()
   }
 })
