@@ -174,6 +174,55 @@ public class ProjectService {
                 .eq(ProjectTask::getProjectId, projectId).orderByAsc(ProjectTask::getId));
     }
 
+    /** 进行中项目的 id（子查询）：改 / 删任务的更新条件带上它——先查后改之间项目可能刚被结项，条件落空就按已结项拒绝 */
+    private static final String ACTIVE_PROJECT_IDS = "SELECT id FROM project WHERE status = 'ACTIVE'";
+
+    private ProjectTask requireTask(Long taskId) {
+        ProjectTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, "任务不存在");
+        }
+        return task;
+    }
+
+    /**
+     * 编辑任务（标题 / 执行人 / 截止日期）：整体覆盖式提交（表单每次发全量字段），没传的可选字段清空；状态不动。
+     * 只有进行中的项目的任务可改（与加任务同一口径）。
+     */
+    public ProjectTask updateTask(Long taskId, String title, Long assigneeId, java.time.LocalDate dueDate) {
+        ProjectTask task = requireTask(taskId);
+        Project project = require(task.getProjectId());
+        if (!"ACTIVE".equals(project.getStatus())) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能编辑任务");
+        }
+        int updated = taskMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ProjectTask>()
+                .eq(ProjectTask::getId, taskId)
+                .inSql(ProjectTask::getProjectId, ACTIVE_PROJECT_IDS)
+                .set(ProjectTask::getTitle, title)
+                .set(ProjectTask::getAssigneeId, assigneeId)
+                .set(ProjectTask::getDueDate, dueDate));
+        if (updated == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能编辑任务");
+        }
+        return requireTask(taskId);
+    }
+
+    /** 删除任务（直接删除，不进回收站）。只有进行中的项目的任务可删。 */
+    public int deleteTask(Long taskId) {
+        ProjectTask task = requireTask(taskId);
+        Project project = require(task.getProjectId());
+        if (!"ACTIVE".equals(project.getStatus())) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能删除任务");
+        }
+        int deleted = taskMapper.delete(new LambdaQueryWrapper<ProjectTask>()
+                .eq(ProjectTask::getId, taskId)
+                .inSql(ProjectTask::getProjectId, ACTIVE_PROJECT_IDS));
+        if (deleted == 0) {
+            throw new BizException(ErrorCode.INVALID_STATE_TRANSITION, "已结项项目不能删除任务");
+        }
+        return deleted;
+    }
+
     /** 任务状态流转：TODO→DOING→DONE。 */
     public ProjectTask moveTask(Long taskId, String target) {
         ProjectTask task = taskMapper.selectById(taskId);

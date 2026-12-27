@@ -475,4 +475,31 @@ describe('LayoutDesignerPage', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(keysNow(), '晚到的表单布局不盖掉当前页签').toEqual(['name', 'price', 'date'])
   })
+
+  // ===== 2026-12-27 批 =====
+
+  it('保存在途：表格罩住、控件锁住（此前保存期间还能改：在途时改的行被响应回来的「已保存」标成已保存、实际没存进去）；保存回来后解锁', { timeout: 30_000 }, async () => {
+    const held = deferred<LayoutData>()
+    vi.mocked(saveLayout).mockImplementation(() => held.promise)
+    const { container } = renderPage()
+    await waitFor(() => expect(keysNow()).toEqual(['name', 'price', 'date']))
+    fireEvent.change(labelInputOf(0), { target: { value: '设备名称' } })
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(saveLayout).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(container.querySelector('.ant-spin-spinning'), '保存在途表格罩住').not.toBeNull())
+    expect(container.querySelector('.ant-spin-container')?.className, '罩层生效：内容模糊并拦指针事件').toContain('ant-spin-blur')
+    expect(labelInputOf(1).disabled, '在途时输入框锁住').toBe(true)
+    expect((rowsNow()[0].querySelector('.ant-switch') as HTMLButtonElement).disabled, '在途时开关锁住').toBe(true)
+    expect([...rowsNow()[1].querySelectorAll('td:first-child button')].every((b) => (b as HTMLButtonElement).disabled), '在途时上移 / 下移锁住').toBe(true)
+    expect(resetBtn(), '在途时恢复默认不可点').toBeDisabled()
+    // （jsdom 里 fireEvent.change 对禁用的输入框照样会改 DOM 的值，真实浏览器里敲不进去——「改不动」靠上面的 disabled 断言）
+
+    await act(async () => { held.resolve(layoutOf(1, 'LIST', A_LIST.fields, true)) })
+    await waitFor(() => expect(container.querySelector('.ant-spin-spinning')).toBeNull())
+    expect(tagTexts(), '保存回来：已定制、没有未保存').toEqual(['已定制'])
+    expect(labelInputOf(0).disabled, '保存完成之后恢复可改').toBe(false)
+    expect(labelInputOf(0).value).toBe('设备名称')
+  })
 })

@@ -45,10 +45,14 @@ public class PgVectorVectorStore implements VectorStore {
 
     @Override
     public String add(Long tenantId, float[] vector) {
-        String id = UUID.randomUUID().toString();
+        return add(tenantId, UUID.randomUUID().toString(), vector);
+    }
+
+    @Override
+    public String add(Long tenantId, String vectorId, float[] vector) {
         jdbc.update("INSERT INTO knowledge_embedding (vector_id, tenant_id, embedding) VALUES (?, ?, ?::vector)",
-                id, tenantId, toVectorLiteral(vector));
-        return id;
+                vectorId, tenantId, toVectorLiteral(vector));
+        return vectorId;
     }
 
     @Override
@@ -56,6 +60,16 @@ public class PgVectorVectorStore implements VectorStore {
         if (vectorId != null) {
             jdbc.update("DELETE FROM knowledge_embedding WHERE vector_id = ?", vectorId);
         }
+    }
+
+    /** 基号是 UUID（十六进制 + 连字符），按前缀匹配不会误伤别的条目。 */
+    @Override
+    public int removeGroup(String baseId) {
+        if (baseId == null) {
+            return 0;
+        }
+        return jdbc.update("DELETE FROM knowledge_embedding WHERE vector_id = ? OR starts_with(vector_id, ?)",
+                baseId, VectorIds.chunkPrefix(baseId));
     }
 
     @Override

@@ -44,6 +44,12 @@ openforge:
     descriptor: classpath:module/knowledge.yml
   knowledge:
     vector-store: ${KNOWLEDGE_VECTOR_STORE:memory}   # memory（默认，H2/开发）| pgvector（生产，SQL 级租户过滤）
+    # 语义索引分片（2026-12-27）：正文按片算向量，每片都在模型输入上限以内；片数超过上限的部分不进语义索引（响应里报截断）
+    embedding:
+      chunk-size: ${KNOWLEDGE_EMBED_CHUNK_SIZE:800}          # 每片的字符上限
+      chunk-overlap: ${KNOWLEDGE_EMBED_CHUNK_OVERLAP:80}     # 相邻两片重叠的字符数（不超过每片上限的一半）
+      max-chunks: ${KNOWLEDGE_EMBED_MAX_CHUNKS:32}           # 单条目最多建多少片（每片是一次模型调用）
+      call-budget-seconds: ${KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS:60}   # 单条目调模型的总时间预算：过了，余下的片退回词袋并报降级（最长再加一次在途调用约 30 秒，页面超时 120 秒）
   security:
     auth-base-url: ${AUTH_SERVICE_URI:http://localhost:8081}
     internal-token: ${INTERNAL_TOKEN:openforge-internal-dev-token}

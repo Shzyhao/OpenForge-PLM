@@ -18,7 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** 知识库（开发文档 7.5 M5 子集）：条目 + 向量检索 + 反馈驱动的质量分闭环。 */
 @Slf4j
@@ -30,6 +34,7 @@ public class KnowledgeService {
     private final KnowledgeFeedbackMapper feedbackMapper;
     private final EmbeddingClient embeddingClient;
     private final VectorStore vectorStore;
+    private final KnowledgeIndexer indexer;
     private final com.openforge.knowledge.mapper.KnowledgeRecycleMapper recycleMapper;
 
     // ===== 回收站（v1.25 §4）=====
@@ -77,7 +82,8 @@ public class KnowledgeService {
             String vectorId = item.getVectorId();
             com.openforge.common.event.AfterCommit.run(() -> {
                 try {
-                    vectorStore.remove(vectorId);
+                    // 条目的向量成组（基号 + 各分片）：整组一起移除
+                    vectorStore.removeGroup(vectorId);
                 } catch (Exception e) {
                     org.slf4j.LoggerFactory.getLogger(KnowledgeService.class)
                             .warn("知识向量移除失败（孤儿由周清扫回收）: vectorId={} — {}", vectorId, e.getMessage());
@@ -85,6 +91,20 @@ public class KnowledgeService {
             });
         }
         return item;
+    }
+
+    /** 响应里按需带上分片索引的结果（都不落库；没发生的情形不带这个键，契约形状不变）。 */
+    private static void reportIndexing(KnowledgeItem item, KnowledgeIndexer.Indexed indexed) {
+        if (indexed.degraded()) {
+            // 响应里带 true（其余情形不带这个键）：页面据此提示「这条语义检索可能命不中」，不再只有日志里一条 warn
+            item.setEmbeddingDegraded(Boolean.TRUE);
+        }
+        if (indexed.truncated()) {
+            // 正文超出分片上限：后面的部分没进语义索引，页面据此提示
+            item.setEmbeddingTruncated(Boolean.TRUE);
+            item.setEmbeddingIndexedChunks(indexed.indexedChunks());
+            item.setEmbeddingTotalChunks(indexed.totalChunks());
+        }
     }
 
     public KnowledgeItem create(String title, String content, String tags,
@@ -102,12 +122,10 @@ public class KnowledgeService {
         item.setTenantId(com.openforge.common.tenant.TenantContext.getTenantId());
         item.setCreatedBy(operatorId);
         Long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
-        EmbeddingClient.Embedding embedding = embeddingClient.embedReported(title + "\n" + content);
-        item.setVectorId(vectorStore.add(tenantId, embedding.vector()));
-        if (embedding.degraded()) {
-            // 响应里带 true（其余情形不带这个键）：页面据此提示「这条语义检索可能命不中」，不再只有日志里一条 warn
-            item.setEmbeddingDegraded(Boolean.TRUE);
-        }
+        // 正文按片算向量（见 KnowledgeIndexer）：条目行记基号
+        KnowledgeIndexer.Indexed indexed = indexer.index(tenantId, title, content);
+        item.setVectorId(indexed.baseId());
+        reportIndexing(item, indexed);
         itemMapper.insert(item);
         return item;
     }
@@ -126,13 +144,12 @@ public class KnowledgeService {
         Long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
         String oldVectorId = item.getVectorId();
         String newVectorId = oldVectorId;
-        boolean degraded = false;
         boolean textChanged = !java.util.Objects.equals(item.getTitle(), title)
                 || !java.util.Objects.equals(item.getContent(), content);
+        KnowledgeIndexer.Indexed indexed = null;
         if (textChanged || oldVectorId == null) {
-            EmbeddingClient.Embedding embedding = embeddingClient.embedReported(title + "\n" + content);
-            newVectorId = vectorStore.add(tenantId, embedding.vector());
-            degraded = embedding.degraded();
+            indexed = indexer.index(tenantId, title, content);
+            newVectorId = indexed.baseId();
         }
         int updated = itemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<KnowledgeItem>()
                 .eq(KnowledgeItem::getId, id)
@@ -148,22 +165,23 @@ public class KnowledgeService {
             String removed = oldVectorId;
             com.openforge.common.event.AfterCommit.run(() -> {
                 try {
-                    vectorStore.remove(removed);
+                    // 旧向量成组（基号 + 各分片）：整组一起移除
+                    vectorStore.removeGroup(removed);
                 } catch (Exception e) {
                     log.warn("知识旧向量移除失败（孤儿由周清扫回收）: vectorId={} — {}", removed, e.getMessage());
                 }
             });
         }
         KnowledgeItem saved = itemMapper.selectById(id);
-        if (saved != null && degraded) {
-            saved.setEmbeddingDegraded(Boolean.TRUE);
+        if (saved != null && indexed != null) {
+            reportIndexing(saved, indexed);
         }
         return saved;
     }
 
     /** 上传支持的扩展名：都是 UTF-8 文本，正文就是文件内容。 */
     private static final java.util.Set<String> UPLOAD_EXTENSIONS = java.util.Set.of("txt", "md", "markdown", "csv", "json", "log");
-    /** 文本知识的单文件上限：一条条目的正文要整体送去算向量，过大既慢也不利于检索命中。 */
+    /** 文本知识的单文件上限：管的是请求体大小与建索引的耗时。超长正文按片建索引，超过分片上限的部分不进语义索引（见 KnowledgeIndexer）。 */
     public static final int MAX_UPLOAD_BYTES = 1024 * 1024;
 
     /**
@@ -231,18 +249,46 @@ public class KnowledgeService {
         return new PageResponse<>(result.getRecords(), result.getTotal(), result.getCurrent(), result.getSize());
     }
 
-    /** 语义检索：向量 TopK（离线为词袋哈希降级，仍可测管道）。 */
+    /** 检索候选的上限：同一条目的多片把候选占满时一轮一轮往大取（查询向量只算一次），到这里为止 */
+    static final int MAX_SEARCH_CANDIDATES = 200;
+
+    /** 语义检索：向量 TopK（离线为词袋哈希降级，仍可测管道）。
+     *  一条条目的向量是成组的（基号 + 各分片）：多取一些候选、按基号归并到条目（每条只留得分最高的那一片），凑满 topK 条。
+     *  一条长文档的几十片可能把候选占满、归并后凑不满 topK 条（2026-12-27 独立审查）：候选翻倍再取一轮，
+     *  直到凑满 / 候选到了上限 / 存储里就只有这么多向量。 */
     public List<SearchHit> search(String query, int topK) {
-        List<VectorStore.Scored> scored = vectorStore.search(
-                com.openforge.common.tenant.TenantContext.getTenantId(),
-                embeddingClient.embed(query), Math.min(Math.max(topK, 1), 20));
+        int limit = Math.min(Math.max(topK, 1), 20);
+        Long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
+        float[] queryVector = embeddingClient.embed(query);
+        for (int want = Math.min(limit * 4, MAX_SEARCH_CANDIDATES); ; want = Math.min(want * 2, MAX_SEARCH_CANDIDATES)) {
+            List<VectorStore.Scored> scored = vectorStore.search(tenantId, queryVector, want);
+            List<SearchHit> hits = mergeByItem(scored, limit);
+            if (hits.size() >= limit || scored.size() < want || want >= MAX_SEARCH_CANDIDATES) {
+                return hits;
+            }
+        }
+    }
+
+    /** 候选按基号归并到条目（每条只留得分最高的那一片，得分高的在前），最多取 limit 条；非发布态的条目不计。 */
+    private List<SearchHit> mergeByItem(List<VectorStore.Scored> scored, int limit) {
+        List<String> baseIds = scored.stream().map(s -> VectorIds.base(s.vectorId())).distinct().toList();
+        if (baseIds.isEmpty()) {
+            return List.of();
+        }
+        // 分片之前建的条目基号就是它自己的向量 id：同一个查询照样认得
+        Map<String, KnowledgeItem> items = itemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
+                        .eq(KnowledgeItem::getStatus, "PUBLISHED").in(KnowledgeItem::getVectorId, baseIds))
+                .stream().collect(Collectors.toMap(KnowledgeItem::getVectorId, item -> item, (a, b) -> a));
         List<SearchHit> hits = new ArrayList<>();
-        for (InMemoryVectorStore.Scored s : scored) {
-            KnowledgeItem item = itemMapper.selectOne(new LambdaQueryWrapper<KnowledgeItem>()
-                    .eq(KnowledgeItem::getVectorId, s.vectorId())
-                    .eq(KnowledgeItem::getStatus, "PUBLISHED"));
-            if (item != null) {
-                hits.add(new SearchHit(item.getId(), item.getTitle(), item.getSummary(), s.score()));
+        Set<Long> seen = new HashSet<>();
+        for (VectorStore.Scored s : scored) {
+            KnowledgeItem item = items.get(VectorIds.base(s.vectorId()));
+            if (item == null || !seen.add(item.getId())) {
+                continue;
+            }
+            hits.add(new SearchHit(item.getId(), item.getTitle(), item.getSummary(), s.score()));
+            if (hits.size() >= limit) {
+                break;
             }
         }
         return hits;

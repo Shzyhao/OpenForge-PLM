@@ -1,8 +1,9 @@
 package com.openforge.knowledge;
 
 import com.openforge.common.tenant.TenantContext;
-import com.openforge.knowledge.service.KnowledgeService;
 import com.openforge.knowledge.dto.SearchHit;
+import com.openforge.knowledge.entity.KnowledgeItem;
+import com.openforge.knowledge.service.KnowledgeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -108,5 +109,44 @@ class KnowledgePgVectorLoopTest {
         List<SearchHit> hits8Own = searchAs(8L, "阳极氧化 电流密度");
         assertThat(hits8Own).extracting(SearchHit::title).contains("铝合金阳极氧化规范");
         assertThat(hits8Own).extracting(SearchHit::title).doesNotContain("锻炉橙热处理规范");
+    }
+
+    /** 这个基号在向量库里有几条（基号本身 + 「基号#序号」的分片）。 */
+    private long groupSize(String baseId) {
+        return jdbc.queryForObject("SELECT count(*) FROM knowledge_embedding WHERE vector_id = ? OR starts_with(vector_id, ?)",
+                Long.class, baseId, baseId + "#");
+    }
+
+    @Test
+    @DisplayName("真实 pgvector：分片向量成组——建索引写入「基号#序号」的多条；编辑换一组、旧的整组移除；彻底删除后整组不剩")
+    void chunkGroupsAreWrittenAndRemovedTogether() {
+        Assumptions.assumeTrue(pg != null && pg.isRunning(), "PG 未启动");
+        // 每段一行：段号重复 8 次（词袋向量里压得过填充字符），后面接互不相同的填充字符
+        StringBuilder content = new StringBuilder();
+        int seq = 0;
+        for (int i = 1; i <= 40; i++) {
+            content.append(String.format("para%04d ", i).repeat(8));
+            for (int j = 0; j < 60; j++) {
+                content.append((char) (0x4E00 + ((seq++ * 37) % 20902)));
+            }
+            content.append('\n');
+        }
+        TenantContext.setTenantId(9L);
+        KnowledgeItem item = knowledgeService.create("分片回路", content.toString(), "pgvector,分片", "MANUAL", null, null);
+        String oldBase = item.getVectorId();
+        assertThat(groupSize(oldBase)).as("40 段、每段约 130 字符：约 8 片").isBetween(6L, 11L);
+
+        KnowledgeItem updated = knowledgeService.updateItem(item.getId(), "分片回路（改）", content + "再加一段\n", null);
+        String newBase = updated.getVectorId();
+        assertThat(newBase).isNotEqualTo(oldBase);
+        assertThat(groupSize(oldBase)).isZero();
+        assertThat(groupSize(newBase)).isGreaterThan(0);
+        // searchAs 用完会清掉租户上下文：补回来再删
+        assertThat(searchAs(9L, "para040").get(0).title()).isEqualTo("分片回路（改）");
+        TenantContext.setTenantId(9L);
+
+        knowledgeService.deleteItem(item.getId());
+        knowledgeService.purgeItem(item.getId());
+        assertThat(groupSize(newBase)).isZero();
     }
 }

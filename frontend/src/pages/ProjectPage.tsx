@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Button, Card, DatePicker, Form, Input, List, Modal, Popconfirm, Select, Space, Tag, Typography, message,
+  type SelectProps,
 } from 'antd'
 import { CheckOutlined, PlusOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
-  addProjectTask, closeProject, createProject, deleteProject, fetchProjectTasks, fetchProjects, moveTask,
-  updateProject, type Project, type ProjectTask,
+  addProjectTask, closeProject, createProject, deleteProject, deleteProjectTask, fetchProjectTasks, fetchProjects, moveTask,
+  updateProject, updateProjectTask, type Project, type ProjectTask,
 } from '../api/project'
 import { fetchUserOptions, type UserOption } from '../api/user'
 import { usePerm } from '../perm/PermContext'
@@ -19,6 +20,34 @@ const TASK_ACTIONS: Record<string, { next: string; label: string }> = {
 const USER_LABEL = (u: UserOption) => (u.displayName && u.displayName !== u.username ? `${u.displayName}（${u.username}）` : u.username)
 /** 无管理权限时列表项的写入口：置灰且不响应（下拉里没有「禁用」态的链接可写） */
 const MUTED: CSSProperties = { color: '#bbb', pointerEvents: 'none' }
+
+/** 计划起止两个日期框（新建与编辑共用）：结束不早于开始在行内拦下。结束依赖开始——开始改了，结束跟着重校验 */
+function PlanRangeFields() {
+  return (
+    <Space size={16} style={{ display: 'flex' }} align="start">
+      <Form.Item name="plannedStart" label="计划开始">
+        <DatePicker />
+      </Form.Item>
+      <Form.Item name="plannedEnd" label="计划结束" dependencies={['plannedStart']}
+        rules={[({ getFieldValue }) => ({
+          validator(_, value: Dayjs | undefined) {
+            const start: Dayjs | undefined = getFieldValue('plannedStart')
+            if (value && start && value.isBefore(start)) return Promise.reject(new Error('计划结束日期不能早于开始日期'))
+            return Promise.resolve()
+          },
+        })]}>
+        <DatePicker />
+      </Form.Item>
+    </Space>
+  )
+}
+
+/** 负责人下拉（新建 / 编辑项目与编辑任务的执行人共用）：可搜索、可清空。
+ *  Form.Item 只给它直接包着的那一个元素注入 value / onChange——这里要把透传进来的属性原样交给 Select */
+function OwnerSelect({ owners, ...rest }: { owners: UserOption[] } & SelectProps<number>) {
+  return <Select<number> allowClear showSearch optionFilterProp="label" placeholder="未指定"
+    options={owners.map((u) => ({ value: u.id, label: USER_LABEL(u) }))} {...rest} />
+}
 
 /** 编辑弹窗表单的取值（提交时再转成接口体：日期转 YYYY-MM-DD、留空的转 null） */
 interface EditValues {
@@ -35,6 +64,28 @@ const toEditValues = (p: Project): EditValues => ({
   ownerId: p.ownerId ?? undefined,
   plannedStart: p.plannedStart ? dayjs(p.plannedStart) : undefined,
   plannedEnd: p.plannedEnd ? dayjs(p.plannedEnd) : undefined,
+})
+
+/** 任务编辑弹窗表单的取值（标题 / 执行人 / 截止日期） */
+interface TaskEditValues {
+  title: string
+  assigneeId?: number
+  dueDate?: Dayjs
+}
+
+const toTaskValues = (t: ProjectTask): TaskEditValues => ({
+  title: t.title,
+  assigneeId: t.assigneeId ?? undefined,
+  dueDate: t.dueDate ? dayjs(t.dueDate) : undefined,
+})
+
+/** 项目表单的取值 → 接口体（新建与编辑同一口径：名称去首尾空白、描述留空转 null、日期转 YYYY-MM-DD、没填的可选项发 null） */
+const toProjectBody = (values: EditValues) => ({
+  name: values.name.trim(),
+  description: values.description?.trim() || null,
+  ownerId: values.ownerId ?? null,
+  plannedStart: values.plannedStart?.format('YYYY-MM-DD') ?? null,
+  plannedEnd: values.plannedEnd?.format('YYYY-MM-DD') ?? null,
 })
 
 /** 项目管理页（M6）：项目列表 + 任务看板（轻量三态流转） */
@@ -57,7 +108,7 @@ export default function ProjectPage() {
       // （此前只包了 finally、没接——空表单点确定会留下一个未处理的 Promise 拒绝）
       const values = await form.validateFields().catch(() => null)
       if (!values) return
-      const project = await createProject(values)
+      const project = await createProject(toProjectBody(values as EditValues))
       message.success(`创建成功：${project.projectNumber}`)
       setCreateOpen(false)
       form.resetFields()
@@ -79,7 +130,7 @@ export default function ProjectPage() {
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)   // 防双击双提交（与新建同一个口径）
   const [owners, setOwners] = useState<UserOption[]>([])
-  // 负责人清单的令牌：只认最后一次打开编辑弹窗的那一次
+  // 用户清单的令牌：只认最后一次打开弹窗（新建 / 编辑项目、编辑任务）的那一次
   const ownersSeq = useRef(0)
   const [editForm] = Form.useForm()
   // 任务面板的令牌：只认最后一次打开 / 刷新的那一次——先点甲再点乙，甲的任务响应晚到不能盖掉乙的
@@ -90,6 +141,13 @@ export default function ProjectPage() {
   const movingRef = useRef(new Set<number>())
   const closingRef = useRef(new Set<number>())
   const deletingRef = useRef(new Set<number>())
+  const removingTaskRef = useRef(new Set<number>())
+  // 任务编辑弹窗（2026-12-27 批：此前任务只有添加与流转——标题写错了没法改、建多了没法删）
+  const [taskEditing, setTaskEditing] = useState<ProjectTask | null>(null)
+  const [taskEditOpen, setTaskEditOpen] = useState(false)
+  const [taskSaving, setTaskSaving] = useState(false)
+  const taskSavingRef = useRef(false)   // 防双击双提交（与项目编辑同一个口径）
+  const [taskForm] = Form.useForm()
   // 任务面板此刻选着哪个项目：写操作回来时面板还选着它，才重拉它的任务
   // （不能拿令牌比：提交期间点过刷新令牌就变了，这次重拉会落空、新任务不出来）
   const selectedRef = useRef<number | null>(null)
@@ -180,25 +238,90 @@ export default function ProjectPage() {
     }
   }
 
+  // ===== 任务的编辑 / 删除（2026-12-27 批）=====
+
+  const openTaskEdit = (t: ProjectTask) => {
+    setTaskEditing(t)
+    // 显式回填这一条的值（与项目编辑同一个坑：表单仓库跨弹窗留存，只靠 initialValues 会带出上一条的）
+    taskForm.resetFields()
+    taskForm.setFieldsValue(toTaskValues(t))
+    loadOwners(t.assigneeId)
+    setTaskEditOpen(true)
+  }
+
+  const saveTaskEdit = async () => {
+    if (!taskEditing || taskSavingRef.current) return
+    const task = taskEditing
+    // 在途标记先于校验占上：校验是异步的，这期间连点的第二下不能漏过去
+    taskSavingRef.current = true
+    setTaskSaving(true)
+    try {
+      let values: TaskEditValues
+      try {
+        values = await taskForm.validateFields()
+      } catch {
+        return   // 校验不过：表单自己标红
+      }
+      await updateProjectTask(task.id, {
+        title: values.title.trim(),
+        assigneeId: values.assigneeId ?? null,
+        dueDate: values.dueDate?.format('YYYY-MM-DD') ?? null,
+      })
+      message.success('任务已更新')
+      setTaskEditOpen(false)
+      // 提交期间切了项目：面板已是别的项目的，不往里刷它的任务
+      if (selectedRef.current === task.projectId && selected) await loadTasks(selected)
+    } catch (e) {
+      // 弹窗不关，改了再提交（如并发下项目刚被结项：接口拒，原因照原样提示）
+      message.error(e instanceof Error ? e.message : '保存失败')
+    } finally {
+      taskSavingRef.current = false
+      setTaskSaving(false)
+    }
+  }
+
+  const removeTask = async (task: ProjectTask) => {
+    if (removingTaskRef.current.has(task.id)) return
+    removingTaskRef.current.add(task.id)
+    try {
+      await deleteProjectTask(task.id)
+      message.success('任务已删除')
+      if (selectedRef.current === task.projectId && selected) await loadTasks(selected)
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '删除任务失败')
+    } finally {
+      removingTaskRef.current.delete(task.id)
+    }
+  }
+
   // ===== 编辑 / 删除（2026-12-26 批）=====
 
-  const openEdit = (p: Project) => {
+  /** 载入下拉的用户清单（项目负责人 / 任务执行人共用——几个弹窗不会同时开）：登录即可拉的轻量清单。
+   *  当前值不在清单里（如已停用被滤掉）时补一项占位，免得下拉里只剩一个数字；清单拉不到时也还剩这一项，照常可提交 */
+  const loadOwners = (current: number | null) => {
     const seq = ++ownersSeq.current
+    const placeholder: UserOption[] = current == null ? [] : [{ id: current, username: `用户 #${current}`, displayName: null }]
+    setOwners(placeholder)
+    fetchUserOptions().then((list) => {
+      // 只认最后一次打开的那一次：打开甲立刻关掉再打开乙，甲的清单晚到不能盖掉乙的占位项
+      if (seq !== ownersSeq.current) return
+      const kept = current != null && !list.some((u) => u.id === current) ? placeholder : []
+      setOwners([...list, ...kept])
+    }).catch(() => undefined)
+  }
+
+  const openCreate = () => {
+    loadOwners(null)
+    setCreateOpen(true)
+  }
+
+  const openEdit = (p: Project) => {
     setEditing(p)
     // 表单显式回填这一条的值（清掉上一次的校验痕迹）：表单仓库跨弹窗留存，initialValues 只在表单第一次挂载时生效——
     // 只靠它的话，关掉甲再打开乙，标题是乙的、字段带出的还是甲的，一保存就把甲的内容写进乙
     editForm.resetFields()
     editForm.setFieldsValue(toEditValues(p))
-    // 负责人选项：登录即可拉的轻量清单。当前负责人不在清单里（如已停用被滤掉）时补一项占位，免得下拉里只剩一个数字；
-    // 清单拉不到时也还剩这一项，编辑照常可提交
-    const placeholder: UserOption[] = p.ownerId == null ? [] : [{ id: p.ownerId, username: `用户 #${p.ownerId}`, displayName: null }]
-    setOwners(placeholder)
-    fetchUserOptions().then((list) => {
-      // 只认最后一次打开的那一次：打开甲立刻关掉再打开乙，甲的清单晚到不能盖掉乙的占位项
-      if (seq !== ownersSeq.current) return
-      const kept = p.ownerId != null && !list.some((u) => u.id === p.ownerId) ? placeholder : []
-      setOwners([...list, ...kept])
-    }).catch(() => undefined)
+    loadOwners(p.ownerId)
     setEditOpen(true)   // 表单随弹窗挂载，初值走 initialValues
   }
 
@@ -214,13 +337,7 @@ export default function ProjectPage() {
       } catch {
         return   // 校验不过：表单自己标红
       }
-      const updated = await updateProject(editing.id, {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        ownerId: values.ownerId ?? null,
-        plannedStart: values.plannedStart?.format('YYYY-MM-DD') ?? null,
-        plannedEnd: values.plannedEnd?.format('YYYY-MM-DD') ?? null,
-      })
+      const updated = await updateProject(editing.id, toProjectBody(values))
       message.success('项目已更新')
       setEditOpen(false)
       // 任务面板里选着的正是它：面板标题跟着新数据走
@@ -263,7 +380,7 @@ export default function ProjectPage() {
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={reload} />
-          <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={() => setCreateOpen(true)}>新建项目</Button>
+          <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={openCreate}>新建项目</Button>
         </Space>
       }
     >
@@ -323,13 +440,25 @@ export default function ProjectPage() {
                 const action = TASK_ACTIONS[t.status]
                 return (
                   <List.Item
-                    actions={action
-                      ? [<Button key="move" size="small" disabled={!canManage} type={t.status === 'DOING' ? 'primary' : 'default'}
-                          icon={t.status === 'DOING' ? <CheckOutlined /> : <RightOutlined />}
-                          onClick={() => move(t, action.next)}>
-                          {action.label}
-                        </Button>]
-                      : [<Tag key="done" color="success">已完成</Tag>]}
+                    actions={[
+                      ...(action
+                        ? [<Button key="move" size="small" disabled={!canManage} type={t.status === 'DOING' ? 'primary' : 'default'}
+                            icon={t.status === 'DOING' ? <CheckOutlined /> : <RightOutlined />}
+                            onClick={() => move(t, action.next)}>
+                            {action.label}
+                          </Button>]
+                        : [<Tag key="done" color="success">已完成</Tag>]),
+                      // 编辑 / 删除要有管理权限：无权限时置灰且不响应（与列表项的入口同一处理）。
+                      // 已结项项目的任务接口会拒（与加任务同口径），页面把原因提示出来
+                      <a key="edit" style={canManage ? undefined : MUTED}
+                        onClick={() => { if (canManage) openTaskEdit(t) }}>编辑</a>,
+                      <Popconfirm key="del" title="删除该任务？" description="删除后不可恢复。"
+                        okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+                        onConfirm={() => removeTask(t)} disabled={!canManage}>
+                        <Typography.Link type={canManage ? 'danger' : undefined}
+                          style={canManage ? undefined : { ...MUTED }}>删除</Typography.Link>
+                      </Popconfirm>,
+                    ]}
                   >
                     <Space>
                       <Tag color={t.status === 'TODO' ? 'default' : t.status === 'DOING' ? 'processing' : 'success'}>{t.status}</Tag>
@@ -358,6 +487,11 @@ export default function ProjectPage() {
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={3} />
           </Form.Item>
+          {/* 负责人与计划起止（2026-12-27 批）：此前新建只有名称 / 描述，要建完再编辑才补得上；日期先后的行内校验与编辑同一套 */}
+          <Form.Item name="ownerId" label="负责人">
+            <OwnerSelect owners={owners} />
+          </Form.Item>
+          <PlanRangeFields />
         </Form>
       </Modal>
 
@@ -381,24 +515,32 @@ export default function ProjectPage() {
             <Input.TextArea rows={3} />
           </Form.Item>
           <Form.Item name="ownerId" label="负责人">
-            <Select allowClear showSearch optionFilterProp="label" placeholder="未指定"
-              options={owners.map((u) => ({ value: u.id, label: USER_LABEL(u) }))} />
+            <OwnerSelect owners={owners} />
           </Form.Item>
-          <Space size={16} style={{ display: 'flex' }} align="start">
-            <Form.Item name="plannedStart" label="计划开始">
-              <DatePicker />
-            </Form.Item>
-            <Form.Item name="plannedEnd" label="计划结束" dependencies={['plannedStart']}
-              rules={[({ getFieldValue }) => ({
-                validator(_, value: Dayjs | undefined) {
-                  const start: Dayjs | undefined = getFieldValue('plannedStart')
-                  if (value && start && value.isBefore(start)) return Promise.reject(new Error('计划结束日期不能早于开始日期'))
-                  return Promise.resolve()
-                },
-              })]}>
-              <DatePicker />
-            </Form.Item>
-          </Space>
+          <PlanRangeFields />
+        </Form>
+      </Modal>
+
+      <Modal
+        title={taskEditing ? `编辑任务 #${taskEditing.id}` : '编辑任务'} open={taskEditOpen} destroyOnHidden
+        onOk={saveTaskEdit}
+        onCancel={() => setTaskEditOpen(false)}
+        okText="保存" cancelText="取消"
+        okButtonProps={{ disabled: taskSaving, loading: taskSaving ? { delay: 300 } : false }}
+        cancelButtonProps={{ disabled: taskSaving }}
+        closable={!taskSaving} keyboard={!taskSaving} maskClosable={!taskSaving}
+      >
+        <Form form={taskForm} layout="vertical" initialValues={taskEditing ? toTaskValues(taskEditing) : undefined}>
+          <Form.Item name="title" label="任务标题"
+            rules={[{ required: true, whitespace: true, message: '请输入标题' }, { max: 255, message: '标题不超过 255 个字符' }]}>
+            <Input maxLength={255} />
+          </Form.Item>
+          <Form.Item name="assigneeId" label="执行人">
+            <OwnerSelect owners={owners} />
+          </Form.Item>
+          <Form.Item name="dueDate" label="截止日期">
+            <DatePicker />
+          </Form.Item>
         </Form>
       </Modal>
     </Card>

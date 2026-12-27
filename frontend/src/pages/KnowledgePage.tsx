@@ -15,7 +15,19 @@ import {
 const MUTED: CSSProperties = { color: '#bbb', pointerEvents: 'none' }
 
 /** 向量是降级建的（接口在响应里带 embeddingDegraded）：说清楚，别让用户以为这条检索得到 */
-const DEGRADED_NOTICE = '向量索引是降级建的（模型调用失败或正文超过模型上限），语义检索可能命不中这条'
+const DEGRADED_NOTICE = '向量索引是降级建的（模型调用失败），语义检索可能命不中这条'
+
+/** 建索引的结果说明（新建 / 编辑 / 上传的响应里带标记时才说；都正常返回 null，照旧提示成功）：
+ *  降级 → 警示；正文超出分片上限（接口按片算向量、片数有上限）→ 警示并说清只覆盖了前多少片；
+ *  两样都有就两句都说（此前只说降级、截断那半被吞——2026-12-27 独立审查） */
+const indexNoticeOf = (item: KnowledgeItem): string | null => {
+  const notices: string[] = []
+  if (item.embeddingDegraded) notices.push(DEGRADED_NOTICE)
+  if (item.embeddingTruncated) {
+    notices.push(`正文较长：语义索引只建了前 ${item.embeddingIndexedChunks} 片（共 ${item.embeddingTotalChunks} 片），后面的内容语义检索可能命不中`)
+  }
+  return notices.length ? notices.join('；') : null
+}
 
 /** 知识库页（M5）：语义搜索（带采纳/无感反馈）+ 条目管理 */
 export default function KnowledgePage() {
@@ -39,7 +51,8 @@ export default function KnowledgePage() {
       const values = await form.validateFields().catch(() => null)
       if (!values) return
       const created = await createKnowledge(values)
-      if (created?.embeddingDegraded) message.warning(`已入库。${DEGRADED_NOTICE}`)
+      const notice = created && indexNoticeOf(created)
+      if (notice) message.warning(`已入库。${notice}`)
       else message.success('已入库并建立向量索引')
       setCreateOpen(false)
       form.resetFields()
@@ -139,7 +152,8 @@ export default function KnowledgePage() {
     try {
       const values: { title: string; content: string; tags?: string } = await editForm.validateFields()
       const saved = await updateKnowledge(editing.id, { title: values.title.trim(), content: values.content, tags: values.tags?.trim() || null })
-      if (saved?.embeddingDegraded) message.warning(`已更新。${DEGRADED_NOTICE}`)
+      const savedNotice = saved && indexNoticeOf(saved)
+      if (savedNotice) message.warning(`已更新。${savedNotice}`)
       else message.success('已更新，向量索引已重建')
       setEditOpen(false)
       load()
@@ -213,7 +227,8 @@ export default function KnowledgePage() {
     setUploading(true)
     try {
       const created = await uploadKnowledge(file, uploadTitle.trim() || undefined, uploadTags.trim() || undefined)
-      if (created?.embeddingDegraded) message.warning(`已上传：${created.title}。${DEGRADED_NOTICE}`)
+      const notice = created && indexNoticeOf(created)
+      if (notice) message.warning(`已上传：${created.title}。${notice}`)
       else message.success(`已上传并建立向量索引：${created.title}`)
       setUploadOpen(false)
       // 新条目排在第 1 页（按 id 倒序）：停在后页时留在原页看不到它

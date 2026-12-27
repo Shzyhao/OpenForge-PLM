@@ -55,4 +55,20 @@ public class KnowledgeItem {
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private Boolean embeddingDegraded;
+
+    /**
+     * 正文超出分片上限、后面的部分没进语义索引（2026-12-27 分片）。只在新建 / 编辑 / 上传的响应里按需带 true：不落库，
+     * 其余响应里不带这个键（契约形状不变）。带 true 时同时给出建了索引的片数与本来该有的片数。
+     */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean embeddingTruncated;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer embeddingIndexedChunks;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer embeddingTotalChunks;
 }

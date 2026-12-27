@@ -16,6 +16,10 @@ import { apiData, authHeaders, formItem, login, okData, pageToRow, pickOptionByS
  * - 结项 → 列表项换成「已结项」、不再有「打开 / 结项」；接口侧重复结项被拒；
  * - 已结项的项目还留在任务面板里：加任务被接口拒，页面提示原因（此前静默）；
  * - 停在第 2 页新建：成功后回到第 1 页，看得到新建的项目（此前留在原页）——项目不足两页时经接口建垫底的；
+ * - 2026-12-27 批：新建表单带负责人与计划起止——日期倒挂在表单拦下、不发请求（此前新建只有名称 / 描述），
+ *   摆正后创建、请求体是全量字段、列表项带出计划区间；
+ * - 任务行的编辑 / 删除（2026-12-27 批，接口新增两个端点）：标题留白拦下；保存发全量字段（执行人 / 截止日期，没填的发 null），
+ *   进行中的任务也能改、状态不变；删除取消不发请求、确认后行消失、其余任务不受影响；已结项项目的任务接口拒改拒删、页面提示原因；
  * - 经接口软删 → 页面「刷新」后不再列出 → 回收站「项目」Tab 出现 → 回收站页恢复 → 回到列表（状态与任务都还在）。
  * 项目与任务都带本轮前缀；开头兜底与 finally 都经接口清理（先软删、再到回收站里彻底删除——任务行随之清掉）。
  */
@@ -24,7 +28,7 @@ const PREFIX = 'e2e项目'
 const TASK_PREFIX = 'e2e任务'
 
 interface Project { id: number; projectNumber: string; name: string; status: string }
-interface Task { id: number; title: string; status: string }
+interface Task { id: number; title: string; status: string; assigneeId: number | null; dueDate: string | null; projectId: number }
 
 const modalTitled = (page: Page, title: string | RegExp) =>
   page.locator('.ant-modal:visible').filter({ has: page.locator('.ant-modal-title', { hasText: title }) })
@@ -51,7 +55,7 @@ const taskCard = (page: Page, name: string) =>
 const taskRow = (card: Locator, title: string) =>
   card.locator('.ant-list-item').filter({ hasText: title })
 
-test('骨架23：项目管理——空名称不发请求 → 新建（编号由接口取号）→ 编辑（表单拦截 / 全量字段 / 接口一致）→ 打开只拉任务 → 连点「添加」只建一条 → 待办 → 进行中 → 已完成 → 晚到的任务响应不串台 → 结项后入口收起（含编辑）、加任务有提示 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表 → 页面改名、页面删除进回收站、恢复后回到列表', async ({ page }) => {
+test('骨架23：项目管理——空名称不发请求 → 新建（日期倒挂拦下 / 负责人与计划起止 / 编号由接口取号）→ 编辑（表单拦截 / 全量字段 / 接口一致）→ 打开只拉任务 → 连点「添加」只建一条 → 待办 → 进行中 → 已完成 → 任务编辑 / 删除（标题留白拦下 / 全量字段 / 取消不发请求 / 行消失）→ 晚到的任务响应不串台 → 结项后入口收起（含编辑）、加任务有提示、任务拒改拒删 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表 → 页面改名、页面删除进回收站、恢复后回到列表', async ({ page }) => {
   test.setTimeout(180_000)
   const sfx = runSuffix()
   const name = `${PREFIX}${sfx}`
@@ -60,6 +64,7 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
   const nameB = `${PREFIX}翻页${sfx}`   // 停在第 2 页时新建的那个
   const taskA = `${TASK_PREFIX}甲${sfx}`
   const taskB = `${TASK_PREFIX}乙${sfx}`
+  const taskB2 = `${TASK_PREFIX}乙改${sfx}`   // 任务乙编辑后的标题
   await login(page)
   const headers = await authHeaders(page)
 
@@ -114,6 +119,9 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
 
   try {
     await apiData(page, 'POST', '/api/v1/projects', '建项目丙', headers, { name: nameC })   // 「不串台」里后点的那个（没有任务）
+    // 负责人用的另一个用户要先建好：新建 / 编辑弹窗与任务编辑弹窗都是在打开那一刻拉用户清单的
+    OWNER_ID = (await apiData(page, 'POST', '/api/v1/users', '建负责人用户', headers,
+      { username: ownerName, password: 'Probe12345', displayName: `项目负责人的探针${sfx}`, roleIds: [] })).id as number
     await page.goto('/project')
     await expect(page.getByText('← 选择一个项目查看任务')).toBeVisible()   // 没选中项目：右侧是引导文案
 
@@ -126,13 +134,27 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     await expect(modal).toBeVisible()
     expect(since(mark, /^POST \/api\/v1\/projects$/), '名称为空时不应发出创建请求').toBe(0)
 
-    // ================= 新建：编号由后端取号 =================
+    // ================= 新建：负责人与计划起止（2026-12-27 批补上）；日期倒挂在表单拦下；编号由后端取号 =================
     await formItem(modal, '项目名称').locator('input').fill(name)
     await formItem(modal, '描述').locator('textarea').fill(desc)
+    // 此前新建表单没有计划起止（也就没有这道行内校验）：倒挂的日期只能等接口拒
+    await pickDate(modal, '计划开始', '2026-12-01')
+    await pickDate(modal, '计划结束', '2026-11-01')   // 结束早于开始
+    mark = reqLog.length
+    await modal.locator('.ant-btn-primary').click()
+    await expect(modal.locator('.ant-form-item-explain-error')).toHaveText('计划结束日期不能早于开始日期')
+    expect(since(mark, /^POST \/api\/v1\/projects$/), '起止倒挂时不应发出创建请求').toBe(0)
+    await pickDate(modal, '计划结束', '2026-12-31')
+    await expect(modal.locator('.ant-form-item-explain-error')).toHaveCount(0)
+    // 下拉是虚拟列表：开发库里已有十来个用户，新建的排在渲染窗口之外——在搜索框里键入把它筛出来再点
+    await pickOptionBySearch(page, formItem(modal, '负责人'), ownerName, ownerShown)
     mark = reqLog.length
     const creating = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/projects'))   // 先挂监听再点，免得响应抢在监听前回来
     await modal.locator('.ant-btn-primary').click()
-    const created = await okData(await creating, '新建项目') as Project
+    const createdRaw = await creating
+    expect(createdRaw.request().postDataJSON(), '新建请求体 = 全量字段（负责人 / 计划起止）')
+      .toEqual({ name, description: desc, ownerId: OWNER_ID, plannedStart: '2026-12-01', plannedEnd: '2026-12-31' })
+    const created = await okData(createdRaw, '新建项目') as Project
     ID = created.id
     await expect(modal).toBeHidden()
     expect(created.projectNumber, '接口应返回项目编号').not.toBe('')
@@ -140,13 +162,12 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     const item = projectItem(page, name)
     await expect(item).toContainText(created.projectNumber)
     await expect(item).toContainText(desc)
+    await expect(item).toContainText('计划：2026-12-01 ~ 2026-12-31')   // 列表项带出计划区间
     const listed = (await listAll()).find((p) => p.id === ID)
     expect(listed, '接口侧：新建的项目应出现在列表里').toMatchObject({ name, status: 'ACTIVE', projectNumber: created.projectNumber })
+    expect(await detail(), '接口侧：负责人与计划起止都落了').toMatchObject({ ownerId: OWNER_ID, plannedStart: '2026-12-01', plannedEnd: '2026-12-31' })
 
     // ================= 编辑：名称留白 / 起止倒挂在表单拦下、不发请求；保存发全量字段 =================
-    // 换负责人用的另一个用户要先建好：页面是在打开编辑弹窗那一刻去拉负责人清单的
-    OWNER_ID = (await apiData(page, 'POST', '/api/v1/users', '建负责人用户', headers,
-      { username: ownerName, password: 'Probe12345', displayName: `项目负责人的探针${sfx}`, roleIds: [] })).id as number
     mark = reqLog.length
     await item.getByText('编辑', { exact: true }).click()
     const editModal = modalTitled(page, `编辑项目 ${created.projectNumber}`)
@@ -259,6 +280,61 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     const redo = await page.request.post(`/api/v1/projects/tasks/${a.id}/move`, { headers, data: { status: 'DOING' } })
     expect((await redo.json()).code, '已完成 → 进行中不合法，接口应拒绝').not.toBe(0)
 
+    // ================= 任务编辑：标题留白拦下；保存发全量字段（执行人 / 截止日期）；进行中的任务也能改、状态不变 =================
+    // （2026-12-27 批：此前任务只有添加与流转——标题写错了没法改、建多了没法删）
+    const rowB = taskRow(card, taskB)
+    await rowB.getByText('编辑', { exact: true }).click()
+    const taskModal = modalTitled(page, `编辑任务 #${b.id}`)
+    await expect(taskModal).toBeVisible()
+    await expect(formItem(taskModal, '任务标题').locator('input'), '弹窗带出原值').toHaveValue(taskB)
+    await formItem(taskModal, '任务标题').locator('input').fill('   ')
+    mark = reqLog.length
+    await taskModal.getByRole('button', { name: /^保\s*存$/ }).click()
+    await expect(taskModal.locator('.ant-form-item-explain-error')).toHaveText('请输入标题')
+    expect(since(mark, /^PUT /), '标题留白时不应发出编辑请求').toBe(0)
+    await formItem(taskModal, '任务标题').locator('input').fill(taskB2)
+    await pickOptionBySearch(page, formItem(taskModal, '执行人'), ownerName, ownerShown)
+    await pickDate(taskModal, '截止日期', '2026-12-31')
+    const puttingTask = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/v1/projects/tasks/${b.id}`)
+    await taskModal.getByRole('button', { name: /^保\s*存$/ }).click()
+    const putTaskRaw = await puttingTask
+    expect(putTaskRaw.request().postDataJSON(), '任务编辑请求体 = 全量字段').toEqual({ title: taskB2, assigneeId: OWNER_ID, dueDate: '2026-12-31' })
+    expect(await okData(putTaskRaw, '编辑任务'), '接口返回的就是编辑后的任务')
+      .toMatchObject({ id: b.id, projectId: ID, title: taskB2, assigneeId: OWNER_ID, dueDate: '2026-12-31', status: 'TODO' })
+    await expect(taskModal).toBeHidden()
+    await expect(notice(page, '任务已更新')).toBeVisible()
+    await expect(taskRow(card, taskB2).locator('.ant-tag')).toHaveText('TODO')
+    await expect(taskRow(card, taskB)).toHaveCount(0)
+    expect((await tasks()).find((t) => t.id === b.id), '接口侧：标题 / 执行人 / 截止日期落库、状态不变')
+      .toMatchObject({ title: taskB2, assigneeId: OWNER_ID, dueDate: '2026-12-31', status: 'TODO' })
+    // 已完成的任务也能改（只改截止日期：执行人没填发 null——整体覆盖），状态不变
+    await rowA.getByText('编辑', { exact: true }).click()
+    const taskModalA = modalTitled(page, `编辑任务 #${a.id}`)
+    await pickDate(taskModalA, '截止日期', '2027-01-15')
+    const puttingA = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/v1/projects/tasks/${a.id}`)
+    await taskModalA.getByRole('button', { name: /^保\s*存$/ }).click()
+    expect((await puttingA).request().postDataJSON(), '没填的可选项发 null').toEqual({ title: taskA, assigneeId: null, dueDate: '2027-01-15' })
+    await expect(taskModalA).toBeHidden()
+    await expect(taskRow(card, taskA).locator('.ant-tag'), '已完成的任务改完仍是已完成').toHaveText(['DONE', '已完成'])
+
+    // ================= 任务删除：取消不发请求；确认后行消失、其余任务不受影响 =================
+    const taskPop = page.locator('.ant-popconfirm:visible').filter({ hasText: '删除该任务？' })
+    mark = reqLog.length
+    await rowA.getByText('删除', { exact: true }).click()
+    await expect(taskPop).toBeVisible()
+    await taskPop.getByRole('button', { name: /取\s*消$/ }).click()
+    await page.waitForTimeout(300)
+    expect(since(mark, /^DELETE /), '取消不应发出删除请求').toBe(0)
+    await expect(taskRow(card, taskA)).toHaveCount(1)
+    const deletingTask = page.waitForResponse((r) => r.request().method() === 'DELETE' && new URL(r.url()).pathname === `/api/v1/projects/tasks/${a.id}`)
+    await rowA.getByText('删除', { exact: true }).click()
+    await taskPop.getByRole('button', { name: /^删\s*除$/ }).click()
+    await okData(await deletingTask, '删除任务')
+    await expect(notice(page, '任务已删除')).toBeVisible()
+    await expect(taskRow(card, taskA)).toHaveCount(0)
+    await expect(taskRow(card, taskB2)).toHaveCount(1)
+    expect((await tasks()).map((t) => t.id), '接口侧：只剩乙').toEqual([b.id])
+
     // ================= 先点甲再点丙：甲的任务响应晚到，不盖掉丙的 =================
     // 把本项目（甲）的任务响应扣住：点开它之后再点开丙，丙的面板要立刻出来；放行之后丙的面板仍是丙的（没有任务）
     let release = () => {}
@@ -280,10 +356,10 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     await expect(cardC.locator('.ant-list-item'), '晚到的甲的任务不能显示到丙的面板里').toHaveCount(0)
     await page.unroute(`**/api/v1/projects/${ID}/tasks`)
 
-    // ================= 重新打开：任务与状态都在 =================
+    // ================= 重新打开：任务与状态都在（甲已删除，只剩编辑过的乙） =================
     await item.getByText('打开', { exact: true }).click()
-    await expect(taskRow(card, taskA)).toContainText('已完成')
-    await expect(taskRow(card, taskB).locator('.ant-tag')).toHaveText('TODO')
+    await expect(taskRow(card, taskB2).locator('.ant-tag')).toHaveText('TODO')
+    await expect(taskRow(card, taskA)).toHaveCount(0)
 
     // ================= 编辑弹窗关掉再打开另一个项目：带出的是后打开那个的值 =================
     // 表单仓库跨弹窗留存：此前关掉丙再打开甲，标题是甲的、字段带出的还是丙的，一保存就写错项目（独立审查处置时探针坐实）
@@ -335,9 +411,27 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     await addBtn.click()
     expect((await (await rejected).json()).code, '接口侧：已结项项目不能添加任务').not.toBe(0)
     await expect(notice(page, '已结项项目不能添加任务')).toBeVisible()
-    await expect(card.locator('.ant-list-item'), '被拒的任务不出现').toHaveCount(2)
+    await expect(card.locator('.ant-list-item'), '被拒的任务不出现').toHaveCount(1)
     await expect(card.getByPlaceholder('新任务标题')).toHaveValue(taskC)   // 失败不清输入
-    expect((await tasks()).length, '接口侧：任务数不变').toBe(2)
+    expect((await tasks()).length, '接口侧：任务数不变').toBe(1)
+
+    // 已结项项目的任务：接口拒改拒删（与加任务同口径），页面把原因提示出来、任务还在
+    const editClosedTask = await page.request.put(`/api/v1/projects/tasks/${b.id}`, { headers, data: { title: '结项后改任务' } })
+    expect((await editClosedTask.json()).code, '接口侧：已结项项目不能编辑任务').not.toBe(0)
+    const deleteClosedTask = await page.request.delete(`/api/v1/projects/tasks/${b.id}`, { headers })
+    expect((await deleteClosedTask.json()).code, '接口侧：已结项项目不能删除任务').not.toBe(0)
+    const rowB2 = taskRow(card, taskB2)
+    await rowB2.getByText('编辑', { exact: true }).click()
+    const closedTaskModal = modalTitled(page, `编辑任务 #${b.id}`)
+    await closedTaskModal.getByRole('button', { name: /^保\s*存$/ }).click()
+    await expect(notice(page, '已结项项目不能编辑任务')).toBeVisible()
+    await expect(closedTaskModal, '被拒时弹窗不关').toBeVisible()
+    await closedTaskModal.getByRole('button', { name: /^取\s*消$/ }).click()
+    await expect(closedTaskModal).toBeHidden()
+    await rowB2.getByText('删除', { exact: true }).click()
+    await taskPop.getByRole('button', { name: /^删\s*除$/ }).click()
+    await expect(notice(page, '已结项项目不能删除任务')).toBeVisible()
+    await expect(taskRow(card, taskB2), '被拒的任务还在').toHaveCount(1)
 
     // ================= 停在第 2 页新建：成功后回到第 1 页 =================
     const total = (await apiData(page, 'GET', '/api/v1/projects?page=1&pageSize=10', '查项目总数', headers)).total as number
@@ -386,7 +480,7 @@ test('骨架23：项目管理——空名称不发请求 → 新建（编号由�
     await expect(row).toBeHidden()
     expect((await trashed()).some((t) => t.id === ID), '恢复后不应再出现在回收列表').toBe(false)
     expect(await detail(), '恢复后回到主档，状态还是已结项').toMatchObject({ id: ID, name, status: 'CLOSED' })
-    expect((await tasks()).map((t) => t.title), '恢复后任务行还在').toEqual([taskA, taskB])
+    expect((await tasks()).map((t) => t.title), '恢复后任务行还在').toEqual([taskB2])
 
     await page.goto('/project')
     await expect(projectItem(page, name).locator('.ant-tag')).toHaveText('已结项')

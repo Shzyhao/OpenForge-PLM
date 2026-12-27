@@ -1,0 +1,21 @@
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('./client', () => ({ del: vi.fn(), get: vi.fn(), post: vi.fn(), put: vi.fn(), upload: vi.fn() }))
+
+import { INDEX_TIMEOUT_MS, createKnowledge, updateKnowledge } from './knowledge'
+import { post, put } from './client'
+
+/** 知识条目的新建 / 编辑要在接口侧按片调模型建索引（最多 32 片）：超时与上传同一个口径。 */
+describe('knowledge api', () => {
+  it('新建 / 编辑带建索引专用的超时（120 秒；写类缺省 30 秒在在线模型下二十来片就超了——页面报失败、服务端照样落库）', async () => {
+    vi.mocked(post).mockResolvedValue({ id: 1 } as never)
+    vi.mocked(put).mockResolvedValue({ id: 1 } as never)
+
+    await createKnowledge({ title: '标题', content: '正文' })
+    await updateKnowledge(1, { title: '标题', content: '正文' })
+
+    expect(INDEX_TIMEOUT_MS).toBe(120_000)
+    expect(vi.mocked(post).mock.calls[0][2]).toEqual({ timeoutMs: INDEX_TIMEOUT_MS })
+    expect(vi.mocked(put).mock.calls[0][2]).toEqual({ timeoutMs: INDEX_TIMEOUT_MS })
+  })
+})
