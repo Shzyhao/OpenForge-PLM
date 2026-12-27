@@ -9,6 +9,7 @@ import { apiData, authHeaders, login, okData, optionTexts } from './helpers'
  *   页头 / 定制标记 / 字段顺序都是接口返回的；
  * - 有未保存修改时切页签先确认：「留在本页」修改还在，「放弃并切换」才切（此前直接切走，改了一半的布局说没就没）；
  * - 设计列表布局（上移 / 隐藏 / 自定义标签 / 列宽）→ 保存：请求体就是表里的设计，标记变「已定制」；
+ *   保存在途时表格罩住、控件锁住（2026-12-27 批：此前保存期间还能改，在途时改的行被标成已保存、实际没存进去）；
  *   「保存后动态数据页即刻生效」：数据页列表的列序 / 显隐 / 标签按设计来，列宽是定值（固定布局：设了 180 就渲染成 180，
  *   合计超出卡片宽度时横向滚动——此前自动布局只把列宽当提示）；
  * - 「恢复默认」：确认后删掉这类布局的设计制品，回到默认派生（此前没有入口、也没有接口，存过一次就永远标着「已定制」）；
@@ -132,7 +133,7 @@ test.afterEach(async () => {
   }
 })
 
-test('骨架27：界面设计器——下拉只列已发布对象、自动选中第一个 → 选固定对象与接口对账、首末行没有空移键 → 有未保存修改切页签先确认 → 设计列表布局并保存（请求体 = 表里的设计）→ 数据页列表按设计渲染、列宽是定值 → 恢复默认 → 设计表单布局并保存 → 数据页弹窗按设计渲染（含跨列）→ 切页签时列表布局晚到不盖掉表单页签', async ({ page }) => {
+test('骨架27：界面设计器——下拉只列已发布对象、自动选中第一个 → 选固定对象与接口对账、首末行没有空移键 → 有未保存修改切页签先确认 → 设计列表布局并保存（请求体 = 表里的设计；在途表格罩住）→ 数据页列表按设计渲染、列宽是定值 → 恢复默认 → 设计表单布局并保存 → 数据页弹窗按设计渲染（含跨列）→ 切页签时列表布局晚到不盖掉表单页签', async ({ page }) => {
   test.setTimeout(150_000)
 
   // 开头兜底：上一轮中断时布局可能停在半截设计上——进页面之前先恢复默认（断言「初始 = 默认布局」才站得住）
@@ -280,9 +281,20 @@ test('骨架27：界面设计器——下拉只列已发布对象、自动选中
     { fieldKey: 'is_critical', visible: true },
     { fieldKey: 'installed_at', visible: false },
   ]
+  // 把保存请求扣 1.5 秒：在途期间表格罩住、控件锁住（2026-12-27 批；此前保存期间还能改——在途时改的行被响应回来的「已保存」标成已保存、实际没存进去）
+  const listUrlGlob = `**${layoutsPath(objectId, 'LIST')}`
+  await page.route(listUrlGlob, async (route) => {
+    if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 1500))
+    await route.continue()
+  })
   const putList = page.waitForResponse((r: Response) => r.request().method() === 'PUT' && new URL(r.url()).pathname === layoutsPath(objectId, 'LIST'))
   await saveBtn(page).click()
+  await expect(page.locator('.ant-card .ant-spin-container.ant-spin-blur'), '保存在途：表格罩住').toBeVisible()
+  await expect(rowOf(page, 'price').locator('td').nth(2).locator('input'), '在途时表格里的输入框锁住').toBeDisabled()
+  await expect(rowOf(page, 'price').locator('.ant-switch'), '在途时开关锁住').toBeDisabled()
+  await expect(saveBtn(page), '在途时保存键不可点').toBeDisabled()
   const putListRaw = await putList
+  await page.unroute(listUrlGlob)
   expect(putListRaw.request().postDataJSON(), '保存请求体 = 表里的设计（顺序 / 显隐 / 只带填过的属性）').toEqual({ fields: designedList })
   expect(await okData(putListRaw, '保存列表布局')).toMatchObject({ layoutType: 'LIST', customized: true, fields: designedList })
   await expect(page.locator('.ant-message-notice', { hasText: '布局已保存' }).last()).toBeVisible()

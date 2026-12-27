@@ -8,6 +8,8 @@ import { apiData, authHeaders, formItem, login, okData, pageToRow, runSuffix } f
  * - 编辑：空表单被拦下、不发请求；保存后标题 / 摘要 / 标签落库（标签留空即清空），来源 / 质量分 / 引用数不动，
  *   向量已重算（按改后的内容检索得到）；
  * - 上传：没选文件、非文本扩展名在入口拦下、不发请求；UTF-8 文本文件建成条目（来源 UPLOAD、标题默认取文件名、正文 = 文件内容）；
+ *   长文本按片建索引（2026-12-27 批）——超出分片上限的部分不进语义索引，响应带 embeddingTruncated 与两个片数、页面警示说清覆盖范围，
+ *   前面的内容按片进了索引（只出现在靠前某一段的词检索得到）；
  * - 列表项「删除」：取消不发请求；确认后进回收站（检索不到），恢复后回到列表；
  * - 新建 → 摘要取正文首行、来源是手工录入、初始 60 分（3 星）0 引用；
  * - 只有空白的搜索不发请求；回车触发检索；
@@ -47,7 +49,7 @@ const topHit = (page: Page) =>
 
 const pct = (score: number) => `${(score * 100).toFixed(0)}%`   // 页面显示检索分数的写法
 
-test('骨架24：知识库——空表单不发请求 → 新建（摘要取首行、60 分 0 引用）→ 空搜索不发请求 → 语义检索（分数 / 摘要 = 接口）→ 连点「有帮助」只提交一次、列表跟着刷新 → 无帮助 → 晚到的检索响应不串台 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表且重新检索得到 → 上传文本文件（入口拦截 / 来源 UPLOAD / 标题取文件名）→ 编辑（摘要 / 标签重算、质量分不动、向量已重算）→ 页面删除进回收站、恢复后回到列表', async ({ page }) => {
+test('骨架24：知识库——空表单不发请求 → 新建（摘要取首行、60 分 0 引用）→ 空搜索不发请求 → 语义检索（分数 / 摘要 = 接口）→ 连点「有帮助」只提交一次、列表跟着刷新 → 无帮助 → 晚到的检索响应不串台 → 第 2 页新建回到第 1 页 → 接口软删进回收站、恢复后回到列表且重新检索得到 → 上传文本文件（入口拦截 / 来源 UPLOAD / 标题取文件名 / 长文本分片与截断警示）→ 编辑（摘要 / 标签重算、质量分不动、向量已重算）→ 页面删除进回收站、恢复后回到列表', async ({ page }) => {
   test.setTimeout(180_000)
   const sfx = runSuffix()
   const token = `kb${sfx}`   // 只出现在本轮条目里的词：检索它，本轮条目必在前几条
@@ -312,6 +314,33 @@ test('骨架24：知识库——空表单不发请求 → 新建（摘要取首�
     const uploadRow = entryRow(page, uploadTitle)
     await expect(uploadRow).toContainText('UPLOAD')
     await expect(uploadRow).toContainText(firstLine)
+
+    // ================= 长文本上传：正文按片建索引；超出分片上限的部分不进索引，页面警示、说清覆盖范围（2026-12-27 批） =================
+    // 此前整段正文只出一个向量：超过模型输入上限就调用失败、退回词袋。300 行、每行 120 个字符上下（约 3.6 万字符）：
+    // 按 800 字符一片约 60 片，远超单条目 32 片的上限；第 5 段里放一个独有词——它在前 32 片覆盖的范围内。
+    // 填充用互不相同的汉字：同一个字重复几百次的话，离线词袋里它在片的向量中占大头，独有词的权重被压到检索阈值以下
+    const longTitle = `${PREFIX}长文${sfx}`
+    const tokenEarly = `ke${sfx}`
+    const longLines = Array.from({ length: 300 }, (_, i) =>
+      `第${String(i + 1).padStart(3, '0')}段 `
+      + Array.from({ length: 115 }, (_, j) => String.fromCodePoint(0x4E00 + ((i * 131 + j * 37) % 3000))).join('')
+      + (i === 4 ? ` ${tokenEarly} ${tokenEarly} ${tokenEarly} ${tokenEarly}` : ''))
+    await page.getByRole('button', { name: '上传文本' }).click()
+    const longModal = modalTitled(page, '上传文本文件')
+    await longModal.locator('input[type="file"]').setInputFiles({ name: `${longTitle}.txt`, mimeType: 'text/plain', buffer: Buffer.from(longLines.join('\n'), 'utf8') })
+    await formItem(longModal, '标题').locator('input').fill(longTitle)
+    const uploadingLong = page.waitForResponse((r) => r.url().endsWith('/api/v1/knowledge/items/upload') && r.request().method() === 'POST')
+    await longModal.locator('.ant-btn-primary').click()
+    const uploadedLong = await okData(await uploadingLong, '上传长文本') as Item & {
+      embeddingTruncated?: boolean; embeddingIndexedChunks?: number; embeddingTotalChunks?: number
+    }
+    expect(uploadedLong.embeddingTruncated, '接口返回：正文超出分片上限').toBe(true)
+    expect(uploadedLong.embeddingIndexedChunks, '只给前 32 片建了索引').toBe(32)
+    expect(uploadedLong.embeddingTotalChunks, '本来该有的片数远超上限').toBeGreaterThan(32)
+    await expect(longModal).toBeHidden()
+    await expect(notice(page, `已上传：${longTitle}。正文较长：语义索引只建了前 32 片（共 ${uploadedLong.embeddingTotalChunks} 片），后面的内容语义检索可能命不中`)).toBeVisible()
+    // 前面的内容按片进了索引：只出现在第 5 段里的词检索得到这一条
+    expect((await search(tokenEarly)).some((h) => h.itemId === uploadedLong.id), '接口侧：前 32 片覆盖到的内容按片进了索引').toBe(true)
 
     // ================= 编辑：空表单被拦下、不发请求；保存后摘要 / 标签重算，来源 / 质量分 / 引用数不动 =================
     const title2 = `${PREFIX}改${sfx}`
