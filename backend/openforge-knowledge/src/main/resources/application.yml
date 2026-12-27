@@ -48,8 +48,9 @@ openforge:
     embedding:
       chunk-size: ${KNOWLEDGE_EMBED_CHUNK_SIZE:800}          # 每片的字符上限
       chunk-overlap: ${KNOWLEDGE_EMBED_CHUNK_OVERLAP:80}     # 相邻两片重叠的字符数（不超过每片上限的一半）
-      max-chunks: ${KNOWLEDGE_EMBED_MAX_CHUNKS:32}           # 单条目最多建多少片（每片是一次模型调用）
+      max-chunks: ${KNOWLEDGE_EMBED_MAX_CHUNKS:32}           # 单条目最多建多少片（按批调模型，默认每批 32 片 = 一次调用）
       call-budget-seconds: ${KNOWLEDGE_EMBED_CALL_BUDGET_SECONDS:60}   # 单条目调模型的总时间预算：过了，余下的片退回词袋并报降级（最长再加一次在途调用约 30 秒，页面超时 120 秒）
+      batch-size: ${KNOWLEDGE_EMBED_BATCH_SIZE:32}           # 一次向模型请求送几片（OpenAI 兼容 /embeddings 的 input 数组；默认 32 = 单条目上限，通常一条一次调用；模型有批量上限的调小）
   security:
     auth-base-url: ${AUTH_SERVICE_URI:http://localhost:8081}
     internal-token: ${INTERNAL_TOKEN:openforge-internal-dev-token}

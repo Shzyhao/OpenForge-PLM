@@ -28,6 +28,18 @@ export interface SearchHit {
   score: number
 }
 
+/** 重建索引的状态 / 结果（异步执行；页面轮询直到 running=false）。
+ *  total 开始时读到的条目数；processed 已处理条数；rebuilt 成功；degraded / truncated 其中降级 / 截断的；failed 失败 / 被并发改掉的。 */
+export interface ReindexStatus {
+  running: boolean
+  total: number
+  processed: number
+  rebuilt: number
+  degraded: number
+  truncated: number
+  failed: number
+}
+
 export function fetchKnowledge(params: { page?: number; pageSize?: number; keyword?: string }): Promise<PageData<KnowledgeItem>> {
   const q = new URLSearchParams()
   if (params.page) q.set('page', String(params.page))
@@ -73,6 +85,17 @@ export async function uploadKnowledge(file: File, title?: string, tags?: string)
 
 export function searchKnowledge(q: string, topK = 5): Promise<SearchHit[]> {
   return get<SearchHit[]>(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}&topK=${topK}`)
+}
+
+/** 开始重建当前租户全部知识条目的语义索引（2026-12-27 晚批，异步）：分片前建的整段单向量条目 / 换过模型维度后清空的条目用。
+ *  立即返回 running=true 的初始状态；进度 / 结果用 fetchReindexStatus 轮询（POST 很快返回，不需要建索引那样的 120 秒超时） */
+export function startReindex(): Promise<ReindexStatus> {
+  return post<ReindexStatus>('/api/v1/knowledge/reindex')
+}
+
+/** 查重建索引的状态 / 结果（页面轮询，直到 running=false）。 */
+export function fetchReindexStatus(): Promise<ReindexStatus> {
+  return get<ReindexStatus>('/api/v1/knowledge/reindex')
 }
 
 export function feedbackKnowledge(itemId: number, action: 'CLICK' | 'ADOPT' | 'DISMISS', queryText: string): Promise<void> {

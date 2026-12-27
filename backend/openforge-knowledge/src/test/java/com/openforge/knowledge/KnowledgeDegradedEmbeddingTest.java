@@ -69,6 +69,14 @@ class KnowledgeDegradedEmbeddingTest {
         return new EmbeddingClient.Embedding(EmbeddingClient.bagOfWords("降级标记用"), degraded);
     }
 
+    private static List<EmbeddingClient.Embedding> embeddings(List<String> texts, boolean degraded) {
+        List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+        for (int j = 0; j < texts.size(); j++) {
+            out.add(embedding(degraded));
+        }
+        return out;
+    }
+
     private ResultActions upload(String filename, String content) throws Exception {
         return mockMvc.perform(multipart("/api/v1/knowledge/items/upload")
                 .file(new MockMultipartFile("file", filename, "application/octet-stream",
@@ -97,9 +105,10 @@ class KnowledgeDegradedEmbeddingTest {
                 .thenReturn(new PermissionView(1L, "USER", List.of("USER"), List.of("knowledge:manage", "knowledge:view")));
         // 算向量（在线时是一次慢调用）不能在事务里做——占着数据库连接等模型（独立审查：编辑此前包着事务）。桩被调到时记下有没有活动事务
         List<Boolean> inTransaction = new ArrayList<>();
-        when(embeddingClient.embedReported(ArgumentMatchers.anyString())).thenAnswer(i -> {
+        when(embeddingClient.embedBatchReported(ArgumentMatchers.anyList())).thenAnswer(i -> {
             inTransaction.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-            return embedding(true);
+            List<String> texts = i.getArgument(0);
+            return embeddings(texts, true);
         });
 
         // 上传：响应带 true
@@ -121,9 +130,10 @@ class KnowledgeDegradedEmbeddingTest {
                 .andExpect(jsonPath("$.data.embeddingDegraded").value(true));
 
         // 没降级：不带这个键（契约形状不变）
-        when(embeddingClient.embedReported(ArgumentMatchers.anyString())).thenAnswer(i -> {
+        when(embeddingClient.embedBatchReported(ArgumentMatchers.anyList())).thenAnswer(i -> {
             inTransaction.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-            return embedding(false);
+            List<String> texts = i.getArgument(0);
+            return embeddings(texts, false);
         });
         KnowledgeItem fresh = knowledgeService.create("服务层新建：没降级", "正文", null, null, null, 1L);
         created.add(fresh.getId());

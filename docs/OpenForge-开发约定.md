@@ -159,10 +159,11 @@
   保存的内容、结果却显示在当前画面之下（编排画布「整链试运行」实锤：画布已改 `/unsaved`，打出去的是
   `/saved`，界面照样 SUCCESS）——入口处比对进入时的快照，有修改先保存（确认框「保存并试运行」）。
 - **下拉给得出的选项必须是后端接受的集合**：前后端各自扩展没人对齐就会留下「选了填完也永远存不上」的
-  死选项（链内步骤类型：前端 v1.22 加到五型、后端 2026-11-28 审查收窄到两型）。这类契约用 e2e 的
-  `optionTexts` 钉住。
+  死选项（链内步骤类型：前端 v1.22 加到五型、后端 2026-11-28 审查收窄到两型，2026-12-27 流程 / 编排批放开
+  SMTP 后为三型）。这类契约用 e2e 的 `optionTexts` 钉住。
 - **新增节点的显示名与保存回填后的保持一致**：回填时以 key 作名称的类型（编排步骤 `chainToFlow`），
-  新增时就把 name 缺省成 key——否则新增节点一律显示类型名，多个节点无从区分。
+  新增时就把 name 缺省成 key——否则新增节点一律显示类型名，多个节点无从区分。可选 `name` 可持久化后
+  （2026-12-27 流程 / 编排批）：空白视同缺省、与 key 同名的缺省名不写进 spec（旧链保存不凭空多字段、脏检测不扰动）。
 - **「有没有未保存修改」按将落库的内容比对**：编辑器状态里不落库的东西（显示名、`false` 与缺键等价、
   清空的表达式）会让「改了又还原」被判成未保存——比对「保存时会写出什么」（编排画布 `chainSnapshot` =
   `flowToChain` 的序列化），而不是控件状态本身。
@@ -676,6 +677,35 @@
     `.as("…")`，不是 `assertThat(actual, "desc")`；`thenAnswer` 里的 `argThat` 会先拿 null 调一次，别在里面解引用。
   - **jsdom 里 `fireEvent.change` 打在禁用的输入框上仍会改 DOM 值**（React 的 onChange 不触发）：断言 `disabled`，
     别断言值。antd 给两个汉字的按钮文案中间插空格，按角色名取用 `/删\s*除/`。
+
+  - **批量 embeddings**（2026-12-27 晚批）：OpenAI 兼容 `/embeddings` 的 `input` 可传数组——分片建索引按 `batch-size`
+    （默认 32 = 单条目上限）分批、通常一条正文一次请求。响应按条目里的 `index` 归位（别按数组顺序）；条数不符、
+    索引越界 / 重复、空向量、同一批维度不一致都按失败整批退回词袋（别半批成功）。响应解析要有真实 HTTP 桩测
+    （`com.sun.net.httpserver.HttpServer`）。
+  - **pgvector 的列维度只在显式重建里改、只升不降**（2026-12-27 晚批 + 独立审查）：列是 `vector(N)` 时不同维度不能比较、
+    `vector` 不加维度又不能建 HNSW。**别在检索 / 普通写入里按维度不一致自动改列**——在线模式下一次模型调用失败退回的
+    256 维词袋查询（或升级后配了 LLM 的第一次普通检索）会把整表旧向量清空、跨租户丢数据；普通写入更大向量抛 3007 提示
+    「先重建索引」、检索返回空并 warn；只有重建索引经 `VectorStore.ensureDimension(dim)` 显式改列，且包在同一连接事务里
+    （DROP INDEX → DELETE → ALTER 一起提交，失败 rollback），提交后才改内存里的维度并重建索引。更短的向量按列补零。
+    pgvector HNSW 上限 2000 维，超了跳过索引（顺序扫描照常）——先判 `>2000` 再 try/catch，别把其它失败也归成「超 2000」。
+    列维度可从 `pg_attribute.atttypmod` 读回（重启读回要有测试）。
+  - **存量重建类接口**（2026-12-27 晚批）：条目稍多 / 在线模型慢就会超网关 130 秒与页面 120 秒——做成异步：POST 立即返回
+    `running=true`，GET 同路径轮询进度 / 计数（页面定时轮询、卸载清定时器），单实例 `AtomicBoolean` 守卫（多实例要挪到库里；
+    全局守卫跨租户互斥要记边界）；worker 里自己设 / 清 `TenantContext`；回写 `vector_id` 按旧值做条件更新（`.eq` / `isNull`）——
+    期间被编辑 / 删除的条目回写 0 行就丢弃新的一组向量；单条异常计 failed 不拦其余；回收站里的条目不重建。
+  - **部署里同一配置的单一来源**（2026-12-27 晚批）：Helm 的 `javaEnv` 读 `aiGateway.llm.baseUrl` / `apiKey`（与 AI 网关
+    同源，别再复制一份 global）；compose 的 `java-env` 锚点一处改就覆盖所有 java 服务。**敏感配置按需下发**：LLM API key
+    只给带 knowledge 模块的服务（compose 的 mono / knowledge、Helm 用 `if eq .name "knowledge"`），别进共享 `java-env`。
+    `.env.example`、compose、Helm 三处同步 + 值有默认值；本机没有 helm，静态核对模板的取值路径并在汇报里写明未被 helm 校验。
+  - **契约快照不设域的场景**：返回计数 / 时间随环境变化且会重写全部条目向量的端点（重建索引）不设快照域，由集成测试 +
+    e2e 钉；已有相关域用 `ONLY=` 重抓一遍确认逐字节不变即可。
+  - **链内步骤的上下文占位符豁免只给链步骤**（2026-12-27 流程 / 编排批）：`parseSmtpEmail` 增 `chainContext` 参数
+    （3 参旧签名给单步，仍按 `parameterSchema` 严格声明；`ChainSpecs` 与运行期 `ConnectorRuntime.parseSpec` 传 true）。
+    运行期与设计态是两处解析入口（`ConnectorDefinitionService` → `ChainSpecs.parse`；`ChainSpecs` → `ConnectorRuntime.executeCore`）
+    ——只改设计态会出现「保存 / 发布通过、试运行报占位符未声明」，两段都要有用例，并补一条撤钉变体。
+  - **链内 SMTP 步骤复用单步的 SPI 与安全边界**：仍走 `ConnectorRuntime.executeCore`（`EgressGuard.checkHost` 白名单 / 私网、
+    凭据解析、`EmailConnector` 二次 host 校验 / 主题 `singleLine` / 错误脱敏）；e2e 可用进程内最小 SMTP 桩
+    （`node:net` 接 DATA 原文）零外部依赖验真发信（2026-12-27 流程 / 编排批骨架14）。
 
 ## 六、环境与构建纪律
 

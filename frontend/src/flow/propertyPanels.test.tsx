@@ -4,8 +4,8 @@ import { NODE_PANEL_SLOTS } from './propertyPanels'
 import type { FlowDef, FlowNode } from './flowModel'
 
 /**
- * 编排步骤面板契约（编排画布 e2e 首跑实纱回钉，2026-12-06）：
- * - 步骤类型只给链内支持的两型——后端 ChainSpecs.parse 的契约，其余类型保存即被拒（6006）。
+ * 编排步骤面板契约（编排画布 e2e 首跑实纱回钉，2026-12-06；2026-12-27 链内放开 SMTP_EMAIL）：
+ * - 步骤类型只给链内支持的三型——后端 ChainSpecs.parse 的契约，其余类型保存即被拒（6006）。
  *   此前下拉多列了通知三型，选了填完也永远存不上；
  * - 面板改动须「应用到步骤」才写入节点：已配置的步骤同样常驻提示（此前只在 spec 为空时提示，
  *   骨架自带的占位步骤改了直接关抽屉，改动无声丢弃）。
@@ -28,14 +28,14 @@ function renderStep(node: Partial<FlowNode>) {
 }
 
 describe('编排步骤面板', () => {
-  it('步骤类型只给链内支持的两型（后端 ChainSpecs 契约）', async () => {
+  it('步骤类型只给链内支持的三型（后端 ChainSpecs 契约）', async () => {
     renderStep({})
     // 步骤类型 Select 在带文字的 <label> 里（不是 Form.Item，label 无 for）
     const selector = screen.getByText('步骤类型').closest('label')!.querySelector('.ant-select-selector')!
     fireEvent.mouseDown(selector)
     await waitFor(() => expect(document.querySelectorAll('.ant-select-item-option').length).toBeGreaterThan(0))
     expect([...document.querySelectorAll('.ant-select-item-option')].map((el) => el.textContent))
-      .toEqual(['HTTP/REST 接口', '数据库直连（只读）'])
+      .toEqual(['HTTP/REST 接口', '数据库直连（只读）', '邮件通知（SMTP）'])
   })
 
   it('未配置的步骤提示先配置；已配置的步骤常驻提示「应用到步骤」才写入、关抽屉不保存', async () => {

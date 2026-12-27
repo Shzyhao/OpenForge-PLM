@@ -143,8 +143,9 @@ const STEP: NodeBehavior = {
   canBeConnectTarget: true, hasOutgoingEdge: true, requiresExactlyOneOutEdge: true,
   expandsRules: true, layoutUsesRules: true, branchAnchor: true,
   summary: (n) => String(n.stepType ?? '未配置类型'),
-  // 显示名缺省取 key：保存回填时 chainToFlow 以 key 作名称（spec 不存 name），新增即对齐——
-  // 否则新增节点一律显示「步骤」，多个未命名步骤在画布上无从区分，分支弹窗也只写「目标：步骤」
+  // 显示名缺省取 key：旧链 spec 无 name 时 chainToFlow 以 key 作名称，新增即对齐——
+  // 否则新增节点一律显示「步骤」，多个未命名步骤在画布上无从区分，分支弹窗也只写「目标：步骤」；
+  // 用户改名后走步骤的可选 name 字段落库（flowToChain 写、chainToFlow 读）
   defaults: (_def, id) => ({ name: id, stepType: 'HTTP_REST', stepSpec: {}, stepParams: {} }),
   ruleTargetCheck: (to) => (to.type === 'STEP'
     ? null : '分支只能指向步骤节点（「开始/结束」不能作为分支目标）'),

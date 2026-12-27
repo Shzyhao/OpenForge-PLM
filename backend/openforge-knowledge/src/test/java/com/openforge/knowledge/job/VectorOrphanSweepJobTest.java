@@ -12,6 +12,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -50,9 +52,15 @@ class VectorOrphanSweepJobTest {
 
     @BeforeEach
     void realIndexerOverMocks() {
-        // 宽松打桩：有的用例会把它改写成「调模型失败」，这一条桩在那条用例里用不上
-        lenient().when(embeddingClient.embedReported(anyString()))
-                .thenReturn(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], false));
+        // 宽松打桩（各片合并成一次批量请求）：有的用例会把它改写成「调模型失败」，这一条桩在那条用例里用不上
+        lenient().when(embeddingClient.embedBatchReported(anyList())).thenAnswer(i -> {
+            List<String> texts = i.getArgument(0);
+            List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+            for (int j = 0; j < texts.size(); j++) {
+                out.add(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], false));
+            }
+            return out;
+        });
     }
 
     private Map<String, Object> item(long id, long tenantId, String vectorId) {
@@ -64,7 +72,7 @@ class VectorOrphanSweepJobTest {
     }
 
     private KnowledgeIndexer indexer() {
-        return new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 60);
+        return new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 60, 32);
     }
 
     @Test
@@ -206,34 +214,66 @@ class VectorOrphanSweepJobTest {
     @Test
     @DisplayName("调模型的时间预算用完：余下的片不再调模型（直接退回词袋），结果标降级；预算 0 即一片都不调")
     void stopsCallingModelWhenTimeBudgetRunsOut() {
-        KnowledgeIndexer noBudget = new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 0);
+        KnowledgeIndexer noBudget = new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 0, 32);
         KnowledgeIndexer.Indexed result = noBudget.index(7L, "标题", "字".repeat(100) + "\n" + "词".repeat(100));
 
         assertThat(result.indexedChunks()).isEqualTo(1);
         assertThat(result.degraded()).isTrue();
-        verify(embeddingClient, never()).embedReported(anyString());
+        verify(embeddingClient, never()).embedBatchReported(anyList());
         // 片照旧写进了向量库（退回词袋的片也要能被离线词袋检索到）
         verify(vectorStore, times(1)).add(anyLong(), anyString(), any(float[].class));
     }
 
     @Test
-    @DisplayName("模型连着失败：后面的片不再调模型（直接退回词袋），结果标降级")
+    @DisplayName("模型连着失败（每批一片时）：连着 3 片不通后，余下的片不再调模型（直接退回词袋），结果标降级")
     void stopsCallingModelAfterConsecutiveFailures() {
-        when(embeddingClient.embedReported(anyString()))
-                .thenReturn(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], true));
-        // 每行 100 个字符、共 10 行：分 2 片（上限 800 / 重叠 80）——不到连续失败的门槛，两片都调了模型
-        KnowledgeIndexer.Indexed shortResult = indexer().index(7L, "标题", "字".repeat(100) + "\n" + "词".repeat(100));
+        when(embeddingClient.embedBatchReported(anyList())).thenAnswer(i -> {
+            List<String> texts = i.getArgument(0);
+            List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+            for (int j = 0; j < texts.size(); j++) {
+                out.add(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], true));
+            }
+            return out;
+        });
+        // 每批 1 片：短正文 1 片失败（1 < 3，照常调了模型）
+        KnowledgeIndexer oneByOne = new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 60, 1);
+        KnowledgeIndexer.Indexed shortResult = oneByOne.index(7L, "标题", "字".repeat(100) + "\n" + "词".repeat(100));
         assertThat(shortResult.indexedChunks()).isEqualTo(1);
-        // 20 行：约 3 片——连着 3 片都失败，第 4 片起不再调模型
+        // 长正文：凑够 3 片连续失败后，第 4 片起不再调模型
         StringBuilder longText = new StringBuilder();
         for (int i = 0; i < 40; i++) {
             longText.append("字".repeat(100)).append('\n');
         }
-        KnowledgeIndexer.Indexed result = indexer().index(7L, "标题", longText.toString());
+        KnowledgeIndexer.Indexed result = oneByOne.index(7L, "标题", longText.toString());
         assertThat(result.totalChunks()).isGreaterThan(KnowledgeIndexer.FAIL_FAST_AFTER);
-        verify(embeddingClient, times(KnowledgeIndexer.FAIL_FAST_AFTER + 1)).embedReported(anyString());
+        verify(embeddingClient, times(KnowledgeIndexer.FAIL_FAST_AFTER + 1)).embedBatchReported(anyList());
         assertThat(result.degraded()).isTrue();
         // 片数照旧全部写进了向量库（退回词袋的片也要能被离线词袋检索到）
         verify(vectorStore, times(result.totalChunks() + shortResult.totalChunks())).add(anyLong(), anyString(), any(float[].class));
+    }
+
+    @Test
+    @DisplayName("批量请求失败（默认每批 32 片）：一批里的片全算失败、后面的片不再调模型，整条退回词袋")
+    void oneFailedBatchStopsFurtherModelCalls() {
+        when(embeddingClient.embedBatchReported(anyList())).thenAnswer(i -> {
+            List<String> texts = i.getArgument(0);
+            List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+            for (int j = 0; j < texts.size(); j++) {
+                out.add(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], true));
+            }
+            return out;
+        });
+        // 100 行、每行 100 字符：约 13 片；每批 4 片——首批 4 片全失败（4 ≥ 3）就不再调后面的批次
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 100; i++) {
+            text.append("字".repeat(100)).append('\n');
+        }
+        KnowledgeIndexer batched = new KnowledgeIndexer(embeddingClient, vectorStore, 800, 80, 32, 60, 4);
+        KnowledgeIndexer.Indexed result = batched.index(7L, "标题", text.toString());
+
+        assertThat(result.totalChunks()).isGreaterThan(8);
+        verify(embeddingClient, times(1)).embedBatchReported(anyList());
+        assertThat(result.degraded()).isTrue();
+        verify(vectorStore, times(result.totalChunks())).add(anyLong(), anyString(), any(float[].class));
     }
 }

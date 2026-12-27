@@ -10,6 +10,8 @@ import { autoLayout, type FlowDef, type FlowNode, type RuleDef } from './flowMod
 interface StepRaw {
   key: string
   type: string
+  /** 可选显示名（旧链无此字段 → 以 key 显示；空串同无） */
+  name?: string
   spec?: Record<string, unknown>
   params?: Record<string, unknown>
   continueOnError?: boolean
@@ -41,8 +43,9 @@ export function chainToFlow(spec: Record<string, unknown>): FlowDef {
   const nodes: FlowNode[] = [{ id: START_ID, type: 'START', x: 40, y: 80 }]
   steps.forEach((s, i) => {
     const rules = rulesByFrom.get(s.key)
+    const stepName = typeof s.name === 'string' ? s.name.trim() : ''
     nodes.push({
-      id: s.key, type: 'STEP', name: s.key,
+      id: s.key, type: 'STEP', name: stepName || s.key,
       stepType: s.type, stepSpec: s.spec ?? {}, stepParams: s.params ?? {},
       continueOnError: s.continueOnError,
       ...(rules ? { rules } : {}),
@@ -119,6 +122,9 @@ export function flowToChain(def: FlowDef): Record<string, unknown> {
       spec: (n.stepSpec ?? {}) as Record<string, unknown>,
       params: (n.stepParams ?? {}) as Record<string, unknown>,
     }
+    // 显示名与 key 相同时不写（旧链保持原样与省存储；改名才落可选 name 字段）
+    const stepName = n.name?.trim()
+    if (stepName && stepName !== n.id) step.name = stepName
     if (n.continueOnError) step.continueOnError = true
     if (n.x !== undefined) step.x = n.x
     if (n.y !== undefined) step.y = n.y

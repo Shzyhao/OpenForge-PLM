@@ -30,7 +30,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -103,10 +105,16 @@ class KnowledgeChunkingIntegrationTest {
         return sb.toString();
     }
 
-    /** 桩 = 离线词袋：每片的向量就是送进来的这段文字的词袋，查询向量是查询词的词袋。 */
+    /** 桩 = 离线词袋：每片的向量就是送进来的这段文字的词袋（一次批量请求里按输入顺序逐段返回），查询向量是查询词的词袋。 */
     private void offlineBagOfWords() {
-        when(embeddingClient.embedReported(anyString())).thenAnswer(i ->
-                new EmbeddingClient.Embedding(EmbeddingClient.bagOfWords(i.getArgument(0)), false));
+        when(embeddingClient.embedBatchReported(anyList())).thenAnswer(i -> {
+            List<String> texts = i.getArgument(0);
+            List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+            for (String text : texts) {
+                out.add(new EmbeddingClient.Embedding(EmbeddingClient.bagOfWords(text), false));
+            }
+            return out;
+        });
         when(embeddingClient.embed(anyString())).thenAnswer(i -> EmbeddingClient.bagOfWords(i.getArgument(0)));
     }
 
@@ -145,7 +153,7 @@ class KnowledgeChunkingIntegrationTest {
     }
 
     @Test
-    @DisplayName("长正文按片建索引：每片送一次模型、每片不超过上限、片首带标题；向量库里基号#0 … 基号#n-1 齐全；靠后的段落也进了索引")
+    @DisplayName("长正文按片建索引：各片合并成一次批量请求（每片不超过上限、片首带标题）；向量库里基号#0 … 基号#n-1 齐全；靠后的段落也进了索引")
     void everyChunkIsIndexedWithinLimit() {
         offlineBagOfWords();
         String content = paragraphs(60);
@@ -154,10 +162,14 @@ class KnowledgeChunkingIntegrationTest {
 
         KnowledgeItem item = tracked(knowledgeService.create("分片索引", content, "分片", null, null, 1L));
 
-        ArgumentCaptor<String> texts = ArgumentCaptor.forClass(String.class);
-        verify(embeddingClient, times(expected.size())).embedReported(texts.capture());
+        // 默认每批 32 片 = 单条目上限：12 片一次请求送完（2026-12-27 晚批「合并」）
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<String>> batches = ArgumentCaptor.forClass(List.class);
+        verify(embeddingClient, times(1)).embedBatchReported(batches.capture());
+        List<String> texts = batches.getValue();
+        assertThat(texts).hasSize(expected.size());
         for (int k = 0; k < expected.size(); k++) {
-            String text = texts.getAllValues().get(k);
+            String text = texts.get(k);
             assertThat(text).isEqualTo("分片索引\n" + expected.get(k));
             assertThat(text.length()).isLessThanOrEqualTo("分片索引".length() + 1 + CHUNK_SIZE);
         }
@@ -176,7 +188,7 @@ class KnowledgeChunkingIntegrationTest {
     }
 
     @Test
-    @DisplayName("正文超过分片上限：只给前 32 片建索引（模型只调 32 次），响应带 embeddingTruncated=true 与两个片数；短正文不带这些键")
+    @DisplayName("正文超过分片上限：只给前 32 片建索引（一次批量请求送 32 片），响应带 embeddingTruncated=true 与两个片数；短正文不带这些键")
     void contentBeyondMaxChunksIsTruncatedAndReported() throws Exception {
         mockPerms(1L, "knowledge:manage", "knowledge:view");
         offlineBagOfWords();
@@ -190,7 +202,7 @@ class KnowledgeChunkingIntegrationTest {
                 .andExpect(jsonPath("$.data.embeddingIndexedChunks").value(MAX_CHUNKS))
                 .andExpect(jsonPath("$.data.embeddingTotalChunks").value(total))
                 .andExpect(jsonPath("$.data.embeddingDegraded").doesNotExist()));
-        verify(embeddingClient, times(MAX_CHUNKS)).embedReported(anyString());
+        verify(embeddingClient, times(1)).embedBatchReported(argThat(texts -> texts.size() == MAX_CHUNKS));
         assertThat(groupIds(reloaded(uploaded).getVectorId())).hasSize(MAX_CHUNKS);
 
         // 编辑成另一篇长文档：同样截断、同样报出来
@@ -286,7 +298,12 @@ class KnowledgeChunkingIntegrationTest {
         vectorStore.add(com.openforge.common.tenant.TenantContext.getTenantId(), "legacy-vec",
                 EmbeddingClient.bagOfWords("旧的单向量条目\nlegacyword legacyword"));
 
-        assertThat(knowledgeService.search("legacyword", 5)).extracting(SearchHit::title).containsExactly("旧的单向量条目");
+        // 共享 H2 上还可能有别的测试类留下的条目（词袋 256 维哈希撞桶可得正分），不假设结果只有自己：
+        // 旧条目必须被找到且排在第一位
+        List<SearchHit> legacyHits = knowledgeService.search("legacyword", 5);
+        assertThat(legacyHits).isNotEmpty();
+        assertThat(legacyHits.get(0).itemId()).isEqualTo(legacy.getId());
+        assertThat(legacyHits.get(0).title()).isEqualTo("旧的单向量条目");
     }
 
     @Test
@@ -314,16 +331,23 @@ class KnowledgeChunkingIntegrationTest {
     }
 
     @Test
-    @DisplayName("模型连着失败（网络 / 限流）：连着 3 片不通后，余下的片不再调模型、直接退回词袋；整条标降级，片数不变")
+    @DisplayName("模型调不通（网络 / 限流）：批量请求整批退回词袋、整条标降级，片数照旧全部写进向量库")
     void stopsCallingModelWhenItKeepsFailing() {
-        when(embeddingClient.embedReported(anyString()))
-                .thenReturn(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], true));
+        when(embeddingClient.embedBatchReported(anyList())).thenAnswer(i -> {
+            List<String> texts = i.getArgument(0);
+            List<EmbeddingClient.Embedding> out = new ArrayList<>(texts.size());
+            for (int j = 0; j < texts.size(); j++) {
+                out.add(new EmbeddingClient.Embedding(new float[EmbeddingClient.DIM], true));
+            }
+            return out;
+        });
         int chunks = TextChunker.split(paragraphs(60), CHUNK_SIZE, 80).size();
         assertThat(chunks).isGreaterThan(KnowledgeIndexer.FAIL_FAST_AFTER);
 
         KnowledgeItem item = tracked(knowledgeService.create("模型不通", paragraphs(60), null, null, null, 1L));
 
-        verify(embeddingClient, times(KnowledgeIndexer.FAIL_FAST_AFTER)).embedReported(anyString());
+        // 各片一次批量请求送完（12 片 < 默认每批 32 片）：一批失败即整条退回词袋
+        verify(embeddingClient, times(1)).embedBatchReported(argThat(texts -> texts.size() == chunks));
         assertThat(item.getEmbeddingDegraded()).isTrue();
         assertThat(groupIds(item.getVectorId())).hasSize(chunks);
     }

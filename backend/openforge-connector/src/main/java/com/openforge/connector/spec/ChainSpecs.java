@@ -24,8 +24,8 @@ public final class ChainSpecs {
     /** 链步数上限（RC3：长链占用请求线程，每步超时沿用各步 spec timeoutMs） */
     public static final int MAX_STEPS = 10;
 
-    /** 步骤定义（x/y 画布坐标随 spec 原样存储，引擎忽略）。 */
-    public record StepDef(String key, String type, Map<String, Object> spec,
+    /** 步骤定义（name 可选显示名、x/y 画布坐标随 spec 原样存储，引擎忽略）。 */
+    public record StepDef(String key, String type, String name, Map<String, Object> spec,
                           Map<String, Object> params, boolean continueOnError,
                           Integer x, Integer y) {
     }
@@ -90,24 +90,32 @@ public final class ChainSpecs {
             }
             String type = str(raw.get("type"));
             ConnectorSpecs.checkType(type);
+            String name = str(raw.get("name"));
+            if (name.isEmpty()) {
+                name = null;
+            }
             if (!(raw.get("spec") instanceof Map)) {
                 throw new BizException(ErrorCode.CONN_SPEC_INVALID, "步骤 " + key + " 缺少 spec 对象");
             }
             Map<String, Object> stepSpec = cast(raw.get("spec"));
             // 每步 spec 复用 v1 单步解析校验（设计态同时完成占位符闭包/超时/重试等约束）
-            // 步骤类型仅限链内两型（2026-11-28 审查实锤：checkType 放行全量连接器类型，未知类型原实现
-            // 会静默落入 JDBC 分支按 JDBC 解析，报错失真）
+            // 步骤类型仅限链内三型（HTTP_REST / JDBC_READONLY / SMTP_EMAIL；2026-11-28 审查实锤：
+            // checkType 放行全量连接器类型，未知类型原实现会静默落入 JDBC 分支按 JDBC 解析，报错失真）
             if (ConnectorSpecs.TYPE_HTTP_REST.equals(type)) {
                 ConnectorSpecs.parseHttpRest(stepSpec, mapper, credExists(stepSpec, "credentialRef", credChecker));
             } else if (ConnectorSpecs.TYPE_JDBC_READONLY.equals(type)) {
                 ConnectorSpecs.parseJdbcReadonly(stepSpec, mapper, credExists(stepSpec, "passwordRef", credChecker));
+            } else if (ConnectorSpecs.TYPE_SMTP_EMAIL.equals(type)) {
+                ConnectorSpecs.parseSmtpEmail(stepSpec, mapper,
+                        credExists(stepSpec, "credentialRef", credChecker), true);
             } else {
                 throw new BizException(ErrorCode.CONN_SPEC_INVALID,
-                        "步骤 " + key + " 不支持的步骤类型: " + type + "（链内仅 HTTP_REST / JDBC_READONLY）");
+                        "步骤 " + key + " 不支持的步骤类型: " + type
+                                + "（链内仅 HTTP_REST / JDBC_READONLY / SMTP_EMAIL）");
             }
             Map<String, Object> params = raw.get("params") == null ? Map.of()
                     : requireMap(raw.get("params"), "步骤 " + key + " 的 params");
-            steps.add(new StepDef(key, type, stepSpec, params,
+            steps.add(new StepDef(key, type, name, stepSpec, params,
                     Boolean.TRUE.equals(raw.get("continueOnError")),
                     intOrNull(raw.get("x")), intOrNull(raw.get("y"))));
         }
@@ -126,6 +134,9 @@ public final class ChainSpecs {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("key", step.key());
             s.put("type", step.type());
+            if (step.name() != null) {
+                s.put("name", step.name());
+            }
             s.put("spec", step.spec());
             if (!step.params().isEmpty()) {
                 s.put("params", step.params());

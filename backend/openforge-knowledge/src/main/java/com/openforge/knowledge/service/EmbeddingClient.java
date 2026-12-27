@@ -3,14 +3,11 @@ package com.openforge.knowledge.service;
 import com.openforge.common.web.InternalRestClientFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,11 +15,14 @@ import java.util.Map;
 /**
  * Embedding 客户端：在线走 OpenAI 兼容 /embeddings；离线降级为词袋哈希向量
  * （中文 2-gram 分词，256 维归一化——检索质量有限但管道完整可测；生产接 pgvector/Milvus + 真实模型）。
+ * 在线时一次请求可以送多段文字（input 数组，2026-12-27 批：一条知识的所有片合并成一次调用）；
+ * 向量维度以模型返回为准（不再定维到 256，存储侧按实际维度适配）。
  */
 @Slf4j
 @Component
 public class EmbeddingClient {
 
+    /** 离线词袋向量的维度（哈希桶数）。在线模型的维度以响应里的向量长度为准，不受这个数限制。 */
     public static final int DIM = 256;
 
     private final RestClient restClient;
@@ -57,20 +57,39 @@ public class EmbeddingClient {
         return embedReported(text).vector();
     }
 
+    /** 单段文字的语义向量（批量接口的单条形态）。 */
     public Embedding embedReported(String text) {
+        return embedBatchReported(List.of(text)).get(0);
+    }
+
+    /**
+     * 一次请求里送多段文字（OpenAI 兼容 /embeddings 的 input 支持数组）：建索引时一条正文的各片合并成一次调用。
+     * 返回与输入一一对应（按响应里的 index 归位）。离线模式不调模型、不算降级；在线调用失败、响应为空、
+     * 条数对不上或维度不一致时整批退回词袋并标 degraded=true（降级的条目与在线向量不在一个空间，语义检索基本命不中）。
+     */
+    public List<Embedding> embedBatchReported(List<String> texts) {
+        if (texts == null || texts.isEmpty()) {
+            return List.of();
+        }
         if (online) {
             try {
-                Map<String, Object> body = Map.of("model", model, "input", List.of(text));
+                Map<String, Object> body = Map.of("model", model, "input", texts);
                 EmbeddingResponse resp = restClient.post()
                         .uri("/embeddings")
                         .body(body)
                         .retrieve()
                         .body(EmbeddingResponse.class);
-                if (resp != null && resp.data != null && !resp.data.isEmpty()) {
-                    return new Embedding(toFloats(resp.data.get(0).embedding), false);
+                float[][] vectors = vectorsOf(resp, texts.size());
+                if (vectors != null) {
+                    List<Embedding> out = new ArrayList<>(texts.size());
+                    for (float[] vector : vectors) {
+                        out.add(new Embedding(vector, false));
+                    }
+                    return out;
                 }
-                // v1.28 P2#13：空响应也留痕（不算异常但同样降级）
-                log.warn("embedding 在线响应为空，降级词袋: model={}", model);
+                // v1.28 P2#13：空响应也留痕（不算异常但同样降级）；2026-12-27：条数 / 维度对不上同样按失败处理
+                log.warn("embedding 在线响应为空或不完整，降级词袋: model={} — 期望 {} 段，收到 {} 段",
+                        model, texts.size(), resp == null || resp.data == null ? 0 : resp.data.size());
                 io.micrometer.core.instrument.Metrics.counter(
                         "openforge_embedding_fallback_total", "reason", "empty-response").increment();
             } catch (Exception e) {
@@ -79,9 +98,43 @@ public class EmbeddingClient {
                 io.micrometer.core.instrument.Metrics.counter(
                         "openforge_embedding_fallback_total", "reason", "call-failed").increment();
             }
-            return new Embedding(bagOfWords(text), true);
+            return bagOfWordsBatch(texts, true);
         }
-        return new Embedding(bagOfWords(text), false);
+        return bagOfWordsBatch(texts, false);
+    }
+
+    /** 响应 → 与输入一一对应的向量；条数为空 / 不对、索引越界 / 重复、空向量、同一批维度不一致都返回 null（按失败处理）。 */
+    private static float[][] vectorsOf(EmbeddingResponse resp, int expected) {
+        if (resp == null || resp.data == null || resp.data.size() != expected) {
+            return null;
+        }
+        float[][] vectors = new float[expected][];
+        for (int i = 0; i < resp.data.size(); i++) {
+            Item item = resp.data.get(i);
+            if (item == null || item.embedding == null || item.embedding.isEmpty()) {
+                return null;
+            }
+            int index = item.index == null ? i : item.index;
+            if (index < 0 || index >= expected || vectors[index] != null) {
+                return null;
+            }
+            vectors[index] = toFloats(item.embedding);
+        }
+        int dim = vectors[0].length;
+        for (float[] vector : vectors) {
+            if (vector == null || vector.length != dim) {
+                return null;
+            }
+        }
+        return vectors;
+    }
+
+    private static List<Embedding> bagOfWordsBatch(List<String> texts, boolean degraded) {
+        List<Embedding> out = new ArrayList<>(texts.size());
+        for (String text : texts) {
+            out.add(new Embedding(bagOfWords(text), degraded));
+        }
+        return out;
     }
 
     /** 离线词袋哈希：中文按 2-gram、英文按单词，哈希落桶后归一化。 */
@@ -141,9 +194,10 @@ public class EmbeddingClient {
 
     private static class EmbeddingResponse {
         public List<Item> data;
+    }
 
-        public static class Item {
-            public List<Double> embedding;
-        }
+    private static class Item {
+        public Integer index;
+        public List<Double> embedding;
     }
 }

@@ -3,12 +3,12 @@ import {
   Button, Card, Form, Input, List, Modal, Popconfirm, Rate, Space, Tag, Typography, Upload, message,
 } from 'antd'
 import type { UploadFile } from 'antd'
-import { PlusOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons'
+import { PlusOutlined, ReloadOutlined, SearchOutlined, SyncOutlined, UploadOutlined } from '@ant-design/icons'
 import { usePerm } from '../perm/PermContext'
 import {
   MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, createKnowledge, deleteKnowledge, feedbackKnowledge, fetchKnowledge,
-  searchKnowledge, updateKnowledge, uploadKnowledge,
-  type KnowledgeItem, type SearchHit,
+  fetchReindexStatus, searchKnowledge, startReindex, updateKnowledge, uploadKnowledge,
+  type KnowledgeItem, type ReindexStatus, type SearchHit,
 } from '../api/knowledge'
 
 /** 无管理权限时列表项的写入口：置灰且不响应 */
@@ -81,6 +81,66 @@ export default function KnowledgePage() {
   const [uploadTags, setUploadTags] = useState('')
   const [uploading, setUploading] = useState(false)
   const uploadingRef = useRef(false)
+
+  // 重建全部索引（2026-12-27 晚批）：分片前建的整段单向量条目、换过模型维度后清空的条目用；接口异步执行、页面轮询状态
+  const REINDEX_POLL_MS = 1000
+  const [reindexing, setReindexing] = useState(false)
+  const reindexingRef = useRef(false)
+  const reindexTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      if (reindexTimer.current) clearTimeout(reindexTimer.current)
+    }
+  }, [])
+
+  const finishReindex = (r: ReindexStatus) => {
+    if (!aliveRef.current) return
+    const notes: string[] = []
+    if (r.truncated > 0) notes.push(`${r.truncated} 条正文截断`)
+    if (r.degraded > 0) notes.push(`${r.degraded} 条向量降级（模型调用失败，退回词袋）`)
+    if (r.failed > 0) notes.push(`${r.failed} 条失败`)
+    if (notes.length) message.warning(`索引重建完成：共 ${r.total} 条，重建 ${r.rebuilt} 条（${notes.join('；')}）`)
+    else message.success(`索引已重建：共 ${r.total} 条`)
+    reindexingRef.current = false
+    setReindexing(false)
+    refreshHits()
+  }
+
+  const pollReindex = () => {
+    fetchReindexStatus().then((r) => {
+      if (!aliveRef.current) return
+      if (r.running) {
+        reindexTimer.current = setTimeout(pollReindex, REINDEX_POLL_MS)
+      } else {
+        finishReindex(r)
+      }
+    }).catch((e) => {
+      if (!aliveRef.current) return
+      message.error(e instanceof Error ? e.message : '重建索引失败')
+      reindexingRef.current = false
+      setReindexing(false)
+    })
+  }
+
+  const doReindex = async () => {
+    if (reindexingRef.current) return
+    reindexingRef.current = true
+    setReindexing(true)
+    try {
+      const started = await startReindex()
+      if (!aliveRef.current) return
+      if (started.running) reindexTimer.current = setTimeout(pollReindex, REINDEX_POLL_MS)
+      else finishReindex(started)
+    } catch (e) {
+      if (!aliveRef.current) return
+      message.error(e instanceof Error ? e.message : '重建索引失败')
+      reindexingRef.current = false
+      setReindexing(false)
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -248,6 +308,11 @@ export default function KnowledgePage() {
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => { setHits(null); load() }} />
+          <Popconfirm title="重建全部索引？" description="会为当前租户的全部知识条目重新计算向量索引；条目较多或模型较慢时会花一些时间。"
+            okText="重建" cancelText="取消" onConfirm={doReindex} disabled={!canManage}>
+            <Button icon={<SyncOutlined />} disabled={!canManage || reindexing}
+              loading={reindexing ? { delay: 300 } : false}>重建索引</Button>
+          </Popconfirm>
           <Button icon={<UploadOutlined />} disabled={!canManage} onClick={openUpload}>上传文本</Button>
           <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={() => setCreateOpen(true)}>新增知识</Button>
         </Space>

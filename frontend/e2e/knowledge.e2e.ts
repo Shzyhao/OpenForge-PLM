@@ -20,7 +20,9 @@ import { apiData, authHeaders, formItem, login, okData, pageToRow, runSuffix } f
  *   后一次检索的是经接口另建的一条「丙」的独有词，它必排第一——离线词袋靠哈希碰撞凑结果，不能拿「谁都没有的词」当对照）；
  * - 反馈只改质量分与引用数，不改检索分数；
  * - 停在第 2 页新建：成功后回到第 1 页，看得到新建的条目（此前留在原页）——条目不足两页时经接口建垫底的；
- * - 经接口软删 → 页面刷新后不再列出、也检索不到 → 回收站「知识」Tab 出现 → 回收站页恢复 → 回到列表、重新检索得到（引用数与分数还在）。
+ * - 经接口软删 → 页面刷新后不再列出、也检索不到 → 回收站「知识」Tab 出现 → 回收站页恢复 → 回到列表、重新检索得到（引用数与分数还在）；
+ * - 重建索引（2026-12-27 晚批）：取消不发请求；确认后异步开始（POST 返回 running=true）、页面轮询到完成提示条数；
+ *   接口查最终状态 failed=0、rebuilt=total、超长条目照旧截断；重建之后按原内容检索仍命中。
  * 标题带本轮前缀；开头兜底与 finally 都经接口清理（先软删、再到回收站里彻底删除）。
  */
 
@@ -405,6 +407,31 @@ test('骨架24：知识库——空表单不发请求 → 新建（摘要取首�
     await page.getByRole('button', { name: 'reload' }).click()
     await reloaded2
     await expect(row2, '恢复后回到列表').toBeVisible()
+
+    // ================= 重建索引（2026-12-27 晚批）：取消不发请求；确认后重建当前租户全部未删除条目 =================
+    const reindexBtn = page.getByRole('button', { name: /重建索引/ })
+    const reindexPop = page.locator('.ant-popconfirm:visible').filter({ hasText: '重建全部索引？' })
+    mark = reqLog.length
+    await reindexBtn.click()
+    await expect(reindexPop).toBeVisible()
+    await reindexPop.getByRole('button', { name: /取\s*消$/ }).click()
+    await page.waitForTimeout(300)
+    expect(since(mark, /^POST \/api\/v1\/knowledge\/reindex$/), '取消不应发出重建请求').toBe(0)
+    await reindexBtn.click()
+    const reindexing = page.waitForResponse((r) => r.url().endsWith('/api/v1/knowledge/reindex') && r.request().method() === 'POST')
+    await reindexPop.getByRole('button', { name: /^重\s*建$/ }).click()
+    const started = await okData(await reindexing, '开始重建索引') as { running: boolean }
+    expect(started.running, '重建已开始（异步执行）').toBe(true)
+    // 页面轮询 GET 直到完成：等最终提示出现（本轮有超长条目 → 截断 → 警示分支）
+    await expect(notice(page, '索引重建完成：共 ')).toBeVisible({ timeout: 30_000 })
+    const reindexed = await apiData(page, 'GET', '/api/v1/knowledge/reindex', '查重建状态', headers) as {
+      running: boolean; total: number; rebuilt: number; degraded: number; truncated: number; failed: number
+    }
+    expect(reindexed.running, '重建已结束').toBe(false)
+    expect(reindexed.failed, '重建没有失败条目').toBe(0)
+    expect(reindexed.rebuilt, '当前租户全部未删除条目都重建了').toBe(reindexed.total)
+    expect(reindexed.truncated, '超长条目重建时照旧被截断').toBeGreaterThanOrEqual(1)
+    expect((await search(token)).some((h) => h.itemId === ID), '重建之后按原内容检索仍命中').toBe(true)
   } finally {
     // 用例超时中断时页面上下文已回收、请求发不出去：清理自己失败不能盖掉原始失败，残留由下一轮开头的兜底扫掉
     await sweep().catch(() => null)

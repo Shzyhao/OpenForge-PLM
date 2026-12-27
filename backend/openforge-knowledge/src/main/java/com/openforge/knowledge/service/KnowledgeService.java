@@ -37,6 +37,117 @@ public class KnowledgeService {
     private final KnowledgeIndexer indexer;
     private final com.openforge.knowledge.mapper.KnowledgeRecycleMapper recycleMapper;
 
+    /** 「重建全部索引」的在途守卫（单实例内存态：knowledge 服务不水平扩缩） */
+    private final java.util.concurrent.atomic.AtomicBoolean reindexing = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** 重建索引的进度 / 结果（异步执行；页面轮询 GET /api/v1/knowledge/reindex 直到 running=false）。
+     *  total 开始时读到的条目数；processed 已处理条数；rebuilt 成功；degraded / truncated 其中降级 / 截断的；failed 失败 / 被并发改掉的。 */
+    public record ReindexStatus(boolean running, int total, int processed, int rebuilt, int degraded, int truncated, int failed) {
+    }
+
+    private final java.util.concurrent.atomic.AtomicReference<ReindexStatus> reindexStatus =
+            new java.util.concurrent.atomic.AtomicReference<>(new ReindexStatus(false, 0, 0, 0, 0, 0, 0));
+
+    /**
+     * 开始重建当前租户全部未删除知识条目的语义索引（2026-12-27 晚批，异步）：分片之前建的整段单向量条目、换过模型维度后清空的条目、
+     * 以及模型 / 分片配置变了之后想让存量跟上，都走这里。立即返回初始状态（running=true），后台线程逐条重建；
+     * 回写 vector_id 时按旧值做条件更新（期间被编辑 / 删除的条目跳过，新的一组向量移除、不留孤儿）；
+     * 回收站里的条目不重建（恢复后若缺向量由周清扫补嵌）。在途时再发起抛 1000。
+     */
+    public ReindexStatus startReindex() {
+        if (!reindexing.compareAndSet(false, true)) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "索引重建正在进行中，请稍后再试");
+        }
+        long tenantId = com.openforge.common.tenant.TenantContext.getTenantId();
+        ReindexStatus initial = new ReindexStatus(true, 0, 0, 0, 0, 0, 0);
+        reindexStatus.set(initial);
+        Thread worker = new Thread(() -> runReindex(tenantId), "knowledge-reindex");
+        worker.setDaemon(true);
+        try {
+            worker.start();
+        } catch (RuntimeException e) {
+            reindexing.set(false);
+            reindexStatus.set(new ReindexStatus(false, 0, 0, 0, 0, 0, 0));
+            throw e;
+        }
+        return initial;
+    }
+
+    /** 重建索引的当前状态（刚启动时 total=0；结束后 running=false 并保留最后一次计数）。 */
+    public ReindexStatus reindexStatus() {
+        return reindexStatus.get();
+    }
+
+    private void runReindex(long tenantId) {
+        int total = 0;
+        int processed = 0;
+        int rebuilt = 0;
+        int degraded = 0;
+        int truncated = 0;
+        int failed = 0;
+        com.openforge.common.tenant.TenantContext.setTenantId(tenantId);
+        try {
+            List<KnowledgeItem> items = itemMapper.selectList(new LambdaQueryWrapper<KnowledgeItem>()
+                    .select(KnowledgeItem::getId, KnowledgeItem::getTitle, KnowledgeItem::getContent, KnowledgeItem::getVectorId)
+                    .orderByAsc(KnowledgeItem::getId));
+            total = items.size();
+            reindexStatus.set(new ReindexStatus(true, total, 0, 0, 0, 0, 0));
+            for (KnowledgeItem item : items) {
+                try {
+                    // allowDimensionChange=true：换过更大的模型时由这里显式改列（清空旧向量后本流程重建）
+                    KnowledgeIndexer.Indexed indexed = indexer.index(tenantId, item.getTitle(), item.getContent(), true);
+                    String oldVectorId = item.getVectorId();
+                    com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<KnowledgeItem> update =
+                            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<KnowledgeItem>()
+                                    .eq(KnowledgeItem::getId, item.getId())
+                                    .set(KnowledgeItem::getVectorId, indexed.baseId());
+                    if (oldVectorId == null) {
+                        update.isNull(KnowledgeItem::getVectorId);
+                    } else {
+                        update.eq(KnowledgeItem::getVectorId, oldVectorId);
+                    }
+                    if (itemMapper.update(null, update) == 0) {
+                        // 重建期间条目被编辑 / 删除（vector_id 已变）：新的一组向量不留在库里，等下一次重建或编辑
+                        safeRemoveGroup(indexed.baseId());
+                        failed++;
+                    } else {
+                        if (oldVectorId != null && !oldVectorId.equals(indexed.baseId())) {
+                            safeRemoveGroup(oldVectorId);
+                        }
+                        rebuilt++;
+                        if (indexed.degraded()) {
+                            degraded++;
+                        }
+                        if (indexed.truncated()) {
+                            truncated++;
+                        }
+                    }
+                } catch (Exception e) {
+                    failed++;
+                    log.warn("知识索引重建失败: itemId={} — {}", item.getId(), e.getMessage());
+                }
+                processed++;
+                reindexStatus.set(new ReindexStatus(true, total, processed, rebuilt, degraded, truncated, failed));
+            }
+        } catch (Exception e) {
+            log.warn("知识索引重建异常中止: tenant={} — {}", tenantId, e.getMessage());
+        } finally {
+            com.openforge.common.tenant.TenantContext.clear();
+            reindexStatus.set(new ReindexStatus(false, total, processed, rebuilt, degraded, truncated, failed));
+            reindexing.set(false);
+            log.info("知识索引重建结束: tenant={} total={} processed={} rebuilt={} degraded={} truncated={} failed={}",
+                    tenantId, total, processed, rebuilt, degraded, truncated, failed);
+        }
+    }
+
+    private void safeRemoveGroup(String baseId) {
+        try {
+            vectorStore.removeGroup(baseId);
+        } catch (Exception e) {
+            log.warn("知识旧向量移除失败（孤儿由周清扫回收）: vectorId={} — {}", baseId, e.getMessage());
+        }
+    }
+
     // ===== 回收站（v1.25 §4）=====
 
     /** 软删知识条目（向量保留——恢复后仍可检索；purge 时才移除）。 */
