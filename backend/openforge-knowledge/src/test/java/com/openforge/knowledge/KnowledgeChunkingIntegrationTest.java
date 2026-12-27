@@ -298,7 +298,12 @@ class KnowledgeChunkingIntegrationTest {
         vectorStore.add(com.openforge.common.tenant.TenantContext.getTenantId(), "legacy-vec",
                 EmbeddingClient.bagOfWords("旧的单向量条目\nlegacyword legacyword"));
 
-        assertThat(knowledgeService.search("legacyword", 5)).extracting(SearchHit::title).containsExactly("旧的单向量条目");
+        // 共享 H2 上还可能有别的测试类留下的条目（词袋 256 维哈希撞桶可得正分），不假设结果只有自己：
+        // 旧条目必须被找到且排在第一位
+        List<SearchHit> legacyHits = knowledgeService.search("legacyword", 5);
+        assertThat(legacyHits).isNotEmpty();
+        assertThat(legacyHits.get(0).itemId()).isEqualTo(legacy.getId());
+        assertThat(legacyHits.get(0).title()).isEqualTo("旧的单向量条目");
     }
 
     @Test
