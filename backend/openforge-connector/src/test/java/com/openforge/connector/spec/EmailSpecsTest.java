@@ -85,6 +85,12 @@ class EmailSpecsTest {
         assertThatThrownBy(() -> ConnectorSpecs.parseSmtpEmail(validSpec(), mapper, false))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("credentialRef");
+        // 单步 SMTP 不享受链上下文豁免：{{steps.x}} / {{params.x}} 仍须声明（只有链内步骤豁免）
+        Map<String, Object> chainStyle = new java.util.HashMap<>(validSpec());
+        chainStyle.put("subject", "{{steps.a.body.b}} {{params.note}}");
+        assertThatThrownBy(() -> ConnectorSpecs.parseSmtpEmail(chainStyle, mapper, true))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("parameterSchema");
     }
 
     @Test
