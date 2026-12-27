@@ -195,6 +195,37 @@ class WorkflowEngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("节点名称快照：改模板节点名只影响新实例，已启动实例的待办名仍按启动时版本")
+    void startedInstanceKeepsNodeNamesWhenTemplateRenamed() {
+        engine.deploy("rename-flow", "改名流程", DEFINITION, 1L);
+        WorkflowInstance instance = engine.start("rename-flow", "ORDER", 201L,
+                Map.of("amount", 5000, "seq", 1), 1L);
+        WorkflowTask first = taskOf(instance);
+        assertThat(first.getNodeName()).isEqualTo("初审");
+
+        String renamed = DEFINITION
+                .replace("\"name\": \"初审\"", "\"name\": \"初审（新版）\"")
+                .replace("\"name\": \"经理审批\"", "\"name\": \"经理审批（新版）\"");
+        engine.deploy("rename-flow", "改名流程 v2", renamed, 1L);
+
+        // 已建待办不被新版模板改名
+        assertThat(taskOf(instance).getNodeName()).isEqualTo("初审");
+        engine.act(first.getId(), 7L, "APPROVE", "旧版名");
+        WorkflowTask second = engine.myTasks(1L).stream()
+                .filter(t -> t.getInstanceId().equals(instance.getId()) && t.isOpen())
+                .findFirst().orElseThrow();
+        assertThat(second.getNodeName()).as("在途实例后续节点也按启动时快照命名").isEqualTo("经理审批");
+
+        // 新实例才用新模板里的节点名
+        WorkflowInstance fresh = engine.start("rename-flow", "ORDER", 202L,
+                Map.of("amount", 5000, "seq", 2), 1L);
+        WorkflowTask freshFirst = engine.myTasks(7L).stream()
+                .filter(t -> t.getInstanceId().equals(fresh.getId()) && t.isOpen())
+                .findFirst().orElseThrow();
+        assertThat(freshFirst.getNodeName()).isEqualTo("初审（新版）");
+    }
+
+    @Test
     @DisplayName("定义校验：缺默认分支的条件节点拒绝部署")
     void invalidDefinitionRejected() {
         String bad = """
